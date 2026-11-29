@@ -299,18 +299,14 @@ fun ConversationScreen(
     LaunchedEffect(isAtLatestMessage, conversation.key) {
         if (isAtLatestMessage) newIncomingWhileReading = 0
     }
-    val visible = remember(messages, searchResults, search, conversation.key) {
-        val source = if ((search.isNotBlank() || selectedSearchDay != null) && searchResults != null) searchResults else messages
-        source.asSequence()
-            .filter { it.key == conversation.key }
-            .filter {
-                (search.isBlank() || searchResults != null ||
-                    it.text.contains(search, ignoreCase = true) ||
-                    (it.senderName?.contains(search, ignoreCase = true) == true) ||
-                    (it.mediaFileName?.contains(search, ignoreCase = true) == true)) &&
-                    (selectedSearchDay == null || it.timestampMillis in selectedSearchDay!!..(selectedSearchDay!! + 86_399_999L))
-            }
-            .toList()
+    val visible = remember(messages, searchResults, search, selectedSearchDay, conversation.key) {
+        filterConversationMessages(
+            messages = messages,
+            searchResults = searchResults,
+            query = search,
+            selectedDayMillis = selectedSearchDay,
+            conversationKey = conversation.key
+        )
     }
 
     val recentStickers = remember(messages, conversation.key) {
@@ -327,7 +323,7 @@ fun ConversationScreen(
         onSearchChanged(
             query,
             selectedSearchDay ?: 0L,
-            selectedSearchDay?.plus(86_399_999L) ?: 0L
+            selectedSearchDay?.let(::localDayEndMillis) ?: 0L
         )
     }
 
@@ -863,7 +859,8 @@ fun ConversationScreen(
                             showTimestamp = appearance.showTimestamps,
                             groupedWithPrevious = appearance.groupMessages && previous != null &&
                                 !previous.isSystem && !message.isSystem && previous.key == message.key &&
-                                previous.direction == message.direction && previous.senderName == message.senderName &&
+                                previous.direction == message.direction &&
+                                !message.senderName.isNullOrBlank() && previous.senderName == message.senderName &&
                                 sameDay(previous.timestampMillis, message.timestampMillis),
                             reply = message.replyToMessageId?.let { id -> messages.firstOrNull { it.messageId == id && it.key == conversation.key } },
                             onReply = { replyTo = message },

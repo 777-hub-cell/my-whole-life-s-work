@@ -441,6 +441,45 @@ class ConversationScreenTest {
     }
 
     @Test
+    fun groupMessagesWithoutSenderMetadataAreNotCollapsedTogether() {
+        val conversation = testConversation().copy(
+            key = ConversationKey(ChatAccount.PRIVATE, "120363000000000001@g.us"),
+            title = "Project group",
+            isGroup = true
+        )
+        val first = testIncomingMessage().copy(
+            key = conversation.key,
+            messageId = "unknown-sender-first",
+            senderName = null,
+            timestampMillis = 1_763_600_000_000L
+        )
+        val second = first.copy(
+            messageId = "unknown-sender-second",
+            text = "A second message without sender metadata",
+            timestampMillis = first.timestampMillis + 30_000L
+        )
+        compose.setContent {
+            AharaneTheme(themeMode = "light") {
+                ConversationScreen(
+                    conversation = conversation,
+                    messages = listOf(first, second),
+                    connected = true,
+                    appearance = ChatAppearance(
+                        showAvatars = true,
+                        showSenderLabels = true,
+                        groupMessages = true
+                    ),
+                    onBack = {},
+                    onSend = { _, _ -> }
+                )
+            }
+        }
+
+        compose.onNodeWithTag("message-sender-avatar-unknown-sender-first").assertIsDisplayed()
+        compose.onNodeWithTag("message-sender-avatar-unknown-sender-second").assertIsDisplayed()
+    }
+
+    @Test
     fun outgoingBubbleExposesItsKnownDeliveryStatusAndTimestamp() {
         val outgoing = testIncomingMessage().copy(
             direction = com.aharane.studio.core.model.MessageDirection.OUTGOING,

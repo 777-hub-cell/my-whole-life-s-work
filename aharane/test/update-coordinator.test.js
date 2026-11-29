@@ -207,6 +207,7 @@ test('interrupted operation is recovered as failure rather than falsely reportin
 test('incompatible or invalid release feed cannot activate and failed checks retain library version', async t => {
   for (const loadApproved of [
     async () => { const value = feed(); value.runtime.minimumRuntimeVersion = '0.1.1'; return value },
+    async () => { const value = feed(); value.runtime.minimumAppVersion = '0.2.0'; return value },
     async () => { throw new Error('private path or token') },
   ]) {
     const service = await coordinator(t, { loadApproved, adapter: adapter([]) })

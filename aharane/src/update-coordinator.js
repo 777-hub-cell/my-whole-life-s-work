@@ -22,7 +22,7 @@ function exact(input, fields) {
       Object.keys(input).some(key => !fields.includes(key))) reject('INVALID_UPDATE_FIELDS')
 }
 function version(value) {
-  if (typeof value !== 'string' || !VERSION.test(value)) reject('INVALID_RELEASE_VERSION')
+  if (typeof value !== 'string' || !VERSION.test(value) || value.split('.').some(part => !Number.isSafeInteger(Number(part)))) reject('INVALID_RELEASE_VERSION')
   return value
 }
 function compare(a, b) {
@@ -104,12 +104,14 @@ export async function createUpdateCoordinator({
   dataDir,
   currentVersion,
   libraryVersion = () => null,
+  clientContractVersion = '0.1.0',
   loadApproved = async () => JSON.parse(await readFile(new URL('../releases/approved-updates.json', import.meta.url), 'utf8')),
   adapter = null,
   clock = () => new Date().toISOString(),
 } = {}) {
   if (!dataDir) throw new TypeError('Update state requires a persistent data directory.')
   version(currentVersion)
+  version(clientContractVersion)
   const directory = join(dataDir, 'update-centre')
   await mkdir(directory, { recursive: true, mode: 0o700 })
   const stateFile = join(directory, 'state.json')
@@ -144,7 +146,7 @@ export async function createUpdateCoordinator({
   await loadFeed()
   const supportedAdapter = adapter && ['stage', 'verify', 'preflight', 'activate', 'health', 'rollback'].every(key => typeof adapter[key] === 'function')
   function compatible(release) {
-    return release && compare(currentVersion, release.minimumRuntimeVersion) >= 0 && compare(currentVersion, release.maximumRuntimeVersion) <= 0
+    return release && compare(currentVersion, release.minimumRuntimeVersion) >= 0 && compare(currentVersion, release.maximumRuntimeVersion) <= 0 && compare(clientContractVersion, release.minimumAppVersion) >= 0
   }
   function status() {
     const release = !feedError && approved.runtime
@@ -152,7 +154,7 @@ export async function createUpdateCoordinator({
     const eligible = Boolean(newer && compatible(release))
     const canApply = Boolean(eligible && supportedAdapter && !recoveryRequired && !active)
     let reason = feedError || (!release ? 'No approved runtime release is configured.' :
-      !newer ? 'The running runtime is current.' : !compatible(release) ? 'The approved release is incompatible with this runtime.' :
+      !newer ? 'The running runtime is current.' : !compatible(release) ? 'The approved release is incompatible with this runtime or supported client contract.' :
       recoveryRequired ? 'An interrupted runtime update requires administrator recovery.' :
       !supportedAdapter ? 'A trusted runtime deployment adapter has not been configured.' : active ? 'A runtime update is in progress.' : '')
     const apk = !feedError && approved.android
@@ -162,7 +164,7 @@ export async function createUpdateCoordinator({
       runtime: {
         currentVersion, latestVersion: release?.version || null,
         status: eligible ? 'update-available' : release && !newer ? 'up-to-date' : 'unavailable',
-        available: eligible, canApply, reason, releaseNotes: release?.releaseNotes || '', releaseId: release?.id || null,
+        available: eligible, canApply, minimumAppVersion: release?.minimumAppVersion || null, reason, releaseNotes: release?.releaseNotes || '', releaseId: release?.id || null,
       },
       android: {
         packageId: 'com.aharane.studio', currentVersion: null, latestVersion: apk?.version || null,

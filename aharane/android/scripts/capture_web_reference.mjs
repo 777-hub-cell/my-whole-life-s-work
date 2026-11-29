@@ -66,7 +66,8 @@ try {
     { id: "sample-chat-02", fromMe: true, text: "Yes, I’ve reviewed it. The conversation screen is coming together nicely.", timestamp: Date.now() - 40 * 60_000, status: "read", type: "text" },
     { id: "sample-chat-03", fromMe: false, text: "Great! I especially like how quickly the messages appear.", timestamp: Date.now() - 38 * 60_000, status: "read", type: "text", pushName: "Mira" },
     { id: "sample-chat-04", fromMe: true, text: "I’m checking the mobile layout and message controls too.", timestamp: Date.now() - 35 * 60_000, status: "read", type: "text" },
-    { id: "sample-chat-05", fromMe: false, text: "That works perfectly. Thanks!", timestamp: Date.now() - 2 * 60_000, status: "read", type: "text", pushName: "Mira", reactions: [{ emoji: "👍", actor: "You" }] }
+    { id: "sample-chat-05", fromMe: false, text: "That works perfectly. Thanks!", timestamp: Date.now() - 3 * 60_000, status: "read", type: "text", pushName: "Mira", reactions: [{ emoji: "👍", actor: "You" }, { emoji: "👍", actor: "Quincy" }, { emoji: "❤️", actor: "Mira" }] },
+    { id: "sample-chat-06", fromMe: true, text: "Thanks! I’ll keep the next review aligned with this.", timestamp: Date.now() - 2 * 60_000, status: "read", type: "text", quotedMessageId: "sample-chat-05", quotedMessageText: "That works perfectly. Thanks!" }
   ];
   await page.route("**/aharane/api/**", async route => {
     const path = new URL(route.request().url()).pathname.replace("/aharane/api/", "");
@@ -254,6 +255,18 @@ try {
   await page.waitForSelector("#chat.open #msgs .b", { timeout: 15000 });
   await delay(250);
   await shot("16-chat-conversation-mobile");
+  const mobileTarget = page.locator('#msgs .b[data-i="4"]');
+  const mobileTargetBox = await mobileTarget.boundingBox();
+  if (!mobileTargetBox) throw new Error("The sample message for the reaction picker is not visible.");
+  await page.mouse.move(mobileTargetBox.x + mobileTargetBox.width / 2, mobileTargetBox.y + mobileTargetBox.height / 2);
+  await page.mouse.down();
+  await delay(650);
+  await page.mouse.up();
+  await page.waitForSelector("#chat-message-pop [data-message-emoji-more]", { timeout: 5000 });
+  await shot("20-chat-reaction-picker-mobile");
+  await page.locator('#chat-message-pop [data-message-action="reply"]').click();
+  await delay(120);
+  await shot("21-chat-reply-composer-mobile");
   await page.locator("#chat-search-toggle").click();
   await shot("17-chat-conversation-search-mobile");
   await page.locator("#chat-search-close").click();
@@ -266,7 +279,12 @@ try {
   await page.waitForSelector("#chat.open #msgs .b", { timeout: 15000 });
   await delay(200);
   await shot("19-chat-conversation-desktop");
-  console.log("Captured mobile and desktop Studio, Builder, Engine and Chat screens using isolated sample chat data.");
+  const desktopTarget = page.locator('#msgs .b[data-i="5"]');
+  await desktopTarget.hover();
+  await page.locator('#msgs .b[data-i="5"] .message-quick-actions').click();
+  await page.waitForSelector("#chat-message-pop [data-message-action='reply']", { timeout: 5000 });
+  await shot("22-chat-reaction-picker-desktop");
+  console.log("Captured mobile and desktop Studio, Builder, Engine, Chat, reaction and quoted-reply screens using isolated sample chat data.");
 } finally {
   if (browser) await browser.close();
   try { process.kill(-server.pid, "SIGTERM"); } catch {}

@@ -1,5 +1,12 @@
 package com.aharane.studio.features.chats
 
+import androidx.compose.ui.test.printToString
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.width
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
@@ -8,12 +15,9 @@ import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
-import androidx.compose.ui.test.click
-import androidx.compose.ui.test.assertWidthIsAtLeast
-import androidx.compose.ui.test.assertHeightIsAtLeast
-import androidx.compose.ui.unit.dp
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.swipeRight
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -25,6 +29,7 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.semantics.SemanticsProperties
 import com.aharane.studio.core.design.AharaneTheme
 import com.aharane.studio.core.model.ChatAccount
 import com.aharane.studio.core.model.ChatSummary
@@ -32,21 +37,34 @@ import com.aharane.studio.core.model.ConversationKey
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
+import androidx.compose.ui.test.click
+import androidx.compose.ui.test.assertWidthIsAtLeast
+import androidx.compose.ui.test.assertHeightIsAtLeast
 import org.junit.rules.TestWatcher
 import org.junit.runner.Description
 import androidx.compose.ui.test.isRoot
-import androidx.compose.ui.test.printToString
 import java.io.File
 import android.graphics.Bitmap
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.SemanticsMatcher
-import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.text.AnnotatedString
 
 class ConversationScreenTest {
     @get:Rule(order = 0)
     val compose = createComposeRule()
+
+    private fun preserveEvidence(output: File) {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        runCatching {
+            instrumentation.uiAutomation.executeShellCommand(
+                "mkdir -p /sdcard/Download/aharane-test-evidence && cp -R " +
+                    output.absolutePath + "/. /sdcard/Download/aharane-test-evidence/"
+            ).use { descriptor ->
+                android.os.ParcelFileDescriptor.AutoCloseInputStream(descriptor).use { it.readBytes() }
+            }
+        }
+    }
 
     private fun capturePoll(name: String) {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
@@ -62,6 +80,7 @@ class ConversationScreenTest {
         File(output, "$name-semantics.txt").writeText(
             roots.fetchSemanticsNodes().indices.joinToString("\n\n") { roots[it].printToString() }
         )
+        preserveEvidence(output)
     }
 
     // Capture before the Compose rule disposes the dialog window. This preserves
@@ -96,6 +115,7 @@ class ConversationScreenTest {
                     }
                 }
             }
+            preserveEvidence(output)
         }
     }
 
@@ -529,9 +549,7 @@ class ConversationScreenTest {
         compose.onNodeWithTag("conversation-send").assertIsEnabled().assertIsDisplayed()
             .performTouchInput { click() }
         compose.runOnIdle { assertEquals(listOf("Send when online"), queued) }
-        compose.onNodeWithTag("conversation-composer").assert(
-            SemanticsMatcher.expectValue(SemanticsProperties.EditableText, AnnotatedString(""))
-        )
+        assertEquals("", compose.onNodeWithTag("conversation-composer").fetchSemanticsNode().config[SemanticsProperties.EditableText].text)
     }
 
     @Test
@@ -652,9 +670,7 @@ class ConversationScreenTest {
                 key = ConversationKey(ChatAccount.PUBLIC, selected.value.key.jid)
             )
         }
-        compose.onNodeWithTag("conversation-composer").assert(
-            SemanticsMatcher.expectValue(SemanticsProperties.EditableText, AnnotatedString(""))
-        )
+        assertEquals("", compose.onNodeWithTag("conversation-composer").fetchSemanticsNode().config[SemanticsProperties.EditableText].text)
         compose.onAllNodes(hasContentDescription("Cancel reply")).assertCountEquals(0)
         compose.onAllNodesWithTag("message-bubble-selected-message").assertCountEquals(0)
         capturePoll("conversation-switched-public-account")
@@ -710,6 +726,401 @@ class ConversationScreenTest {
         compose.onNodeWithTag("system-message-group-left").assertIsDisplayed()
         compose.onNodeWithText("Quarantine Scope left the group.").assertIsDisplayed()
     }
+
+    @Test
+    fun connectedComposerImeSendSubmitsDraftAndClearsIt() {
+        val sent = mutableListOf<String>()
+        compose.setContent {
+            AharaneTheme(themeMode = "light") {
+                ConversationScreen(
+                    conversation = testConversation(),
+                    messages = emptyList(),
+                    connected = true,
+                    onBack = {},
+                    onSend = { text, _ -> sent += text }
+                )
+            }
+        }
+
+        compose.onNodeWithTag("conversation-composer").performTextInput("Send from keyboard")
+        compose.onNodeWithTag("conversation-composer").performImeAction()
+        compose.waitForIdle()
+        compose.runOnIdle { assertEquals(listOf("Send from keyboard"), sent) }
+        assertEquals(
+            "",
+            compose.onNodeWithTag("conversation-composer").fetchSemanticsNode()
+                .config[SemanticsProperties.EditableText].text
+        )
+    }
+
+
+    @Test
+    fun scrollingUpShowsJumpToLatestAndSelectingItReturnsToNewestMessage() {
+        val conversation = testConversation()
+        val history = List(32) { index ->
+            testIncomingMessage().copy(
+                messageId = "scroll-message-$index",
+                key = conversation.key,
+                text = "History message $index",
+                timestampMillis = 1_763_600_000_000L + index * 60_000L,
+                replyToMessageId = null,
+                quotedMessageText = null
+            )
+        }
+        compose.setContent {
+            AharaneTheme(themeMode = "light") {
+                ConversationScreen(
+                    conversation = conversation,
+                    messages = history,
+                    connected = true,
+                    hasOlderMessages = true,
+                    onBack = {},
+                    onSend = { _, _ -> }
+                )
+            }
+        }
+
+        compose.waitForIdle()
+        compose.onAllNodesWithTag("conversation-jump-to-latest").assertCountEquals(0)
+        compose.onNodeWithTag("conversation-messages").performScrollToIndex(0)
+        compose.waitForIdle()
+        compose.onNodeWithTag("conversation-jump-to-latest").assertIsDisplayed().performClick()
+        compose.waitForIdle()
+        compose.onAllNodesWithTag("conversation-jump-to-latest").assertCountEquals(0)
+    }
+
+
+    @Test
+    fun groupReplyPreviewShowsTheActualSenderInsteadOfTheGroupTitle() {
+        val conversation = testConversation().copy(
+            key = ConversationKey(ChatAccount.PRIVATE, "120363000000000001@g.us"),
+            title = "Project group",
+            isGroup = true
+        )
+        val message = testIncomingMessage().copy(
+            key = conversation.key,
+            senderName = "Amina"
+        )
+        compose.setContent {
+            AharaneTheme(themeMode = "light") {
+                ConversationScreen(
+                    conversation = conversation,
+                    messages = listOf(message),
+                    connected = true,
+                    onBack = {},
+                    onSend = { _, _ -> }
+                )
+            }
+        }
+
+        compose.onNodeWithTag("message-bubble-selected-message")
+            .performTouchInput { swipeRight() }
+        compose.onNodeWithTag("reply-preview-author").assertTextEquals("Amina")
+        compose.onNodeWithTag("reply-preview-text").assertTextEquals("This is the selected incoming message.")
+    }
+
+
+    @Test
+    fun incomingMessagesArrivingWhileReadingHistoryAreCountedOnJumpControl() {
+        val conversation = testConversation()
+        val history = List(12) { index ->
+            testIncomingMessage().copy(
+                messageId = "count-history-$index",
+                key = conversation.key,
+                text = "History message $index",
+                timestampMillis = 1_763_600_000_000L + index * 60_000L,
+                replyToMessageId = null,
+                quotedMessageText = null
+            )
+        }
+        val activeMessages = androidx.compose.runtime.mutableStateOf(history)
+        compose.setContent {
+            AharaneTheme(themeMode = "light") {
+                ConversationScreen(
+                    conversation = conversation,
+                    messages = activeMessages.value,
+                    connected = true,
+                    onBack = {},
+                    onSend = { _, _ -> }
+                )
+            }
+        }
+
+        compose.waitForIdle()
+        compose.onNodeWithTag("conversation-messages").performScrollToIndex(0)
+        compose.waitForIdle()
+        compose.runOnIdle {
+            activeMessages.value = history + listOf(
+                history.last().copy(
+                    messageId = "count-new-1",
+                    text = "First new message",
+                    timestampMillis = history.last().timestampMillis + 60_000L
+                ),
+                history.last().copy(
+                    messageId = "count-new-2",
+                    text = "Second new message",
+                    timestampMillis = history.last().timestampMillis + 120_000L
+                )
+            )
+        }
+        compose.waitForIdle()
+        compose.onNodeWithTag("conversation-jump-to-latest").assertIsDisplayed()
+        compose.onNodeWithText("2 new").assertIsDisplayed()
+        compose.onNodeWithTag("conversation-jump-to-latest").performClick()
+        compose.waitForIdle()
+        compose.onAllNodesWithTag("conversation-jump-to-latest").assertCountEquals(0)
+    }
+
+
+    @Test
+    fun groupedGroupMessagesShowSenderIdentityOnlyOnTheFirstBubble() {
+        val conversation = testConversation().copy(
+            key = ConversationKey(ChatAccount.PRIVATE, "120363000000000001@g.us"),
+            title = "Project group",
+            isGroup = true
+        )
+        val first = testIncomingMessage().copy(
+            key = conversation.key,
+            messageId = "group-first",
+            senderName = "Amina",
+            timestampMillis = 1_763_600_000_000L
+        )
+        val second = first.copy(
+            messageId = "group-second",
+            text = "The follow-up message",
+            timestampMillis = first.timestampMillis + 30_000L
+        )
+        compose.setContent {
+            AharaneTheme(themeMode = "light") {
+                ConversationScreen(
+                    conversation = conversation,
+                    messages = listOf(first, second),
+                    connected = true,
+                    appearance = ChatAppearance(
+                        showAvatars = true,
+                        showSenderLabels = true,
+                        groupMessages = true
+                    ),
+                    onBack = {},
+                    onSend = { _, _ -> }
+                )
+            }
+        }
+
+        compose.onNodeWithTag("conversation-messages").performScrollToIndex(0)
+        compose.waitForIdle()
+        compose.onNodeWithTag("message-sender-avatar-group-first", useUnmergedTree = true).assertIsDisplayed()
+        compose.onNodeWithTag("message-sender-label-group-first", useUnmergedTree = true).assertIsDisplayed()
+        compose.onAllNodesWithTag("message-sender-avatar-group-second", useUnmergedTree = true).assertCountEquals(0)
+        compose.onAllNodesWithTag("message-sender-label-group-second", useUnmergedTree = true).assertCountEquals(0)
+        compose.onNodeWithTag("message-bubble-group-second").assertIsDisplayed()
+    }
+
+
+    @Test
+    fun groupMessageAfterSystemEventShowsSenderIdentityAgain() {
+        val conversation = testConversation().copy(
+            key = ConversationKey(ChatAccount.PRIVATE, "120363000000000001@g.us"),
+            title = "Project group",
+            isGroup = true
+        )
+        val first = testIncomingMessage().copy(
+            key = conversation.key,
+            messageId = "before-system-event",
+            senderName = "Amina",
+            timestampMillis = 1_763_600_000_000L
+        )
+        val systemEvent = first.copy(
+            messageId = "system-event",
+            text = "A group member joined",
+            timestampMillis = first.timestampMillis + 15_000L,
+            isSystem = true
+        )
+        val afterEvent = first.copy(
+            messageId = "after-system-event",
+            text = "Amina's next message",
+            timestampMillis = first.timestampMillis + 30_000L
+        )
+        compose.setContent {
+            AharaneTheme(themeMode = "light") {
+                ConversationScreen(
+                    conversation = conversation,
+                    messages = listOf(first, systemEvent, afterEvent),
+                    connected = true,
+                    appearance = ChatAppearance(
+                        showAvatars = true,
+                        showSenderLabels = true,
+                        groupMessages = true
+                    ),
+                    onBack = {},
+                    onSend = { _, _ -> }
+                )
+            }
+        }
+
+        compose.onNodeWithTag("conversation-messages").performScrollToIndex(2)
+        compose.waitForIdle()
+        compose.onNodeWithTag("message-sender-avatar-after-system-event", useUnmergedTree = true).assertIsDisplayed()
+        compose.onNodeWithTag("message-sender-label-after-system-event", useUnmergedTree = true)
+            .assertIsDisplayed()
+            .assertTextEquals("Amina")
+    }
+
+
+    @Test
+    fun groupMessagesWithoutSenderMetadataAreNotCollapsedTogether() {
+        val conversation = testConversation().copy(
+            key = ConversationKey(ChatAccount.PRIVATE, "120363000000000001@g.us"),
+            title = "Project group",
+            isGroup = true
+        )
+        val first = testIncomingMessage().copy(
+            key = conversation.key,
+            messageId = "unknown-sender-first",
+            senderName = null,
+            timestampMillis = 1_763_600_000_000L
+        )
+        val second = first.copy(
+            messageId = "unknown-sender-second",
+            text = "A second message without sender metadata",
+            timestampMillis = first.timestampMillis + 30_000L
+        )
+        compose.setContent {
+            AharaneTheme(themeMode = "light") {
+                ConversationScreen(
+                    conversation = conversation,
+                    messages = listOf(first, second),
+                    connected = true,
+                    appearance = ChatAppearance(
+                        showAvatars = true,
+                        showSenderLabels = true,
+                        groupMessages = true
+                    ),
+                    onBack = {},
+                    onSend = { _, _ -> }
+                )
+            }
+        }
+
+        compose.onNodeWithTag("message-sender-avatar-unknown-sender-first").assertIsDisplayed()
+        compose.onNodeWithTag("message-sender-avatar-unknown-sender-second").assertIsDisplayed()
+    }
+
+
+    @Test
+    fun outgoingBubbleExposesItsKnownDeliveryStatusAndTimestamp() {
+        val outgoing = testIncomingMessage().copy(
+            direction = com.aharane.studio.core.model.MessageDirection.OUTGOING,
+            status = com.aharane.studio.core.model.MessageStatus.READ
+        )
+        compose.setContent {
+            AharaneTheme(themeMode = "light") {
+                ConversationScreen(
+                    conversation = testConversation(),
+                    messages = listOf(outgoing),
+                    connected = true,
+                    onBack = {},
+                    onSend = { _, _ -> }
+                )
+            }
+        }
+
+        compose.onNodeWithTag("message-time-selected-message", useUnmergedTree = true).assertIsDisplayed()
+        compose.onNodeWithTag("message-status-selected-message", useUnmergedTree = true)
+            .assertIsDisplayed()
+            .assertTextEquals("✓✓")
+    }
+
+
+    @Test
+    fun conversationDraftAndReplyTargetDoNotLeakAcrossAccountsWithTheSameJid() {
+        val privateConversation = testConversation()
+        val publicConversation = privateConversation.copy(
+            key = ConversationKey(ChatAccount.PUBLIC, privateConversation.key.jid)
+        )
+        val activeConversation = androidx.compose.runtime.mutableStateOf(privateConversation)
+        val incoming = testIncomingMessage()
+
+        compose.setContent {
+            AharaneTheme(themeMode = "light") {
+                ConversationScreen(
+                    conversation = activeConversation.value,
+                    messages = if (activeConversation.value.key.account == ChatAccount.PRIVATE) {
+                        listOf(incoming)
+                    } else {
+                        emptyList()
+                    },
+                    connected = true,
+                    onBack = {},
+                    onSend = { _, _ -> }
+                )
+            }
+        }
+
+        compose.onNodeWithTag("conversation-composer").performTextInput("Private account draft")
+        compose.onNodeWithTag("message-bubble-selected-message").performTouchInput { swipeRight() }
+        compose.onNodeWithContentDescription("Cancel reply").assertIsDisplayed()
+
+        compose.runOnIdle { activeConversation.value = publicConversation }
+        compose.waitForIdle()
+
+        assertEquals(
+            "",
+            compose.onNodeWithTag("conversation-composer").fetchSemanticsNode()
+                .config[SemanticsProperties.EditableText].text
+        )
+        compose.onAllNodes(hasContentDescription("Cancel reply")).assertCountEquals(0)
+    }
+
+
+    @Test
+    fun openingAttachmentPickerClosesStickerTrayBeforeCallingHost() {
+        var attachmentRequests = 0
+        compose.setContent {
+            AharaneTheme(themeMode = "light") {
+                ConversationScreen(
+                    conversation = testConversation(),
+                    messages = emptyList(),
+                    connected = true,
+                    onBack = {},
+                    onSend = { _, _ -> },
+                    onAttach = { attachmentRequests++ }
+                )
+            }
+        }
+
+        compose.onNodeWithContentDescription("Open sticker tray").performClick()
+        compose.onNodeWithText("Stickers").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Attach image, video, audio or document")
+            .assertIsDisplayed()
+            .performClick()
+        compose.waitForIdle()
+        compose.onAllNodesWithText("Stickers").assertCountEquals(0)
+        compose.runOnIdle { assertEquals(1, attachmentRequests) }
+    }
+
+
+    @Test
+    fun compactConversationHeaderKeepsTheConnectedStatusVisible() {
+        compose.setContent {
+            AharaneTheme(themeMode = "light") {
+                Box(Modifier.width(360.dp).height(720.dp)) {
+                    ConversationScreen(
+                        conversation = testConversation().copy(title = "A longer contact name"),
+                        messages = emptyList(),
+                        connected = true,
+                        onBack = {},
+                        onSend = { _, _ -> }
+                    )
+                }
+            }
+        }
+
+        compose.onNodeWithTag("conversation-session-status")
+            .assertIsDisplayed()
+            .assertTextEquals("Connected")
+    }
+
 
 }
 

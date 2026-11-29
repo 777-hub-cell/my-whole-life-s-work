@@ -188,7 +188,7 @@ class LibraryAndUpdatesTest {
         compose.waitForIdle()
         compose.onNodeWithTag("check-for-updates").assertIsDisplayed().performClick()
         compose.waitUntil(5_000) { checks == 1 && compose.onAllNodesWithText("Last successful check: 2026-11-29T12:00:00Z").fetchSemanticsNodes().isNotEmpty() }
-        compose.onNodeWithText("Last successful check · 2026-11-29T12:00:00Z").assertIsDisplayed()
+        compose.onNodeWithText("Last successful check: 2026-11-29T12:00:00Z").assertIsDisplayed()
         compose.onNodeWithText("Saved catalogue: " + catalogue.version.take(12)).assertIsDisplayed()
         capture("updates-after-authenticated-check-fixture")
     }

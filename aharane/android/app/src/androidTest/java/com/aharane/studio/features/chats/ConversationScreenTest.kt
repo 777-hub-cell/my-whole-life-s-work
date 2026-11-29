@@ -1101,7 +1101,7 @@ class ConversationScreenTest {
 
 
     @Test
-    fun compactConversationHeaderKeepsTheConnectedStatusVisible() {
+    fun conversationHeaderShowsContactNameWithoutAccountTypeOrConnectionStrip() {
         compose.setContent {
             AharaneTheme(themeMode = "light") {
                 Box(Modifier.width(360.dp).height(720.dp)) {
@@ -1116,9 +1116,11 @@ class ConversationScreenTest {
             }
         }
 
-        compose.onNodeWithTag("conversation-session-status")
-            .assertIsDisplayed()
-            .assertTextEquals("Connected")
+        compose.onNodeWithText("A longer contact name").assertIsDisplayed()
+        compose.onAllNodesWithTag("conversation-account-badge").assertCountEquals(0)
+        compose.onAllNodesWithTag("conversation-session-status").assertCountEquals(0)
+        compose.onAllNodesWithText("Direct").assertCountEquals(0)
+        compose.onAllNodesWithText("Connected").assertCountEquals(0)
     }
 
 

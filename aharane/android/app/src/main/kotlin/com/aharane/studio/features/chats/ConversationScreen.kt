@@ -387,7 +387,7 @@ fun ConversationScreen(
 
         Column(
             Modifier.fillMaxSize().testTag("poll-create-root")
-                .navigationBarsPadding().imePadding()
+                .statusBarsPadding().navigationBarsPadding().imePadding()
                 .background(StudioPalette.Background)
                 .padding(horizontal = 16.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)

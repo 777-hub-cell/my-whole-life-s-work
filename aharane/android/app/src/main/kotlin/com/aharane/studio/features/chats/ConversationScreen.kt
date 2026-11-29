@@ -67,8 +67,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.blur
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
@@ -322,6 +320,120 @@ fun ConversationScreen(
             replyTo != null -> replyTo = null
             else -> onBack()
         }
+    }
+
+    // Use the existing activity window for editing, avoiding dialog/IME window clipping.
+    if (pollCreateOpen) {
+            val pollKeyboard = LocalSoftwareKeyboardController.current
+            val pollFocus = LocalFocusManager.current
+            Column(
+                Modifier.fillMaxSize().navigationBarsPadding().imePadding()
+                    .background(StudioPalette.Surface)
+                    .padding(18.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Column(
+                    Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                Text("Create poll", color = StudioPalette.Ink, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                Text("Write a question and add 2–12 unique options.", color = StudioPalette.Muted, fontSize = 12.sp)
+                BasicTextField(
+                    value = pollQuestionDraft,
+                    onValueChange = { pollQuestionDraft = it.take(120) },
+                    singleLine = false,
+                    maxLines = 3,
+                    textStyle = MaterialTheme.typography.bodyMedium.copy(color = StudioPalette.Ink),
+                    modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(9.dp))
+                        .background(StudioPalette.Background).border(1.dp, StudioPalette.Line, RoundedCornerShape(9.dp))
+                        .padding(horizontal = 11.dp, vertical = 12.dp).testTag("poll-question"),
+                    decorationBox = { inner ->
+                        Box {
+                            if (pollQuestionDraft.isBlank()) Text("Poll question", color = StudioPalette.Muted, fontSize = 13.sp)
+                            inner()
+                        }
+                    }
+                )
+                pollOptionsDraft.forEachIndexed { index, option ->
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        BasicTextField(
+                            value = option,
+                            onValueChange = { value ->
+                                pollOptionsDraft = pollOptionsDraft.toMutableList().also { it[index] = value.take(100) }
+                            },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(
+                                imeAction = if (index == pollOptionsDraft.lastIndex) ImeAction.Done else ImeAction.Next
+                            ),
+                            keyboardActions = KeyboardActions(
+                                onDone = {
+                                    pollKeyboard?.hide()
+                                    pollFocus.clearFocus()
+                                }
+                            ),
+                            textStyle = MaterialTheme.typography.bodyMedium.copy(color = StudioPalette.Ink),
+                            modifier = Modifier.weight(1f).clip(RoundedCornerShape(8.dp))
+                                .background(StudioPalette.Background).border(1.dp, StudioPalette.Line, RoundedCornerShape(8.dp))
+                                .padding(horizontal = 10.dp, vertical = 10.dp).testTag("poll-option-$index"),
+                            decorationBox = { inner ->
+                                Box {
+                                    if (option.isBlank()) Text("Option ${index + 1}", color = StudioPalette.Muted, fontSize = 12.sp)
+                                    inner()
+                                }
+                            }
+                        )
+                        if (pollOptionsDraft.size > 2) {
+                            StudioPaletteAction("Remove") {
+                                pollOptionsDraft = pollOptionsDraft.filterIndexed { optionIndex, _ -> optionIndex != index }
+                            }
+                        }
+                    }
+                }
+                if (pollOptionsDraft.size < 12) {
+                    StudioPaletteAction("Add option") {
+                        pollOptionsDraft = pollOptionsDraft + ""
+                    }
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(checked = pollAllowMultiple, onCheckedChange = { pollAllowMultiple = it })
+                    Text("Allow multiple choices", color = StudioPalette.Ink, fontSize = 12.sp)
+                }
+                }
+                val normalizedOptions = pollOptionsDraft.map(String::trim)
+                val validOptions = normalizedOptions.size in 2..12 &&
+                    normalizedOptions.all(String::isNotBlank) &&
+                    normalizedOptions.map { it.lowercase(Locale.ROOT) }.distinct().size == normalizedOptions.size
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                    StudioPaletteAction("Cancel") { pollCreateOpen = false }
+                    val canSubmitPoll = connected && pollQuestionDraft.isNotBlank() && validOptions
+                    androidx.compose.material3.Button(
+                        onClick = {
+                            // The button is enabled only when these same live values
+                            // pass validation; keep submission and enabled state in sync.
+                            val question = pollQuestionDraft.trim()
+                            val options = pollOptionsDraft.map(String::trim)
+                            onCreatePoll(question, options, if (pollAllowMultiple) options.size else 1)
+                            pollKeyboard?.hide()
+                            pollFocus.clearFocus()
+                            pollCreateOpen = false
+                        },
+                        enabled = canSubmitPoll,
+                        modifier = Modifier.testTag("poll-create-submit"),
+                        shape = RoundedCornerShape(10.dp),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 9.dp),
+                        colors = androidx.compose.material3.ButtonDefaults.buttonColors(
+                            containerColor = StudioPalette.Accent,
+                            contentColor = MaterialTheme.colorScheme.onPrimary,
+                            disabledContainerColor = StudioPalette.Background,
+                            disabledContentColor = StudioPalette.Muted
+                        )
+                    ) {
+                        Text("Create poll", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+            }
+
+        return
     }
 
     Column(
@@ -1287,122 +1399,6 @@ fun ConversationScreen(
                         deleteMessage = null
                     }) {
                         Text("Delete", color = StudioPalette.Bad)
-                    }
-                }
-            }
-        }
-    }
-
-    if (pollCreateOpen) {
-        androidx.compose.ui.window.Dialog(
-            onDismissRequest = { pollCreateOpen = false },
-            properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)
-        ) {
-            val pollKeyboard = LocalSoftwareKeyboardController.current
-            val pollFocus = LocalFocusManager.current
-            Column(
-                Modifier.fillMaxSize().systemBarsPadding().imePadding()
-                    .background(StudioPalette.Surface)
-                    .padding(18.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Column(
-                    Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                Text("Create poll", color = StudioPalette.Ink, fontSize = 18.sp, fontWeight = FontWeight.Bold)
-                Text("Write a question and add 2–12 unique options.", color = StudioPalette.Muted, fontSize = 12.sp)
-                BasicTextField(
-                    value = pollQuestionDraft,
-                    onValueChange = { pollQuestionDraft = it.take(120) },
-                    singleLine = false,
-                    maxLines = 3,
-                    textStyle = MaterialTheme.typography.bodyMedium.copy(color = StudioPalette.Ink),
-                    modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(9.dp))
-                        .background(StudioPalette.Background).border(1.dp, StudioPalette.Line, RoundedCornerShape(9.dp))
-                        .padding(horizontal = 11.dp, vertical = 12.dp).testTag("poll-question"),
-                    decorationBox = { inner ->
-                        Box {
-                            if (pollQuestionDraft.isBlank()) Text("Poll question", color = StudioPalette.Muted, fontSize = 13.sp)
-                            inner()
-                        }
-                    }
-                )
-                pollOptionsDraft.forEachIndexed { index, option ->
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        BasicTextField(
-                            value = option,
-                            onValueChange = { value ->
-                                pollOptionsDraft = pollOptionsDraft.toMutableList().also { it[index] = value.take(100) }
-                            },
-                            singleLine = true,
-                            keyboardOptions = KeyboardOptions(
-                                imeAction = if (index == pollOptionsDraft.lastIndex) ImeAction.Done else ImeAction.Next
-                            ),
-                            keyboardActions = KeyboardActions(
-                                onDone = {
-                                    pollKeyboard?.hide()
-                                    pollFocus.clearFocus()
-                                }
-                            ),
-                            textStyle = MaterialTheme.typography.bodyMedium.copy(color = StudioPalette.Ink),
-                            modifier = Modifier.weight(1f).clip(RoundedCornerShape(8.dp))
-                                .background(StudioPalette.Background).border(1.dp, StudioPalette.Line, RoundedCornerShape(8.dp))
-                                .padding(horizontal = 10.dp, vertical = 10.dp).testTag("poll-option-$index"),
-                            decorationBox = { inner ->
-                                Box {
-                                    if (option.isBlank()) Text("Option ${index + 1}", color = StudioPalette.Muted, fontSize = 12.sp)
-                                    inner()
-                                }
-                            }
-                        )
-                        if (pollOptionsDraft.size > 2) {
-                            StudioPaletteAction("Remove") {
-                                pollOptionsDraft = pollOptionsDraft.filterIndexed { optionIndex, _ -> optionIndex != index }
-                            }
-                        }
-                    }
-                }
-                if (pollOptionsDraft.size < 12) {
-                    StudioPaletteAction("Add option") {
-                        pollOptionsDraft = pollOptionsDraft + ""
-                    }
-                }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Checkbox(checked = pollAllowMultiple, onCheckedChange = { pollAllowMultiple = it })
-                    Text("Allow multiple choices", color = StudioPalette.Ink, fontSize = 12.sp)
-                }
-                }
-                val normalizedOptions = pollOptionsDraft.map(String::trim)
-                val validOptions = normalizedOptions.size in 2..12 &&
-                    normalizedOptions.all(String::isNotBlank) &&
-                    normalizedOptions.map { it.lowercase(Locale.ROOT) }.distinct().size == normalizedOptions.size
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                    StudioPaletteAction("Cancel") { pollCreateOpen = false }
-                    val canSubmitPoll = connected && pollQuestionDraft.isNotBlank() && validOptions
-                    androidx.compose.material3.Button(
-                        onClick = {
-                            // The button is enabled only when these same live values
-                            // pass validation; keep submission and enabled state in sync.
-                            val question = pollQuestionDraft.trim()
-                            val options = pollOptionsDraft.map(String::trim)
-                            onCreatePoll(question, options, if (pollAllowMultiple) options.size else 1)
-                            pollKeyboard?.hide()
-                            pollFocus.clearFocus()
-                            pollCreateOpen = false
-                        },
-                        enabled = canSubmitPoll,
-                        modifier = Modifier.testTag("poll-create-submit"),
-                        shape = RoundedCornerShape(10.dp),
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 9.dp),
-                        colors = androidx.compose.material3.ButtonDefaults.buttonColors(
-                            containerColor = StudioPalette.Accent,
-                            contentColor = MaterialTheme.colorScheme.onPrimary,
-                            disabledContainerColor = StudioPalette.Background,
-                            disabledContentColor = StudioPalette.Muted
-                        )
-                    ) {
-                        Text("Create poll", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                     }
                 }
             }

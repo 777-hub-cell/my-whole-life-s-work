@@ -1309,10 +1309,13 @@ fun ConversationScreen(
                     .clip(RoundedCornerShape(18.dp))
                     .background(StudioPalette.Surface)
                     .padding(18.dp)
-                    .heightIn(max = 524.dp)
-                    .verticalScroll(rememberScrollState()),
+                    .heightIn(max = 524.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
+                Column(
+                    Modifier.weight(1f, fill = false).fillMaxWidth().verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
                 Text("Create poll", color = StudioPalette.Ink, fontSize = 18.sp, fontWeight = FontWeight.Bold)
                 Text("Write a question and add 2–12 unique options.", color = StudioPalette.Muted, fontSize = 12.sp)
                 BasicTextField(
@@ -1375,6 +1378,7 @@ fun ConversationScreen(
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Checkbox(checked = pollAllowMultiple, onCheckedChange = { pollAllowMultiple = it })
                     Text("Allow multiple choices", color = StudioPalette.Ink, fontSize = 12.sp)
+                }
                 }
                 val normalizedOptions = pollOptionsDraft.map(String::trim)
                 val validOptions = normalizedOptions.size in 2..12 &&

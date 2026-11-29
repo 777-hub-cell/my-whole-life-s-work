@@ -377,7 +377,6 @@ class ConversationScreenTest {
         compose.onNodeWithTag("poll-question").assertTextEquals("Lunch?")
         compose.onNodeWithTag("poll-create-submit")
             .assertIsEnabled()
-            .performScrollTo()
             .assertIsDisplayed()
             .performClick()
         compose.waitForIdle()

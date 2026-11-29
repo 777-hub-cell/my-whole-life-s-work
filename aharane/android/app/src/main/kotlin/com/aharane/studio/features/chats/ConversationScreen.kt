@@ -60,6 +60,8 @@ import androidx.compose.material.icons.outlined.Stop
 import androidx.compose.material.icons.outlined.Videocam
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
@@ -894,7 +896,7 @@ fun ConversationScreen(
                             },
                             onKeepOffline = { onKeepMediaOffline(message) },
                             onViewOnce = { onViewOnce(message) },
-                            onStar = { actionMessage = message },
+                            onMoreActions = { actionMessage = message },
                             connected = connected,
                             mediaPreview = mediaPreviews[mediaKey(message)],
                             mediaPreviewUnavailable = message.messageId in mediaPreviewErrors,
@@ -1214,17 +1216,6 @@ fun ConversationScreen(
 
     if (actionMessage != null) {
         val selected = actionMessage!!
-        var showMoreReactions by remember(selected.messageId) { mutableStateOf(false) }
-        val quickReactions = listOf("👍", "❤️", "😂", "😮", "😢", "🙏")
-        val extraReactions = listOf(
-            "🔥", "👏", "🎉", "😍", "🥰", "💯",
-            "🤔", "😭", "🙌", "😎", "🥳", "👀",
-            "✅", "🙏", "🤝", "💪", "✨", "😅"
-        )
-        val chooseReaction: (String) -> Unit = { emoji ->
-            onReactMessage(selected, emoji)
-            actionMessage = null
-        }
         androidx.compose.ui.window.Dialog(onDismissRequest = { actionMessage = null }) {
             Column(
                 Modifier.fillMaxWidth().widthIn(max = 360.dp)
@@ -1233,56 +1224,6 @@ fun ConversationScreen(
                     .padding(12.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Row(
-                    Modifier.fillMaxWidth().testTag("message-reaction-tray"),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    quickReactions.forEachIndexed { index, emoji ->
-                        Box(
-                            Modifier.weight(1f).height(40.dp).clip(CircleShape)
-                                .clickable { chooseReaction(emoji) }
-                                .testTag("message-reaction-choice-$index")
-                                .semantics { contentDescription = "React with $emoji" },
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(emoji, fontSize = 21.sp)
-                        }
-                    }
-                    Box(
-                        Modifier.size(40.dp).clip(CircleShape)
-                            .clickable { showMoreReactions = !showMoreReactions }
-                            .testTag("message-more-reactions")
-                            .semantics { contentDescription = "More reactions" },
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(if (showMoreReactions) "−" else "+", fontSize = 22.sp, fontWeight = FontWeight.Medium)
-                    }
-                }
-                if (showMoreReactions) {
-                    Column(
-                        Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
-                            .background(StudioPalette.Background).padding(vertical = 2.dp),
-                        verticalArrangement = Arrangement.spacedBy(0.dp)
-                    ) {
-                        extraReactions.chunked(6).forEachIndexed { rowIndex, row ->
-                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-                                row.forEachIndexed { columnIndex, emoji ->
-                                    Box(
-                                        Modifier.weight(1f).height(40.dp)
-                                            .clickable { chooseReaction(emoji) }
-                                            .testTag("message-extra-reaction-$rowIndex-$columnIndex")
-                                            .semantics { contentDescription = "React with $emoji" },
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Text(emoji, fontSize = 21.sp)
-                                    }
-                                }
-                                repeat(6 - row.size) { Spacer(Modifier.weight(1f)) }
-                            }
-                        }
-                    }
-                }
                 Column(
                     Modifier.fillMaxWidth().clip(RoundedCornerShape(11.dp))
                         .background(StudioPalette.Background).padding(horizontal = 11.dp, vertical = 9.dp),
@@ -1304,15 +1245,6 @@ fun ConversationScreen(
                     )
                 }
                 Box(Modifier.fillMaxWidth().height(1.dp).background(StudioPalette.Line))
-                StudioPaletteAction("Reply") {
-                    replyTo = selected
-                    actionMessage = null
-                    conversationScope.launch {
-                        delay(100)
-                        composerFocusRequester.requestFocus()
-                        keyboardController?.show()
-                    }
-                }
                 if (
                     aiReplyAvailable &&
                     selected.direction == MessageDirection.INCOMING &&
@@ -1727,7 +1659,7 @@ private fun MessageBubble(
     onOpenMedia: () -> Unit,
     onKeepOffline: () -> Unit,
     onViewOnce: () -> Unit,
-    onStar: () -> Unit,
+    onMoreActions: () -> Unit,
     connected: Boolean,
     mediaPreview: ImageBitmap?,
     mediaPreviewUnavailable: Boolean,
@@ -1769,6 +1701,10 @@ private fun MessageBubble(
     }
     val outgoing = message.direction == MessageDirection.OUTGOING
     val reactionChips = remember(message.reactions) { summarizeMessageReactions(message.reactions) }
+    var messageActionsOpen by remember(message.messageId) { mutableStateOf(false) }
+    var showMoreReactions by remember(message.messageId) { mutableStateOf(false) }
+    val quickReactions = listOf("👍", "❤️", "😂", "😮", "😢", "🙏")
+    val extraReactions = listOf("🔥", "👏", "🎉", "😍", "🥰", "💯", "🤔", "😭", "🙌", "😎", "🥳", "👀", "✅", "🤝", "💪", "✨", "😅")
     val swipeOffset = remember(message.messageId) { ComposeAnimatable(0f) }
     val swipeThreshold = with(LocalDensity.current) { 64.dp.toPx() }
     val swipeLimit = with(LocalDensity.current) { 98.dp.toPx() }
@@ -1848,6 +1784,7 @@ private fun MessageBubble(
             Modifier.widthIn(max = 310.dp),
             horizontalAlignment = if (outgoing) Alignment.End else Alignment.Start
         ) {
+        Box {
         Column(
             Modifier
                 .clip(
@@ -1867,7 +1804,12 @@ private fun MessageBubble(
                 )
                 .combinedClickable(
                     onClick = {},
-                    onLongClick = { if (connected) onStar() }
+                    onLongClick = {
+                        if (connected) {
+                            showMoreReactions = false
+                            messageActionsOpen = true
+                        }
+                    }
                 )
                 .testTag("message-bubble-" + message.messageId)
                 .padding(horizontal = 12.dp, vertical = 8.dp)
@@ -2057,6 +1999,95 @@ private fun MessageBubble(
                     }
                 }
             }
+        }
+        DropdownMenu(
+            expanded = messageActionsOpen,
+            onDismissRequest = { messageActionsOpen = false },
+            modifier = Modifier.width(304.dp)
+                .testTag("message-reaction-menu-${message.messageId}")
+        ) {
+            Column(
+                Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 7.dp),
+                verticalArrangement = Arrangement.spacedBy(7.dp)
+            ) {
+                Row(
+                    Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp))
+                        .background(StudioPalette.Background)
+                        .testTag("message-reaction-tray")
+                        .padding(horizontal = 3.dp, vertical = 2.dp),
+                    horizontalArrangement = Arrangement.SpaceEvenly,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    quickReactions.forEachIndexed { index, emoji ->
+                        Box(
+                            Modifier.weight(1f).height(40.dp).clip(CircleShape)
+                                .clickable {
+                                    onReact(emoji)
+                                    messageActionsOpen = false
+                                }
+                                .testTag("message-reaction-choice-$index")
+                                .semantics { contentDescription = "React with $emoji" },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(emoji, fontSize = 21.sp)
+                        }
+                    }
+                    Box(
+                        Modifier.size(40.dp).clip(CircleShape)
+                            .clickable { showMoreReactions = !showMoreReactions }
+                            .testTag("message-more-reactions")
+                            .semantics { contentDescription = "More reactions" },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(if (showMoreReactions) "−" else "+", fontSize = 22.sp, fontWeight = FontWeight.Medium)
+                    }
+                }
+                if (showMoreReactions) {
+                    Column(
+                        Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
+                            .background(StudioPalette.Background).padding(vertical = 2.dp)
+                    ) {
+                        extraReactions.chunked(6).forEachIndexed { rowIndex, row ->
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+                                row.forEachIndexed { columnIndex, emoji ->
+                                    Box(
+                                        Modifier.weight(1f).height(40.dp)
+                                            .clickable {
+                                                onReact(emoji)
+                                                messageActionsOpen = false
+                                            }
+                                            .testTag("message-extra-reaction-$rowIndex-$columnIndex")
+                                            .semantics { contentDescription = "React with $emoji" },
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text(emoji, fontSize = 21.sp)
+                                    }
+                                }
+                                repeat(6 - row.size) { Spacer(Modifier.weight(1f)) }
+                            }
+                        }
+                    }
+                }
+                DropdownMenuItem(
+                    text = { Text("Reply") },
+                    leadingIcon = { Icon(Icons.Outlined.ChatBubbleOutline, contentDescription = null) },
+                    onClick = {
+                        messageActionsOpen = false
+                        onReply()
+                    },
+                    modifier = Modifier.testTag("message-action-reply")
+                )
+                DropdownMenuItem(
+                    text = { Text("More actions") },
+                    leadingIcon = { Icon(Icons.Outlined.MoreVert, contentDescription = null) },
+                    onClick = {
+                        messageActionsOpen = false
+                        onMoreActions()
+                    },
+                    modifier = Modifier.testTag("message-action-more")
+                )
+            }
+        }
         }
         if (reactionChips.isNotEmpty()) {
             Row(

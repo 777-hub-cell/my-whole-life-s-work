@@ -54,6 +54,20 @@ try {
     code: "export async function run(inputs, context) { return { result: String(inputs.value ?? '') } }",
     revision: 1, sha256: "test-fixture"
   };
+  // Synthetic conversations are used only by this isolated screenshot run.
+  const sampleChats = [
+    { jid: "2348000000001@s.whatsapp.net", name: "Mira", group: false, unreadCount: 2, lastMessage: "That works perfectly. Thanks!", timestamp: Date.now() - 2 * 60_000, fromMe: false },
+    { jid: "120363000000001@g.us", name: "Design Team", group: true, unreadCount: 4, lastMessage: "I’ve shared the latest mock-up.", timestamp: Date.now() - 11 * 60_000, fromMe: false },
+    { jid: "2348000000002@s.whatsapp.net", name: "Quincy", group: false, unreadCount: 0, lastMessage: "See you tomorrow.", timestamp: Date.now() - 56 * 60_000, fromMe: true },
+    { jid: "120363000000002@g.us", name: "Family Group", group: true, unreadCount: 0, lastMessage: "Dinner at 7?", timestamp: Date.now() - 4 * 60 * 60_000, fromMe: false }
+  ];
+  const sampleMessages = [
+    { id: "sample-chat-01", fromMe: false, text: "Hey! Did you get a chance to look at the latest update?", timestamp: Date.now() - 42 * 60_000, status: "read", type: "text", pushName: "Mira" },
+    { id: "sample-chat-02", fromMe: true, text: "Yes, I’ve reviewed it. The conversation screen is coming together nicely.", timestamp: Date.now() - 40 * 60_000, status: "read", type: "text" },
+    { id: "sample-chat-03", fromMe: false, text: "Great! I especially like how quickly the messages appear.", timestamp: Date.now() - 38 * 60_000, status: "read", type: "text", pushName: "Mira" },
+    { id: "sample-chat-04", fromMe: true, text: "I’m checking the mobile layout and message controls too.", timestamp: Date.now() - 35 * 60_000, status: "read", type: "text" },
+    { id: "sample-chat-05", fromMe: false, text: "That works perfectly. Thanks!", timestamp: Date.now() - 2 * 60_000, status: "read", type: "text", pushName: "Mira", reactions: [{ emoji: "👍", actor: "You" }] }
+  ];
   await page.route("**/aharane/api/**", async route => {
     const path = new URL(route.request().url()).pathname.replace("/aharane/api/", "");
     let body;
@@ -95,6 +109,9 @@ try {
     else if (path === "engines/text_transform") body = { ok: true, engine: sampleEngine, executionAvailable: true };
     else if (path === "engines/text_transform/capabilities") body = { ok: true, revision: 1, capabilities: { contractVersion: 1, permissions: [], neverGranted: ["filesystem", "process", "shell", "whatsapp"], limits: { timeoutMs: 10000 } }, diagnostics: { findings: [] } };
     else if (path === "engines/text_transform/run") body = { ok: true, outcome: "success", outputs: { result: "sample" }, durationMs: 2, networkCalls: 0 };
+    else if (path === "chats/private") body = { ok: true, chats: sampleChats, preferences: { pinned: [], muted: [], archived: [] } };
+    else if (path.startsWith("chats/private/") && path.endsWith("/messages")) body = { ok: true, messages: sampleMessages, hasMore: false, nextBefore: null };
+    else if (path.startsWith("chats/private/") && path.includes("/search")) body = { ok: true, results: [] };
     else body = { ok: true };
     await route.fulfill({
       status: 200,
@@ -224,7 +241,32 @@ try {
   await shot("12-desktop-engine-details");
   await page.locator("[data-engine-edit]").click();
   await shot("13-desktop-engine-editor");
-  console.log("Captured mobile and desktop Studio, Builder canvas, node configuration and Engine screens.");
+
+  // Capture the production Chat UI with isolated, clearly synthetic API fixtures.
+  await page.locator("[data-engine-back]").click();
+  await page.locator("[data-wb-back]").click();
+  await page.setViewportSize({ width: 412, height: 915 });
+  await activateNav("Chats");
+  await page.waitForSelector(".chat-row-wrap", { timeout: 15000 });
+  await delay(250);
+  await shot("15-chat-list-mobile");
+  await page.locator(".chat-row-wrap .row").first().click();
+  await page.waitForSelector("#chat.open #msgs .b", { timeout: 15000 });
+  await delay(250);
+  await shot("16-chat-conversation-mobile");
+  await page.locator("#chat-search-toggle").click();
+  await shot("17-chat-conversation-search-mobile");
+  await page.locator("#chat-search-close").click();
+
+  await page.locator("#cb").click();
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  await delay(200);
+  await shot("18-chat-list-desktop");
+  await page.locator(".chat-row-wrap .row").first().click();
+  await page.waitForSelector("#chat.open #msgs .b", { timeout: 15000 });
+  await delay(200);
+  await shot("19-chat-conversation-desktop");
+  console.log("Captured mobile and desktop Studio, Builder, Engine and Chat screens using isolated sample chat data.");
 } finally {
   if (browser) await browser.close();
   try { process.kill(-server.pid, "SIGTERM"); } catch {}

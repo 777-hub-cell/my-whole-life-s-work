@@ -637,6 +637,7 @@ test('native node faces retain version metadata and the Engine Library quick act
  
 test('Builder node headers use the same category label as the source node library', async () => {
   const workspace = await read('../control-centre/web-workspace.js')
+  const css = await read('../control-centre/styles.css')
   assert.ok(workspace.includes('const group=W.groups.find(item=>(item.nodes||[]).some(entry=>entry.type===node.type))'))
   assert.ok(workspace.includes('class="wb-native-left"'))
   assert.ok(css.includes('.wb-command-screen .wb-native-left'))

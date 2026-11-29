@@ -876,7 +876,14 @@ fun ConversationScreen(
                                 !message.senderName.isNullOrBlank() && previous.senderName == message.senderName &&
                                 sameDay(previous.timestampMillis, message.timestampMillis),
                             reply = message.replyToMessageId?.let { id -> messages.firstOrNull { it.messageId == id && it.key == conversation.key } },
-                            onReply = { replyTo = message },
+                            onReply = {
+                                replyTo = message
+                                conversationScope.launch {
+                                    delay(100)
+                                    composerFocusRequester.requestFocus()
+                                    keyboardController?.show()
+                                }
+                            },
                             onOpenQuoted = {
                                 val quotedIndex = visible.indexOfFirst {
                                     it.messageId == message.replyToMessageId && it.key == conversation.key
@@ -1805,10 +1812,8 @@ private fun MessageBubble(
                 .combinedClickable(
                     onClick = {},
                     onLongClick = {
-                        if (connected) {
-                            showMoreReactions = false
-                            messageActionsOpen = true
-                        }
+                        showMoreReactions = false
+                        messageActionsOpen = true
                     }
                 )
                 .testTag("message-bubble-" + message.messageId)
@@ -2021,7 +2026,7 @@ private fun MessageBubble(
                     quickReactions.forEachIndexed { index, emoji ->
                         Box(
                             Modifier.weight(1f).height(40.dp).clip(CircleShape)
-                                .clickable {
+                                .clickable(enabled = connected) {
                                     onReact(emoji)
                                     messageActionsOpen = false
                                 }
@@ -2052,7 +2057,7 @@ private fun MessageBubble(
                                 row.forEachIndexed { columnIndex, emoji ->
                                     Box(
                                         Modifier.weight(1f).height(40.dp)
-                                            .clickable {
+                                            .clickable(enabled = connected) {
                                                 onReact(emoji)
                                                 messageActionsOpen = false
                                             }

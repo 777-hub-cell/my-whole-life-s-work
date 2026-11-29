@@ -440,6 +440,8 @@ class ConversationScreenTest {
             }
         }
         compose.onNodeWithTag("conversation-empty-state").assertIsDisplayed()
+        compose.onNodeWithTag("conversation-session-status").assertIsDisplayed()
+        compose.onNodeWithText("Connected").assertIsDisplayed()
         compose.onNodeWithText("Messages from this conversation will appear here.").assertIsDisplayed()
     }
 

@@ -523,7 +523,11 @@ fun ConversationScreen(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                Row(
+                    Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
                     Box(
                         Modifier.clip(RoundedCornerShape(999.dp))
                             .background(StudioPalette.Soft)
@@ -540,12 +544,13 @@ fun ConversationScreen(
                     }
                     Text("·", color = StudioPalette.Muted, fontSize = 11.sp)
                     Text(
-                        if (conversation.isGroup) "Group conversation" else "Direct chat",
+                        if (conversation.isGroup) "Group" else "Direct",
                         color = StudioPalette.Muted,
                         fontSize = 10.5.sp,
                         lineHeight = 14.sp,
                         maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
                     )
                     Text("·", color = StudioPalette.Muted, fontSize = 11.sp)
                     Box(
@@ -558,6 +563,7 @@ fun ConversationScreen(
                         fontSize = 10.sp,
                         lineHeight = 14.sp,
                         maxLines = 1,
+                        softWrap = false,
                         modifier = Modifier.testTag("conversation-session-status")
                     )
                 }

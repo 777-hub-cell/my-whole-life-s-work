@@ -1,6 +1,11 @@
 package com.aharane.studio.features.chats
 
 import androidx.compose.ui.test.printToString
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.width
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
@@ -778,6 +783,27 @@ class ConversationScreenTest {
         compose.onNodeWithText("Sign in to send stickers.").assertIsDisplayed()
         compose.onNodeWithTag("conversation-composer").assertTextEquals("Draft stays on this phone")
     }
+    @Test
+    fun compactConversationHeaderKeepsTheConnectedStatusVisible() {
+        compose.setContent {
+            AharaneTheme(themeMode = "light") {
+                Box(Modifier.width(360.dp).height(720.dp)) {
+                    ConversationScreen(
+                        conversation = testConversation().copy(title = "A longer contact name"),
+                        messages = emptyList(),
+                        connected = true,
+                        onBack = {},
+                        onSend = { _, _ -> }
+                    )
+                }
+            }
+        }
+
+        compose.onNodeWithTag("conversation-session-status")
+            .assertIsDisplayed()
+            .assertTextEquals("Connected")
+    }
+
     @Test
     fun emptyConversationShowsHelpfulEmptyStateInsteadOfBlankSurface() {
         compose.setContent {

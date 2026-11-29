@@ -857,23 +857,14 @@ private fun ChatListRow(
                 overflow = TextOverflow.Ellipsis
             )
             if (showPreview) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    if (chat.lastMessageFromMe) {
-                        Text("✓✓", color = StudioPalette.Accent, fontSize = 10.sp, fontWeight = FontWeight.Bold)
-                    }
-                    Text(
-                        previewText,
-                        color = StudioPalette.Muted,
-                        fontSize = 12.5.sp,
-                        lineHeight = 17.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f)
-                    )
-                }
+                Text(
+                    if (chat.lastMessageFromMe) "You: $previewText" else previewText,
+                    color = StudioPalette.Muted,
+                    fontSize = 12.5.sp,
+                    lineHeight = 17.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
         }
         Column(

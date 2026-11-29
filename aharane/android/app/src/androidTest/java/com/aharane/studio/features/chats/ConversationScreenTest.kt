@@ -449,6 +449,10 @@ class ConversationScreenTest {
 
         compose.onNodeWithContentDescription("Conversation options").performClick()
         compose.onNodeWithText("Create poll").performClick()
+        compose.onNodeWithTag("poll-create-root").assertIsDisplayed()
+        compose.onNodeWithText("QUESTION").assertIsDisplayed()
+        compose.onNodeWithText("ANSWER OPTIONS").assertIsDisplayed()
+        compose.onNodeWithText("Allow multiple choices").assertIsDisplayed()
         compose.onNodeWithTag("poll-question").performClick().performTextInput("Lunch?")
         compose.onNodeWithTag("poll-question").assertTextEquals("Lunch?")
         compose.onNodeWithTag("poll-option-0").performClick().performTextInput("Jollof rice")

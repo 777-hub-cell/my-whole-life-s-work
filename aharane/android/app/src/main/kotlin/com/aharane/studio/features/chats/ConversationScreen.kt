@@ -1061,7 +1061,12 @@ fun ConversationScreen(
                         Icons.Outlined.AttachFile,
                         "Attach image, video, audio or document",
                         enabled = canQueueMedia && !voiceRecording,
-                        onClick = onAttach
+                        onClick = {
+                            stickerTrayOpen = false
+                            keyboardController?.hide()
+                            focusManager.clearFocus()
+                            onAttach()
+                        }
                     )
                 }
             }
@@ -1078,7 +1083,14 @@ fun ConversationScreen(
                         CircleShape
                     )
                     .clickable(enabled = if (hasDraft) connected else canQueueMedia) {
-                        if (hasDraft) sendDraft() else onRecordVoice()
+                        if (hasDraft) {
+                            sendDraft()
+                        } else {
+                            stickerTrayOpen = false
+                            keyboardController?.hide()
+                            focusManager.clearFocus()
+                            onRecordVoice()
+                        }
                     }.testTag("conversation-send"),
                 contentAlignment = Alignment.Center
             ) {
@@ -1106,7 +1118,12 @@ fun ConversationScreen(
                     onSendSticker(entry)
                     stickerTrayOpen = false
                 },
-                onAdd = onPickSticker,
+                onAdd = {
+                    stickerTrayOpen = false
+                    keyboardController?.hide()
+                    focusManager.clearFocus()
+                    onPickSticker()
+                },
                 onDelete = onDeleteSticker,
                 onRecent = { recentStickerDialogOpen = true }
             )

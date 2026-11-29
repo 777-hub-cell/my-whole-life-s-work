@@ -501,6 +501,32 @@ class ConversationScreenTest {
     }
 
     @Test
+    fun openingAttachmentPickerClosesStickerTrayBeforeCallingHost() {
+        var attachmentRequests = 0
+        compose.setContent {
+            AharaneTheme(themeMode = "light") {
+                ConversationScreen(
+                    conversation = testConversation(),
+                    messages = emptyList(),
+                    connected = true,
+                    onBack = {},
+                    onSend = { _, _ -> },
+                    onAttach = { attachmentRequests++ }
+                )
+            }
+        }
+
+        compose.onNodeWithContentDescription("Open sticker tray").performClick()
+        compose.onNodeWithText("Stickers").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Attach image, video, audio or document")
+            .assertIsDisplayed()
+            .performClick()
+        compose.waitForIdle()
+        compose.onAllNodesWithText("Stickers").assertCountEquals(0)
+        compose.runOnIdle { assertEquals(1, attachmentRequests) }
+    }
+
+    @Test
     fun connectedComposerOpensStickerTrayBeforeImportingASticker() {
         var stickerPickerRequests = 0
         var sentMessages = 0

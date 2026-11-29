@@ -1301,13 +1301,13 @@ fun ConversationScreen(
             val pollKeyboard = LocalSoftwareKeyboardController.current
             val pollFocus = LocalFocusManager.current
             Column(
-                Modifier.fillMaxSize().systemBarsPadding().imePadding()
+                Modifier.fillMaxSize().testTag("poll-create-root").systemBarsPadding().imePadding()
                     .background(StudioPalette.Surface)
                     .padding(18.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Column(
-                    Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()),
+                    Modifier.weight(1f).fillMaxWidth().testTag("poll-create-fields").verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                 Text("Create poll", color = StudioPalette.Ink, fontSize = 18.sp, fontWeight = FontWeight.Bold)
@@ -1377,7 +1377,7 @@ fun ConversationScreen(
                 val validOptions = normalizedOptions.size in 2..12 &&
                     normalizedOptions.all(String::isNotBlank) &&
                     normalizedOptions.map { it.lowercase(Locale.ROOT) }.distinct().size == normalizedOptions.size
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                Row(Modifier.fillMaxWidth().testTag("poll-create-actions"), horizontalArrangement = Arrangement.End) {
                     StudioPaletteAction("Cancel") { pollCreateOpen = false }
                     val canSubmitPoll = connected && pollQuestionDraft.isNotBlank() && validOptions
                     androidx.compose.material3.Button(

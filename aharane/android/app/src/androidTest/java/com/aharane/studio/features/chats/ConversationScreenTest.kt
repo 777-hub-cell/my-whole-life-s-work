@@ -28,10 +28,51 @@ import com.aharane.studio.core.model.ConversationKey
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TestWatcher
+import org.junit.runner.Description
+import androidx.compose.ui.test.isRoot
+import androidx.compose.ui.test.printToString
+import java.io.File
+import android.graphics.Bitmap
 
 class ConversationScreenTest {
-    @get:Rule
+    @get:Rule(order = 0)
     val compose = createComposeRule()
+
+    // Capture before the Compose rule disposes the dialog window. This preserves
+    // evidence for layout/IME failures rather than retrying or weakening assertions.
+    @get:Rule(order = 1)
+    val diagnostics = object : TestWatcher() {
+        override fun failed(error: Throwable, description: Description) {
+            val instrumentation = InstrumentationRegistry.getInstrumentation()
+            val output = File(instrumentation.targetContext.getExternalFilesDir(null), "poll-diagnostics")
+            output.mkdirs()
+            val prefix = description.methodName.replace(Regex("[^a-zA-Z0-9_-]"), "_")
+            runCatching {
+                instrumentation.uiAutomation.takeScreenshot()?.let { bitmap ->
+                    File(output, "$prefix.png").outputStream().use {
+                        bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)
+                    }
+                    bitmap.recycle()
+                }
+            }
+            runCatching {
+                val roots = compose.onAllNodes(isRoot(), useUnmergedTree = true)
+                val tree = roots.fetchSemanticsNodes().indices.joinToString("\n\n") {
+                    roots[it].printToString()
+                }
+                File(output, "$prefix-semantics.txt").writeText(tree)
+                android.util.Log.e("PollDiagnostics", tree)
+            }
+            runCatching {
+                instrumentation.uiAutomation.executeShellCommand("dumpsys window windows").use { descriptor ->
+                    android.os.ParcelFileDescriptor.AutoCloseInputStream(descriptor).bufferedReader().use {
+                        File(output, "$prefix-windows.txt").writeText(it.readText())
+                    }
+                }
+            }
+        }
+    }
 
     @Test
     fun aiReplyIsHiddenWhenTheServerHasNoConfiguredAiProvider() {

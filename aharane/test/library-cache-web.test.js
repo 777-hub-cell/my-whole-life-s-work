@@ -7,8 +7,8 @@ const port = { id: 'text', label: 'Text', type: 'string', required: true }
 const base = { name: 'Text', description: 'Trusted text tools', category: 'Tools', version: '1.0.0', schemaVersion: 1, minimumAppVersion: '0.1.0', accountScopes: ['private', 'public'], capabilities: [], deprecated: false }
 function envelope(mutate = value => value) {
   const payload = JSON.stringify(mutate({ schemaVersion: 1, minimumAppVersion: '0.1.0', assets: [
-    { ...base, id: 'aharane.text', kind: 'engine', operations: [{ id: 'text.echo', handlerId: 'text.echo', inputs: [port], outputs: [port] }] },
-    { ...base, id: 'node:text.echo', kind: 'node', nodeType: 'text.echo', engineId: 'aharane.text', operationId: 'text.echo', ports: { inputs: [port], outputs: [port] }, configurationFields: [{ id: 'text', label: 'Text', control: 'text', required: true }] }
+    { ...base, id: 'aharane.text', kind: 'engine', operations: [{ id: 'text.echo', handlerId: 'text.echo', inputs: [structuredClone(port)], outputs: [structuredClone(port)] }] },
+    { ...base, id: 'node:text.echo', kind: 'node', nodeType: 'text.echo', engineId: 'aharane.text', operationId: 'text.echo', ports: { inputs: [structuredClone(port)], outputs: [structuredClone(port)] }, configurationFields: [{ id: 'text', label: 'Text', control: 'text', required: true }] }
   ] }))
   const sha256 = createHash('sha256').update(payload).digest('hex')
   return { schemaVersion: 1, catalogueVersion: sha256, sha256, payload }

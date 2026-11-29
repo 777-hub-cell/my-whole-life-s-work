@@ -1220,7 +1220,7 @@ fun VisualCommandBuilderScreen(
                     CategoryChip(group.name, category == group.name) { category = group.name }
                 }
             }
-            if (loading) {
+            if (loading && library.isEmpty()) {
                 Text("Loading node library…", color = CommandStudioPalette.Muted, fontSize = 12.sp, modifier = Modifier.padding(7.dp))
             } else if (visibleNodes.isEmpty()) {
                 Text(

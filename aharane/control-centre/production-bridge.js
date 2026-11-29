@@ -892,7 +892,9 @@ function changePasswordP(){
 async function signOutP(){try{await apiP('auth/logout',{method:'POST',body:pack({})})}catch{}await showLoginP()}
 function mapMessageP(row){
  const m={id:row.id||'',d:row.fromMe?'o':'i',t:row.text||'',ts:Number(row.timestamp)||Date.now(),r:row.status==='read',
-  mediaAvailable:row.mediaAvailable===true,mediaUnavailable:row.mediaUnavailable||'',ptt:row.ptt===true,dur:Number(row.duration)||0,reactions:Array.isArray(row.reactions)?row.reactions:[],starred:row.starred===true};
+  mediaAvailable:row.mediaAvailable===true,mediaUnavailable:row.mediaUnavailable||'',ptt:row.ptt===true,dur:Number(row.duration)||0,
+  reactions:Array.isArray(row.reactions)?row.reactions:[],starred:row.starred===true,
+  quotedMessageId:String(row.quotedMessageId||''),quotedMessageText:String(row.quotedMessageText||'')};
  if(row.viewOnce){
   m.k='once';m.id=row.id;m.type=row.type;m.f=row.type==='video'?'View-once video':'View-once photo';
   m.viewed=row.viewOnceViewed===true;m.unavailable=row.mediaUnavailable||'';
@@ -901,6 +903,19 @@ function mapMessageP(row){
  else if(row.type==='audio'){m.k='vn';m.u=row.mediaUrl||'';m.f=row.fileName||'Audio'}
  else if(row.type==='document'){m.f=row.fileName||'Attachment';m.z=fsz(row.size||0);m.dl=row.mediaUrl||''}
  if(row.pushName)m.s=row.pushName;return m;
+}
+function mapMessageBatchP(rows,chat){
+ const previous=new Map((chat?.m||[]).filter(message=>message?.id).map(message=>[String(message.id),message]));
+ const mapped=(Array.isArray(rows)?rows:[]).map(mapMessageP);
+ const byId=new Map([...previous,...mapped].filter(message=>message?.id).map(message=>[String(message.id),message]));
+ for(const message of mapped){
+  const id=message.quotedMessageId;if(!id)continue;
+  const original=byId.get(id);
+  const name=original?(original.d==='o'?'You':(original.s||chat?.n||'Contact')):'Original message';
+  const preview=original?(original.t||({img:'Photo',vid:'Video',vn:'Voice note'}[original.k]||('File · '+(original.f||'')))):(message.quotedMessageText||'Message');
+  message.q={id,ref:original||{id},n:name,t:preview};
+ }
+ return mapped;
 }
 window.openViewOnceP=async function(index){
  const message=CH[S.chat]?.m?.[index];
@@ -1040,12 +1055,12 @@ async function refreshChatsP(){
 }
 async function loadMessagesP(index=S.chat,before=0){
  let c=CH[index];if(!c?.jid)return;const jid=c.jid,account=S.cacc==='private'?'private':'public',key=account+'|'+jid+'|'+(before||'latest');P.chatJid=jid;
- if(!before){const cached=await readChatCacheP(account,'messages',jid);if(cached&&Array.isArray(cached.messages)&&S.cacc===account&&CH[index]?.jid===jid){c=CH[index];c.m=cached.messages.map(mapMessageP);const fp=JSON.stringify(cached.messages.map(m=>[m.id,m.timestamp,m.type,m.text,m.status,m.mediaUrl,m.viewOnceViewed,m.reactions,m.mediaAvailable,m.ptt]));P.messageFingerprints.set(key,fp);if(S.chat===index)drawMsgs()}}
+ if(!before){const cached=await readChatCacheP(account,'messages',jid);if(cached&&Array.isArray(cached.messages)&&S.cacc===account&&CH[index]?.jid===jid){c=CH[index];c.m=mapMessageBatchP(cached.messages,c);const fp=JSON.stringify(cached.messages.map(m=>[m.id,m.timestamp,m.type,m.text,m.status,m.mediaUrl,m.viewOnceViewed,m.reactions,m.mediaAvailable,m.ptt,m.quotedMessageId,m.quotedMessageText]));P.messageFingerprints.set(key,fp);if(S.chat===index)drawMsgs()}}
  const url='chats/'+account+'/'+encodeURIComponent(jid)+'/messages?limit=500'+(before?'&before='+encodeURIComponent(before):''),r=await apiP(url);
  if(S.cacc!==account||CH[index]?.jid!==jid)return;
- const messages=Array.isArray(r.messages)?r.messages:[],fingerprint=JSON.stringify(messages.map(m=>[m.id,m.timestamp,m.type,m.text,m.status,m.mediaUrl,m.viewOnceViewed,m.reactions,m.mediaAvailable,m.ptt]));
+ const messages=Array.isArray(r.messages)?r.messages:[],fingerprint=JSON.stringify(messages.map(m=>[m.id,m.timestamp,m.type,m.text,m.status,m.mediaUrl,m.viewOnceViewed,m.reactions,m.mediaAvailable,m.ptt,m.quotedMessageId,m.quotedMessageText]));
  if(P.messageFingerprints.get(key)===fingerprint)return;
- P.messageFingerprints.set(key,fingerprint);c=CH[index];c.m=messages.map(mapMessageP);
+ P.messageFingerprints.set(key,fingerprint);c=CH[index];c.m=mapMessageBatchP(messages,c);
  if(!before){const safe=messages.map(cacheableChatMessageP);await writeChatCacheP(account,'messages',jid,{messages:safe,cachedAt:Date.now(),hasMore:Boolean(r.hasMore),nextBefore:r.nextBefore||null})}
  if(S.chat===index)drawMsgs();
 }
@@ -1086,14 +1101,29 @@ window.openMessageMenuP=function(index,anchor){
  const message=CH[S.chat]?.m?.[index];if(!message?.id)return notifyP('This message is not available for actions.');
  closeMessageMenuP();
  const menu=document.createElement('div');menu.id='chat-message-pop';menu.className='pop chat-message-pop';menu.setAttribute('role','menu');
- menu.innerHTML='<div class="message-emoji-row">'+['❤️','👍','😂','😮','😢','🙏','🔥','🎉'].map(emoji=>'<button type="button" data-message-emoji="'+emoji+'" aria-label="React with '+emoji+'">'+emoji+'</button>').join('')+'</div>'+
+ const quickEmojis=['❤️','👍','😂','😮','😢','🙏'];
+ const moreEmojis=['😍','🥰','😎','😭','😅','😆','😡','🤔','🙌','👏','🤝','💯','✨','💚','💙','💜','👀','✅','🎯','⭐','🌹','🥳','🤗','😴'];
+ const mine=message.reactions?.find(item=>item.actor==='You')?.emoji||'';
+ const emojiButton=emoji=>'<button type="button" data-message-emoji="'+emoji+'" aria-label="React with '+emoji+'" aria-pressed="'+(mine===emoji)+'" class="'+(mine===emoji?'selected':'')+'">'+emoji+'</button>';
+ menu.innerHTML='<div class="message-emoji-row">'+quickEmojis.map(emojiButton).join('')+
+  '<button type="button" data-message-emoji-more aria-label="More emojis" aria-expanded="false">＋</button></div>'+
+  '<div class="message-emoji-more" hidden>'+moreEmojis.map(emojiButton).join('')+'</div>'+
   '<button type="button" data-message-action="reply">Reply</button><button type="button" data-message-action="copy">Copy</button><button type="button" data-message-action="forward">Forward</button><button type="button" data-message-action="star">'+(message.starred?'Unstar':'Star')+'</button><button type="button" data-message-action="select">Select messages</button><button type="button" data-message-action="delete" class="del">Delete</button>';
  document.body.appendChild(menu);
- const rect=anchor?.getBoundingClientRect?.()||{left:12,right:220,top:100,bottom:150};
- const width=menu.offsetWidth,height=menu.offsetHeight;
- menu.style.left=Math.max(8,Math.min(innerWidth-width-8,rect.left))+'px';
- menu.style.top=rect.bottom+height+8>innerHeight?Math.max(8,rect.top-height-8)+'px':Math.min(innerHeight-height-8,rect.bottom+6)+'px';
+ const placeMenu=()=>{
+  const rect=anchor?.getBoundingClientRect?.()||{left:12,right:220,top:100,bottom:150};
+  const width=menu.offsetWidth,height=menu.offsetHeight;
+  menu.style.left=Math.max(8,Math.min(innerWidth-width-8,rect.left))+'px';
+  menu.style.top=rect.bottom+height+8>innerHeight?Math.max(8,rect.top-height-8)+'px':Math.min(innerHeight-height-8,rect.bottom+6)+'px';
+ };
+ placeMenu();
  menu.onclick=event=>{
+  const more=event.target.closest('[data-message-emoji-more]');
+  if(more){
+   const panel=menu.querySelector('.message-emoji-more');
+   panel.hidden=!panel.hidden;more.setAttribute('aria-expanded',String(!panel.hidden));
+   menu.classList.toggle('show-more',!panel.hidden);placeMenu();return;
+  }
   const emoji=event.target.closest('[data-message-emoji]')?.dataset.messageEmoji;
   const action=event.target.closest('[data-message-action]')?.dataset.messageAction;
   if(!emoji&&!action)return;closeMessageMenuP();
@@ -1132,7 +1162,9 @@ async function messageActionP(action,index,emoji=''){
   return;
  }
  if(action==='reaction'){
-  try{await apiP(base+'/reaction',{method:'POST',body:pack({messageId:message.id,emoji})});P.messageFingerprints.delete(account+'|'+chat.jid+'|latest');await loadMessagesP(S.chat,0)}
+  const mine=Array.isArray(message.reactions)?message.reactions.find(item=>item.actor==='You'):null;
+  const nextEmoji=mine?.emoji===emoji?'':emoji;
+  try{await apiP(base+'/reaction',{method:'POST',body:pack({messageId:message.id,emoji:nextEmoji})});P.messageFingerprints.delete(account+'|'+chat.jid+'|latest');await loadMessagesP(S.chat,0)}
   catch(error){notifyP(error.message)}
  }
 }
@@ -1764,7 +1796,7 @@ function installBridgeP(){
  bub=function(msg,first,last,index){
   const starred=msg.starred?'<span class="star-indicator" aria-label="Starred">★</span>':'';
   const select=P.bulkMode&&msg.id?'<button type="button" class="msg-select-marker '+(P.selectedMessageIds.has(msg.id)?'selected':'')+'" data-bulk-toggle="'+index+'" aria-label="Select message">'+(P.selectedMessageIds.has(msg.id)?'✓':'')+'</button>':'';
-  if(msg.dl)return '<div class="b '+(msg.d==='o'?'o ':'')+(first?'f ':'')+(last?'l':'')+'" data-i="'+index+'" data-message-id="'+escP(msg.id||'')+'">'+select+starred+'<a href="'+escP(msg.dl)+'" download="'+escP(msg.f||'attachment')+'" target="_blank" rel="noopener" style="color:inherit;text-decoration:none">'+escP(msg.f||'Attachment')+'</a>'+(msg.reactions?.length?'<div class="reaction-chips">'+msg.reactions.map(item=>'<span class="reaction-chip">'+escP(item.emoji)+' <small>'+escP(item.actor)+'</small></span>').join('')+'</div>':'')+'<span class="mt">'+fmtT(msg.ts)+'</span></div>';
+  if(msg.dl)return '<div class="message-unit '+(msg.d==='o'?'outgoing':'incoming')+'"><div class="b '+(msg.d==='o'?'o ':'')+(first?'f ':'')+(last?'l':'')+'" data-i="'+index+'" data-message-id="'+escP(msg.id||'')+'"><button type="button" class="message-quick-actions" data-message-menu="'+index+'" aria-label="React or reply to message">☺</button>'+select+starred+'<a href="'+escP(msg.dl)+'" download="'+escP(msg.f||'attachment')+'" target="_blank" rel="noopener" style="color:inherit;text-decoration:none">'+escP(msg.f||'Attachment')+'</a><span class="mt">'+fmtT(msg.ts)+'</span></div>'+reactionMarkup(msg.reactions)+'</div>';
   let html=bubBase(msg,first,last,index);
   if(starred)html=html.replace('<span class="mt">',starred+'<span class="mt">');
   if(select)html=html.replace(/(<div class="b [^"]*"[^>]*>)/, '$1'+select);

@@ -1168,6 +1168,15 @@ async function messageActionP(action,index,emoji=''){
   catch(error){notifyP(error.message)}
  }
 }
+document.addEventListener('click',event=>{
+ const chip=event.target?.closest?.('[data-reaction-chip]');
+ if(!chip)return;
+ const index=Number(chip.dataset.reactionIndex),emoji=String(chip.dataset.reactionChip||'');
+ if(!Number.isInteger(index)||index<0||!emoji)return;
+ event.preventDefault();event.stopPropagation();
+ void messageActionP('reaction',index,emoji);
+},true);
+
 async function downloadChatMediaP(index){
  const chat=CH[S.chat],message=chat?.m?.[index];if(!chat?.jid||!message?.id||message.loading)return;
  if(message.u)return;
@@ -1796,7 +1805,7 @@ function installBridgeP(){
  bub=function(msg,first,last,index){
   const starred=msg.starred?'<span class="star-indicator" aria-label="Starred">★</span>':'';
   const select=P.bulkMode&&msg.id?'<button type="button" class="msg-select-marker '+(P.selectedMessageIds.has(msg.id)?'selected':'')+'" data-bulk-toggle="'+index+'" aria-label="Select message">'+(P.selectedMessageIds.has(msg.id)?'✓':'')+'</button>':'';
-  if(msg.dl)return '<div class="message-unit '+(msg.d==='o'?'outgoing':'incoming')+'"><div class="b '+(msg.d==='o'?'o ':'')+(first?'f ':'')+(last?'l':'')+'" data-i="'+index+'" data-message-id="'+escP(msg.id||'')+'"><button type="button" class="message-quick-actions" data-message-menu="'+index+'" aria-label="React or reply to message">☺</button>'+select+starred+'<a href="'+escP(msg.dl)+'" download="'+escP(msg.f||'attachment')+'" target="_blank" rel="noopener" style="color:inherit;text-decoration:none">'+escP(msg.f||'Attachment')+'</a><span class="mt">'+fmtT(msg.ts)+'</span></div>'+reactionMarkup(msg.reactions)+'</div>';
+  if(msg.dl)return '<div class="message-unit '+(msg.d==='o'?'outgoing':'incoming')+'"><div class="b '+(msg.d==='o'?'o ':'')+(first?'f ':'')+(last?'l':'')+'" data-i="'+index+'" data-message-id="'+escP(msg.id||'')+'"><button type="button" class="message-quick-actions" data-message-menu="'+index+'" aria-label="React or reply to message">☺</button>'+select+starred+'<a href="'+escP(msg.dl)+'" download="'+escP(msg.f||'attachment')+'" target="_blank" rel="noopener" style="color:inherit;text-decoration:none">'+escP(msg.f||'Attachment')+'</a><span class="mt">'+fmtT(msg.ts)+'</span></div>'+reactionMarkup(msg.reactions,index)+'</div>';
   let html=bubBase(msg,first,last,index);
   if(starred)html=html.replace('<span class="mt">',starred+'<span class="mt">');
   if(select)html=html.replace(/(<div class="b [^"]*"[^>]*>)/, '$1'+select);

@@ -214,6 +214,52 @@ class ConversationScreenTest {
     }
 
     @Test
+    fun connectedComposerImeSendSubmitsDraftAndClearsIt() {
+        val sent = mutableListOf<String>()
+        compose.setContent {
+            AharaneTheme(themeMode = "light") {
+                ConversationScreen(
+                    conversation = testConversation(),
+                    messages = emptyList(),
+                    connected = true,
+                    onBack = {},
+                    onSend = { text, _ -> sent += text }
+                )
+            }
+        }
+
+        compose.onNodeWithTag("conversation-composer").performTextInput("Send from keyboard")
+        compose.onNodeWithTag("conversation-composer").performImeAction()
+        compose.waitForIdle()
+        compose.runOnIdle { assertEquals(listOf("Send from keyboard"), sent) }
+        compose.onNodeWithTag("conversation-composer").assertTextEquals("")
+    }
+
+    @Test
+    fun outgoingBubbleExposesItsKnownDeliveryStatusAndTimestamp() {
+        val outgoing = testIncomingMessage().copy(
+            direction = com.aharane.studio.core.model.MessageDirection.OUTGOING,
+            status = com.aharane.studio.core.model.MessageStatus.READ
+        )
+        compose.setContent {
+            AharaneTheme(themeMode = "light") {
+                ConversationScreen(
+                    conversation = testConversation(),
+                    messages = listOf(outgoing),
+                    connected = true,
+                    onBack = {},
+                    onSend = { _, _ -> }
+                )
+            }
+        }
+
+        compose.onNodeWithTag("message-time-selected-message").assertIsDisplayed()
+        compose.onNodeWithTag("message-status-selected-message")
+            .assertIsDisplayed()
+            .assertTextEquals("✓✓")
+    }
+
+    @Test
     fun connectedComposerOpensStickerTrayBeforeImportingASticker() {
         var stickerPickerRequests = 0
         var sentMessages = 0

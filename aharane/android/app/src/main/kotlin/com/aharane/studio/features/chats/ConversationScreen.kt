@@ -88,6 +88,8 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import com.aharane.studio.core.design.AharaneInstrumentSans
 import com.aharane.studio.core.design.StudioPalette
 import com.aharane.studio.core.design.StudioActionButton
@@ -228,6 +230,16 @@ fun ConversationScreen(
     }
     val keyboardController = LocalSoftwareKeyboardController.current
     val focusManager = LocalFocusManager.current
+    // The keyboard Send action and the visible send control share one guarded path.
+    // A disconnected session never drops the locally saved draft.
+    val sendDraft = {
+        val messageText = draft.trim()
+        if (connected && messageText.isNotEmpty()) {
+            onSend(messageText, replyTo)
+            draft = ""
+            replyTo = null
+        }
+    }
     val wallpaperBrush = when (appearance.wallpaper) {
         "solid", "default" -> Brush.linearGradient(listOf(appearanceColor(appearance.wallpaperColor), appearanceColor(appearance.wallpaperColor)))
         "gradient" -> Brush.linearGradient(listOf(appearanceColor(appearance.gradientStart), appearanceColor(appearance.gradientEnd)))
@@ -957,6 +969,8 @@ fun ConversationScreen(
                             enabled = !voiceRecording,
                             minLines = 1,
                             maxLines = 4,
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                            keyboardActions = KeyboardActions(onSend = { sendDraft() }),
                             textStyle = MaterialTheme.typography.bodyMedium.copy(
                                 color = StudioPalette.Ink,
                                 lineHeight = 19.sp
@@ -994,16 +1008,7 @@ fun ConversationScreen(
                         CircleShape
                     )
                     .clickable(enabled = if (hasDraft) connected else canQueueMedia) {
-                        if (hasDraft) {
-                            val messageText = draft.trim()
-                            if (messageText.isNotEmpty()) {
-                                onSend(messageText, replyTo)
-                                draft = ""
-                                replyTo = null
-                            }
-                        } else {
-                            onRecordVoice()
-                        }
+                        if (hasDraft) sendDraft() else onRecordVoice()
                     }.testTag("conversation-send"),
                 contentAlignment = Alignment.Center
             ) {
@@ -1747,23 +1752,40 @@ private fun MessageBubble(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     if (showTimestamp) {
-                        Text(timestamp, color = mutedForeground, fontSize = 9.5.sp)
+                        Text(
+                            timestamp,
+                            color = mutedForeground,
+                            fontSize = 9.5.sp,
+                            modifier = Modifier.testTag("message-time-${message.messageId}")
+                        )
                     }
                     if (message.isStarred) {
                         Text("★  ", color = foreground.copy(alpha = .9f), fontSize = 10.sp)
                     }
-                    if (outgoing) {
+                    if (outgoing && message.status != MessageStatus.UNKNOWN) {
+                        val statusLabel = when (message.status) {
+                            MessageStatus.READ, MessageStatus.DELIVERED -> "✓✓"
+                            MessageStatus.SENT -> "✓"
+                            MessageStatus.PENDING -> "◷"
+                            MessageStatus.FAILED -> "!"
+                            MessageStatus.UNKNOWN -> ""
+                        }
+                        val statusDescription = when (message.status) {
+                            MessageStatus.READ -> "Read"
+                            MessageStatus.DELIVERED -> "Delivered"
+                            MessageStatus.SENT -> "Sent"
+                            MessageStatus.PENDING -> "Pending"
+                            MessageStatus.FAILED -> "Failed"
+                            MessageStatus.UNKNOWN -> "Unknown"
+                        }
                         Text(
-                            when (message.status) {
-                                MessageStatus.READ, MessageStatus.DELIVERED -> "  ✓✓"
-                                MessageStatus.SENT -> "  ✓"
-                                MessageStatus.PENDING -> "  ◷"
-                                MessageStatus.FAILED -> "  !"
-                                MessageStatus.UNKNOWN -> ""
-                            },
+                            statusLabel,
                             color = if (message.status == MessageStatus.READ) Color(0xFFBDEBDA) else foreground.copy(alpha = .75f),
                             fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier
+                                .testTag("message-status-${message.messageId}")
+                                .semantics { contentDescription = "Message $statusDescription" }
                         )
                     }
                 }

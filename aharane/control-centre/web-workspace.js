@@ -251,7 +251,8 @@ function renderNode(node,index){
  const definition=def(node.type)||{name:node.type,description:'This saved node type is not in the current library.',category:'Other',ports:{inputs:[],outputs:[]}};
  const errors=(W.validation?.errors||[]).filter(item=>item.nodeId===node.id);
  const version=(node.config?.engineVersion||node.config?.nodeVersion)?' · v'+esc(node.config.engineVersion||node.config.nodeVersion):'';
- const category=esc(definition.category||'Action');
+ const group=W.groups.find(item=>(item.nodes||[]).some(entry=>entry.type===node.type));
+ const category=esc(definition.category||group?.category||group?.name||'Action');
  return '<article class="wb-node-card '+(W.selectedNodeId===node.id?'selected':'')+' accent-'+nodeAccent(node.type,definition.category)+'" data-wb-node="'+esc(node.id)+'" data-wb-open-config="'+esc(node.id)+'" title="'+esc(definition.description||'')+'" style="left:'+(Number(node.x)||0)+'px;top:'+(Number(node.y)||0)+'px">'+
  '<header class="wb-node-head" data-wb-drag="'+esc(node.id)+'"><span class="wb-node-icon">'+glyph(node.type)+'</span><span class="wb-node-title"><small>'+category+version+'</small><b>'+esc(definition.name||node.type)+'</b></span>'+(errors.length?'<span class="wb-node-error-dot" aria-label="Node has validation errors">!</span>':'')+'</header>'+
  '<div class="wb-node-code" aria-hidden="true">'+esc(node.type)+version+'</div><div class="wb-node-summary">'+esc(nodeSummary(node))+'</div><div class="wb-node-ports">'+portMarkup(node,definition,'inputs')+portMarkup(node,definition,'outputs')+'</div>'+
@@ -355,7 +356,7 @@ function renderBuilderPage(){
   ?'<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="10" width="16" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg>'
   :'<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/></svg>';
  return '<main class="wb-workspace wb-command-screen">'+
- '<header class="wb-native-topbar"><button type="button" class="wb-native-back" data-wb-back aria-label="Back to Home" title="Back to Home">‹</button><div class="wb-native-heading"><h1>Command builder</h1><div class="wb-native-status"><span class="wb-native-status-dot '+(W.dirty?'dirty':workflow.enabled?'active':'')+'"></span><span>'+esc(stateText)+'</span></div></div><div class="wb-native-top-actions">'+
+ '<header class="wb-native-topbar"><div class="wb-native-left"><button type="button" class="wb-native-back" data-wb-back aria-label="Back to Home" title="Back to Home">‹</button><div class="wb-native-heading"><h1>Command builder</h1><div class="wb-native-status"><span class="wb-native-status-dot '+(W.dirty?'dirty':workflow.enabled?'active':'')+'"></span><span>'+esc(stateText)+'</span></div></div></div><div class="wb-native-top-actions">'+
  '<button type="button" class="wb-action secondary" data-wb-test '+(W.isNew||W.busy?'disabled':'')+'>▶ Test</button>'+
  '<button type="button" class="wb-action primary" data-wb-save '+(W.busy?'disabled':'')+'>'+(W.busy?'Saving…':'Save')+'</button>'+
  '<button type="button" class="wb-native-new" data-wb-new aria-label="New command" title="New command">＋</button></div></header>'+

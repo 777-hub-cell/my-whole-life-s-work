@@ -633,3 +633,11 @@ test('native node faces retain version metadata and the Engine Library quick act
   assert.ok(workspace.includes('class="wb-top-actions wb-native-engine-actions"'))
   assert.ok(css.includes('.wb-command-screen .wb-native-project-row .wb-native-engine-actions'))
 })
+
+ 
+test('Builder node headers use the same category label as the source node library', async () => {
+  const workspace = await read('../control-centre/web-workspace.js')
+  assert.ok(workspace.includes('const group=W.groups.find(item=>(item.nodes||[]).some(entry=>entry.type===node.type))'))
+  assert.ok(workspace.includes('class="wb-native-left"'))
+  assert.ok(css.includes('.wb-command-screen .wb-native-left'))
+})

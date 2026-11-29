@@ -13,7 +13,7 @@ const W={
  workflows:[],groups:[],customNodes:[],draft:null,isNew:true,dirty:false,
  loading:false,busy:false,builderReady:false,message:'',messageKind:'info',
  validation:null,testResult:null,search:'',category:'All',selectedNodeId:null,moreOpen:false,
- pendingSocket:null,configNodeId:null,configDraft:null,zoom:.78,drag:null,panDrag:null,
+ pendingSocket:null,configNodeId:null,configDraft:null,zoom:.78,drag:null,panDrag:null,canvasPointers:new Map(),pinch:null,
  engines:[],enginesReady:false,engine:null,caps:null,engineMode:'list',
  engineMessage:'',engineBusy:false,engineSearch:'',editingId:null,
  editorName:'',editorId:'',editorVersion:'1',editorInputs:'query:string',
@@ -544,12 +544,49 @@ function bindBuilder(){
   }
   const viewport=event.target.closest('#wb-viewport');
   if(!viewport||event.target.closest('.wb-node-card'))return;
+  if(event.pointerType==='touch'){
+   if(W.canvasPointers.size>=2)return;
+   W.canvasPointers.set(event.pointerId,{x:event.clientX,y:event.clientY,viewport});
+   try{viewport.setPointerCapture(event.pointerId)}catch{}
+   if(W.canvasPointers.size===1){
+    W.panDrag={pointerId:event.pointerId,startX:event.clientX,startY:event.clientY,startLeft:viewport.scrollLeft,startTop:viewport.scrollTop,viewport,moved:false};
+    viewport.classList.add('is-panning');
+   }else{
+    const points=[...W.canvasPointers.entries()],a=points[0][1],b=points[1][1],rect=viewport.getBoundingClientRect();
+    const anchorX=(a.x+b.x)/2-rect.left-viewport.clientLeft,anchorY=(a.y+b.y)/2-rect.top-viewport.clientTop;
+    W.pinch={pointerIds:[points[0][0],points[1][0]],startDistance:Math.max(1,Math.hypot(b.x-a.x,b.y-a.y)),startZoom:W.zoom,worldX:(viewport.scrollLeft+anchorX)/W.zoom,worldY:(viewport.scrollTop+anchorY)/W.zoom,viewport};
+    W.panDrag=null;viewport.classList.remove('is-panning');
+   }
+   event.preventDefault();return;
+  }
   if(event.pointerType==='mouse'&&event.button!==0)return;
   W.panDrag={pointerId:event.pointerId,startX:event.clientX,startY:event.clientY,startLeft:viewport.scrollLeft,startTop:viewport.scrollTop,viewport,moved:false};
   viewport.classList.add('is-panning');
   try{viewport.setPointerCapture(event.pointerId)}catch{}event.preventDefault();
  };
  view.onpointermove=event=>{
+  if(event.pointerType==='touch'&&W.canvasPointers.has(event.pointerId)){
+   W.canvasPointers.set(event.pointerId,{x:event.clientX,y:event.clientY,viewport:W.pinch?.viewport||W.panDrag?.viewport});
+   if(W.pinch){
+    const [firstId,secondId]=W.pinch.pointerIds,a=W.canvasPointers.get(firstId),b=W.canvasPointers.get(secondId),viewport=W.pinch.viewport;
+    if(a&&b){
+     const rect=viewport.getBoundingClientRect(),anchorX=(a.x+b.x)/2-rect.left-viewport.clientLeft,anchorY=(a.y+b.y)/2-rect.top-viewport.clientTop;
+     const distance=Math.max(1,Math.hypot(b.x-a.x,b.y-a.y)),next=Math.min(1.5,Math.max(.28,W.pinch.startZoom*distance/W.pinch.startDistance));
+     if(next!==W.zoom){W.zoom=next;updateZoom()}
+     viewport.scrollLeft=Math.max(0,W.pinch.worldX*next-anchorX);
+     viewport.scrollTop=Math.max(0,W.pinch.worldY*next-anchorY);
+     requestAnimationFrame(drawWires);
+    }
+    return;
+   }
+   if(W.panDrag&&event.pointerId===W.panDrag.pointerId){
+    const dx=event.clientX-W.panDrag.startX,dy=event.clientY-W.panDrag.startY;
+    if(Math.abs(dx)+Math.abs(dy)>2)W.panDrag.moved=true;
+    W.panDrag.viewport.scrollLeft=W.panDrag.startLeft-dx;
+    W.panDrag.viewport.scrollTop=W.panDrag.startTop-dy;
+   }
+   return;
+  }
   if(W.panDrag&&event.pointerId===W.panDrag.pointerId){
    const dx=event.clientX-W.panDrag.startX,dy=event.clientY-W.panDrag.startY;
    if(Math.abs(dx)+Math.abs(dy)>2)W.panDrag.moved=true;
@@ -570,11 +607,39 @@ function bindBuilder(){
   updateZoom();drawWires();
  };
  view.onpointerup=event=>{
+  if(W.canvasPointers.has(event.pointerId)){
+   W.canvasPointers.delete(event.pointerId);
+   if(W.pinch){
+    const viewport=W.pinch.viewport;W.pinch=null;W.panDrag=null;
+    if(W.canvasPointers.size===1){
+     const [pointerId,point]=[...W.canvasPointers.entries()][0];
+     W.panDrag={pointerId,startX:point.x,startY:point.y,startLeft:viewport.scrollLeft,startTop:viewport.scrollTop,viewport,moved:false};
+     viewport.classList.add('is-panning');
+    }else viewport.classList.remove('is-panning');
+   }else if(W.panDrag&&event.pointerId===W.panDrag.pointerId){
+    W.panDrag.viewport.classList.remove('is-panning');W.panDrag=null;
+   }
+   return;
+  }
   if(W.panDrag&&event.pointerId===W.panDrag.pointerId){W.panDrag.viewport.classList.remove('is-panning');W.panDrag=null;return}
   if(W.resizing){W.resizing=null;return}
   if(W.drag){if(W.drag.moved)markDirty();W.drag=null}
  };
  view.onpointercancel=event=>{
+  if(W.canvasPointers.has(event.pointerId)){
+   W.canvasPointers.delete(event.pointerId);
+   if(W.pinch){
+    const viewport=W.pinch.viewport;W.pinch=null;W.panDrag=null;
+    if(W.canvasPointers.size===1){
+     const [pointerId,point]=[...W.canvasPointers.entries()][0];
+     W.panDrag={pointerId,startX:point.x,startY:point.y,startLeft:viewport.scrollLeft,startTop:viewport.scrollTop,viewport,moved:false};
+     viewport.classList.add('is-panning');
+    }else viewport.classList.remove('is-panning');
+   }else if(W.panDrag&&event.pointerId===W.panDrag.pointerId){
+    W.panDrag.viewport.classList.remove('is-panning');W.panDrag=null;
+   }
+   return;
+  }
   if(W.panDrag&&event.pointerId===W.panDrag.pointerId){W.panDrag.viewport.classList.remove('is-panning');W.panDrag=null;return}
   if(W.resizing){W.resizing=null;return}
   if(W.drag){markDirty();W.drag=null}

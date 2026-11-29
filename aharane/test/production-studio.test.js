@@ -547,7 +547,7 @@ test('Builder creates mobile-friendly vertical nodes and handles empty data attr
 test('Builder mirrors the native draggable workspace and node-library split pane', async () => {
   const workspace = await read('../control-centre/web-workspace.js')
   const css = await read('../control-centre/styles.css')
-  assert.ok(workspace.includes('workspaceFraction:.52'))
+  assert.ok(workspace.includes('workspaceFraction:.46'))
   assert.ok(workspace.includes('data-wb-resize'))
   assert.ok(workspace.includes('function applyPaneSplit()'))
   assert.ok(workspace.includes('W.workspaceFraction=Math.min(.72,Math.max(.28,(event.clientY-rect.top)/rect.height))'))
@@ -599,4 +599,19 @@ test('the visual Builder derives settings from server port definitions and parse
   assert.ok(workspace.includes("JSON.parse(String(value || '[]'))"))
   assert.ok(workspace.includes('WEB_LIBRARY_CACHE_KEY'))
   assert.ok(workspace.includes('saveNodeLibraryCache'))
+})
+
+ 
+test('web Command Builder nodes match native Studio cards, sockets and dark palette', async () => {
+  const workspace = await read('../control-centre/web-workspace.js')
+  const css = await read('../control-centre/styles.css')
+  assert.ok(workspace.includes('function nodeSummary(node)'))
+  assert.ok(workspace.includes('class="wb-node-summary"'))
+  assert.ok(workspace.includes('data-wb-wire-anchor'))
+  assert.ok(workspace.includes('class="wb-native-topbar"'))
+  assert.ok(workspace.includes("workspaceFraction:.46"))
+  assert.ok(css.includes('--bg:#090E0D'))
+  assert.ok(css.includes('.wb-command-screen .wb-node-summary'))
+  assert.ok(css.includes('.wb-command-screen .wb-socket'))
+  assert.ok(css.includes('.wb-command-screen .wb-native-account-row'))
 })

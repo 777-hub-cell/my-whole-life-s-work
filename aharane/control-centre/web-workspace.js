@@ -13,13 +13,13 @@ const W={
  workflows:[],groups:[],customNodes:[],draft:null,isNew:true,dirty:false,
  loading:false,busy:false,builderReady:false,message:'',messageKind:'info',
  validation:null,testResult:null,search:'',category:'All',selectedNodeId:null,
- pendingSocket:null,configNodeId:null,configDraft:null,zoom:.72,drag:null,
+ pendingSocket:null,configNodeId:null,configDraft:null,zoom:.78,drag:null,
  engines:[],enginesReady:false,engine:null,caps:null,engineMode:'list',
  engineMessage:'',engineBusy:false,engineSearch:'',editingId:null,
  editorName:'',editorId:'',editorVersion:'1',editorInputs:'query:string',
  editorOutputs:'results:list',editorHosts:'',
  editorCode:'export async function run(inputs) {\n  return { results: [inputs.query] }\n}',
- engineTestInputs:'{}',engineResult:null,workspaceFraction:.52,resizing:null
+ engineTestInputs:'{}',engineResult:null,workspaceFraction:.46,resizing:null
 };
 const esc=v=>String(v==null?'':v).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const clone=v=>JSON.parse(JSON.stringify(v));
@@ -62,16 +62,16 @@ function nodeAccent(type,category){
  return'tool';
 }
 function glyph(type){
- if(type.startsWith('trigger.'))return'⚡';
- if(type.startsWith('message.')||type.startsWith('newsletter.'))return'◌';
- if(type.startsWith('contact.')||type.startsWith('group.')||type.startsWith('profile.'))return'♧';
- if(type.startsWith('moderation.'))return'⬡';
- if(type.startsWith('condition.')||type.startsWith('flow.'))return'⑂';
- if(type.startsWith('media.'))return'▧';
- if(type.startsWith('value.'))return'ƒ';
- return'◆';
-}
-function injectHomeEntry(){
+ let body='';
+ if(type.startsWith('trigger.'))body='<path d="M13 2 5 13h6l-1 9 9-12h-6z"/>';
+ else if(type.startsWith('message.')||type.startsWith('newsletter.'))body='<path d="M4 5h16v11H9l-5 4z"/><path d="M8 9h8M8 13h5"/>';
+ else if(type.startsWith('contact.')||type.startsWith('group.')||type.startsWith('profile.'))body='<circle cx="12" cy="8" r="4"/><path d="M4 21c1-4 4-6 8-6s7 2 8 6"/>';
+ else if(type.startsWith('moderation.'))body='<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/>';
+ else if(type.startsWith('condition.')||type.startsWith('flow.'))body='<path d="m12 3 9 9-9 9-9-9z"/><path d="M12 8v8M8 12h8"/>';
+ else if(type.startsWith('media.'))body='<rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8.5" cy="9" r="1.5"/><path d="m21 15-5-5L5 20"/>';
+ else body='<path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M18.4 5.6l-2.1 2.1M7.7 16.3l-2.1 2.1"/><circle cx="12" cy="12" r="5"/>';
+ return '<svg class="wb-node-glyph" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">'+body+'</svg>';
+}function injectHomeEntry(){
  const view=document.getElementById('view');if(!view||S.tab!=='home'||S.sub)return;
  const heading=[...view.querySelectorAll('h2')].find(el=>el.textContent.trim()==='Setup');
  const card=heading?.nextElementSibling;
@@ -187,19 +187,76 @@ function portMarkup(node,definition,direction){
  const ports=definition?.ports?.[direction]||[];if(!ports.length)return'';
  return '<div class="wb-node-port-list '+(direction==='inputs'?'inputs':'outputs')+'">'+ports.map(port=>{
   const output=direction==='outputs',key=node.id+'|'+port.id+'|'+(output?'out':'in'),pending=W.pendingSocket?.key===key;
-  return '<div class="wb-port-row '+(output?'out':'in')+'"><button type="button" class="wb-socket type-'+esc(port.type)+' '+(pending?'pending':'')+'" data-wb-socket data-node="'+esc(node.id)+'" data-socket="'+esc(port.id)+'" data-direction="'+(output?'out':'in')+'" data-type="'+esc(port.type)+'" aria-label="'+(output?'Output ':'Input ')+esc(port.label||port.id)+'"></button><span>'+esc(port.label||port.id)+'</span><small>'+esc(port.type)+'</small></div>';
+  const label=esc(port.label||port.id),nodeId=esc(node.id),socketId=esc(port.id),socketType=esc(port.type);
+  const row='<div class="wb-port-row '+(output?'out':'in')+' '+(pending?'pending':'')+'" data-wb-socket data-node="'+nodeId+'" data-socket="'+socketId+'" data-direction="'+(output?'out':'in')+'" data-type="'+socketType+'" role="button" tabindex="0" aria-label="'+(output?'Output ':'Input ')+label+'">';
+  const dot='<span class="wb-socket type-'+socketType+' '+(pending?'pending':'')+'" data-wb-wire-anchor data-node="'+nodeId+'" data-socket="'+socketId+'" data-direction="'+(output?'out':'in')+'" data-type="'+socketType+'"></span>';
+  const labelMarkup='<span class="wb-port-label">'+label+'</span>';
+  return row+(output?labelMarkup+dot:dot+labelMarkup)+'</div>';
  }).join('')+'</div>';
+}
+function nodeSummary(node){
+ const value=key=>node.config?.[key]==null?'':String(node.config[key]);
+ const cap=value=>value?value.charAt(0).toUpperCase()+value.slice(1):'';
+ switch(node.type){
+  case'trigger.command':return'.'+value('command')+' command';
+  case'trigger.message':return'On authorized incoming message';
+  case'message.sendText':case'message.replyText':return value('text')||'Connect text input';
+  case'message.react':return'React '+value('emoji');
+  case'message.sendViewOnceText':return'View Once text';
+  case'media.sendViewOnce':return'View Once '+value('kind');
+  case'media.sendMedia':return'Send '+value('kind');
+  case'message.editOriginal':return'Edit triggering message';
+  case'message.deleteOriginal':return'Delete triggering message';
+  case'message.pinOriginal':return cap(value('action')||'pin')+' triggering message';
+  case'message.keepOriginal':return cap(value('action')||'keep')+' triggering message';
+  case'chat.setDisappearing':return'Timer '+value('seconds')+' seconds';
+  case'message.sendPoll':return'Poll: '+value('title');
+  case'media.forwardOriginal':return'Forward original message and media';
+  case'group.getInfo':return'Group metadata';
+  case'group.updateSubject':return'Set group name';
+  case'group.updateDescription':return'Set group description';
+  case'group.participantsUpdate':return value('action')+' participants';
+  case'group.settingUpdate':return'Group setting: '+value('setting');
+  case'moderation.blockContact':return'Block '+value('phone');
+  case'moderation.unblockContact':return'Unblock '+value('phone');
+  case'profile.updateName':return'Profile name: '+value('name');
+  case'profile.updateStatus':return'Profile status';
+  case'newsletter.create':return'Create: '+value('name');
+  case'newsletter.follow':return'Follow newsletter';
+  case'newsletter.unfollow':return'Unfollow newsletter';
+  case'newsletter.publishText':return'Publish newsletter text';
+  case'message.sendLocation':return'Location: '+value('name');
+  case'contact.sendCard':return'Contact: '+value('name');
+  case'message.sendButtons':return'Buttons: '+value('buttons').split(String.fromCharCode(10)).join(', ');
+  case'message.quotedText':return'Quoted message text';
+  case'condition.equals':return value('left')+' = '+value('right');
+  case'condition.contains':return'Contains '+value('search');
+  case'condition.isOwner':return'Account owner check';
+  case'condition.isGroupAdmin':return'Group administrator check';
+  case'variable.set':return'Set '+value('key');
+  case'variable.get':return'Get '+value('key');
+  case'counter.increment':return'Counter '+value('key');
+  case'value.toText':return'Convert number to text';
+  case'value.toNumber':return'Convert text to number';
+  case'value.toBoolean':return'Convert text to boolean';
+  case'value.toList':return'Split text using '+(value('separator')||',');
+  case'flow.delay':return'Wait '+value('milliseconds')+' ms';
+  case'flow.repeat':return'Repeat '+value('count')+' times';
+  case'flow.repeatEnd':return'Return to Repeat';
+  case'flow.end':return'Stop execution';
+  default:return node.type;
+ }
 }
 function renderNode(node,index){
  const definition=def(node.type)||{name:node.type,description:'This saved node type is not in the current library.',category:'Other',ports:{inputs:[],outputs:[]}};
  const errors=(W.validation?.errors||[]).filter(item=>item.nodeId===node.id);
- return '<article class="wb-node-card '+(W.selectedNodeId===node.id?'selected':'')+' accent-'+nodeAccent(node.type,definition.category)+'" data-wb-node="'+esc(node.id)+'" data-wb-open-config="'+esc(node.id)+'" style="left:'+(Number(node.x)||0)+'px;top:'+(Number(node.y)||0)+'px">'+
- '<header class="wb-node-head" data-wb-drag="'+esc(node.id)+'"><span class="wb-node-icon">'+glyph(node.type)+'</span><span class="wb-node-title"><b>'+esc(definition.name||node.type)+'</b><small>'+esc(definition.description||'')+'</small></span><button type="button" class="wb-node-config" data-wb-config="'+esc(node.id)+'" aria-label="Configure '+esc(definition.name||node.type)+'">⋯</button></header>'+
- '<div class="wb-node-code">'+esc(node.type)+((node.config?.engineVersion||node.config?.nodeVersion)?' · v'+esc(node.config.engineVersion||node.config.nodeVersion):'')+'</div><div class="wb-node-ports">'+portMarkup(node,definition,'inputs')+portMarkup(node,definition,'outputs')+'</div>'+
- (errors.length?'<div class="wb-node-warning">'+esc(errors[0].message||'Check this node')+'</div>':'')+
- '<footer class="wb-node-foot"><span>NODE '+String(index+1).padStart(2,'0')+'</span><span>'+esc(definition.category||'Action')+'</span></footer></article>';
-}
-function libraryMarkup(){
+ const version=(node.config?.engineVersion||node.config?.nodeVersion)?' · v'+esc(node.config.engineVersion||node.config.nodeVersion):'';
+ const category=esc(definition.category||'Action');
+ return '<article class="wb-node-card '+(W.selectedNodeId===node.id?'selected':'')+' accent-'+nodeAccent(node.type,definition.category)+'" data-wb-node="'+esc(node.id)+'" data-wb-open-config="'+esc(node.id)+'" title="'+esc(definition.description||'')+'" style="left:'+(Number(node.x)||0)+'px;top:'+(Number(node.y)||0)+'px">'+
+ '<header class="wb-node-head" data-wb-drag="'+esc(node.id)+'"><span class="wb-node-icon">'+glyph(node.type)+'</span><span class="wb-node-title"><small>'+category+version+'</small><b>'+esc(definition.name||node.type)+'</b></span>'+(errors.length?'<span class="wb-node-error-dot" aria-label="Node has validation errors">!</span>':'')+'</header>'+
+ '<div class="wb-node-summary">'+esc(nodeSummary(node))+'</div><div class="wb-node-ports">'+portMarkup(node,definition,'inputs')+portMarkup(node,definition,'outputs')+'</div>'+
+ (errors.length?'<div class="wb-node-warning">'+esc(errors[0].message||'Check this node')+'</div>':'')+'</article>';
+}function libraryMarkup(){
  const categories=['All',...W.groups.map(group=>group.category||group.name).filter(Boolean)];
  const visible=W.groups.map(group=>{
   const name=group.category||group.name;if(W.category!=='All'&&W.category!==name)return'';
@@ -293,18 +350,32 @@ function renderBuilderPage(){
  const saved=W.workflows.map(item=>'<option value="'+esc(item.id)+'" '+(!W.isNew&&item.id===workflow.id?'selected':'')+'>'+esc(item.name||item.id)+(item.enabled?' · Active':' · Draft')+'</option>').join('');
  const status=W.message?'<div class="wb-inline-message '+(W.messageKind==='error'?'error':W.messageKind==='success'?'success':'')+'">'+esc(W.message)+'</div>':W.validation?'<div class="wb-inline-message '+(W.validation.valid?'success':'error')+'">'+(W.validation.valid?'Validation passed':'Validation needs attention')+' · '+(W.validation.summary?.errors||0)+' errors · '+(W.validation.summary?.warnings||0)+' warnings</div>':'';
  const issues=[...(W.validation?.errors||[]),...(W.validation?.warnings||[])];
- return '<main class="wb-workspace wb-command-screen"><header class="wb-topbar"><button type="button" class="wb-back" data-wb-back><span>‹</span> Home</button><div class="wb-brand"><small>COMMAND STUDIO</small><h1>Visual command builder</h1></div><div class="wb-top-actions"><label class="wb-account-switch"><span>ACCOUNT</span><select id="wb-account"><option value="private" '+(W.account==='private'?'selected':'')+'>Private</option><option value="public" '+(W.account==='public'?'selected':'')+'>Public</option></select></label><select id="wb-saved" class="wb-saved-select" aria-label="Saved commands"><option value="">Saved commands…</option>'+saved+'</select><button type="button" class="wb-action secondary" data-wb-new>New</button><button type="button" class="wb-action secondary" data-wb-manage-engines>My Engines</button><button type="button" class="wb-action secondary" data-wb-test '+(W.isNew?'disabled':'')+'>Test</button><button type="button" class="wb-action primary" data-wb-save>'+(W.busy?'Saving…':'Save')+'</button></div></header>'+
- '<div class="wb-workflow-strip"><div><span class="wb-live-dot"></span><span>'+(W.account==='private'?'Private self-chat':'Public WhatsApp')+'</span><span class="wb-dot-sep">·</span><span>'+nodes.length+' nodes</span><span class="wb-dot-sep">·</span><span>'+edges.length+' connections</span><span class="wb-dot-sep">·</span><span>'+(W.dirty?'Unsaved changes':'Saved')+'</span></div><label class="wb-workflow-name"><span>COMMAND NAME</span><input id="wb-name" value="'+esc(workflow.name)+'" maxlength="80" placeholder="Name this command"></label><label class="wb-enabled"><input id="wb-enabled" type="checkbox" '+(workflow.enabled?'checked':'')+'><span>Enabled</span></label></div>'+status+
- '<div class="wb-builder-layout"><section class="wb-canvas-section"><div class="wb-section-toolbar"><div><small>WORKSPACE</small><b>Build your flow</b></div><span class="wb-hint">Drag nodes · tap sockets to connect · tap a node to configure</span><div class="wb-canvas-tools"><button type="button" data-wb-fit>Fit</button><button type="button" data-wb-zoom="-" title="Zoom out">−</button><span id="wb-zoom-label">'+Math.round(W.zoom*100)+'%</span><button type="button" data-wb-zoom="+" title="Zoom in">＋</button></div></div>'+
- '<div class="wb-viewport" id="wb-viewport"><div class="wb-world-frame" id="wb-world-frame"><div class="wb-world" id="wb-world"><svg class="wb-wires" id="wb-wires" viewBox="0 0 2400 1800" preserveAspectRatio="none"></svg>'+(nodes.length?nodes.map(renderNode).join(''):'<div class="wb-canvas-empty"><span>⌘</span><b>Your command starts here</b><p>Add a trigger from the Node Library, then connect it to actions. Select a node to configure it.</p></div>')+'</div></div><div class="wb-canvas-help">Pan around the canvas · drag a node to arrange your command</div></div>'+
+ const stateText=W.dirty?'Unsaved changes':workflow.enabled?'Active':'Saved draft';
+ const accountIcon=W.account==='private'
+  ?'<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="10" width="16" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg>'
+  :'<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/></svg>';
+ return '<main class="wb-workspace wb-command-screen">'+
+ '<header class="wb-native-topbar"><div class="wb-native-heading"><h1>Command builder</h1><div class="wb-native-status"><span class="wb-native-status-dot '+(W.dirty?'dirty':workflow.enabled?'active':'')+'"></span><span>'+esc(stateText)+'</span></div></div><div class="wb-native-top-actions">'+
+ '<button type="button" class="wb-action secondary" data-wb-test '+(W.isNew||W.busy?'disabled':'')+'>▶ Test</button>'+
+ '<button type="button" class="wb-action primary" data-wb-save '+(W.busy?'disabled':'')+'>'+(W.busy?'Saving…':'Save')+'</button>'+
+ '<button type="button" class="wb-native-new" data-wb-new aria-label="New command" title="New command">＋</button></div></header>'+
+ '<section class="wb-native-account-row"><div class="wb-account-person"><span class="wb-account-icon">'+accountIcon+'</span><div class="wb-account-copy"><b>'+(W.account==='private'?'Private WhatsApp':'Public WhatsApp')+'</b><small>Switch account</small></div><label class="wb-account-switch"><select id="wb-account" aria-label="Switch WhatsApp account"><option value="private" '+(W.account==='private'?'selected':'')+'>Private</option><option value="public" '+(W.account==='public'?'selected':'')+'>Public</option></select></label></div>'+
+ '<div class="wb-native-enabled"><label class="wb-enabled"><input id="wb-enabled" type="checkbox" '+(workflow.enabled?'checked':'')+'><span>Enabled</span></label><span class="wb-account-state '+(workflow.enabled?'active':'')+'">'+(workflow.enabled?'Active':'Paused')+'</span></div></section>'+
+ '<section class="wb-native-project-row"><select id="wb-saved" class="wb-saved-select" aria-label="Saved commands"><option value="">Saved commands…</option>'+saved+'</select>'+
+ '<label class="wb-workflow-name"><span>COMMAND NAME</span><input id="wb-name" value="'+esc(workflow.name)+'" maxlength="80" placeholder="Name this command"></label>'+
+ '<button type="button" class="wb-action secondary wb-engine-button" data-wb-manage-engines>Engine library</button></section>'+
+ status+
+ '<div class="wb-builder-layout"><section class="wb-canvas-section"><div class="wb-section-toolbar"><div><small>WORKSPACE</small><b>'+nodes.length+' nodes · '+edges.length+' wires</b></div><span class="wb-hint">Drag nodes · tap matching sockets to connect · tap a node to configure</span><div class="wb-canvas-tools"><button type="button" data-wb-fit title="Fit workspace">Fit</button><button type="button" data-wb-zoom="-" title="Zoom out">−</button><span id="wb-zoom-label">'+Math.round(W.zoom*100)+'%</span><button type="button" data-wb-zoom="+" title="Zoom in">＋</button></div></div>'+
+ '<div class="wb-viewport" id="wb-viewport"><div class="wb-world-frame" id="wb-world-frame"><div class="wb-world" id="wb-world"><svg class="wb-wires" id="wb-wires" viewBox="0 0 2400 1800" preserveAspectRatio="none"></svg>'+
+ (nodes.length?nodes.map(renderNode).join(''):'<div class="wb-canvas-empty"><span>⌘</span><b>Your command starts here</b><p>Add a trigger from the Node Library, then connect it to actions. Select a node to configure it.</p></div>')+
+ '</div></div><div class="wb-canvas-help">Pan the workspace · drag a node to arrange your flow</div></div>'+
  (W.pendingSocket?'<div class="wb-connect-banner">Choose a compatible '+(W.pendingSocket.direction==='out'?'input':'output')+' socket to finish this connection. <button type="button" data-wb-cancel-connect>Cancel</button></div>':'')+'</section><div class="wb-pane-splitter" data-wb-resize role="separator" aria-orientation="horizontal" aria-label="Resize workspace and node library" tabindex="0"><span></span></div>'+libraryMarkup()+'</div>'+
  (issues.length?'<section class="wb-validation-panel"><b>Validation</b>'+issues.map(item=>'<div class="wb-validation-row"><span class="'+(item.severity==='warning'?'warn':'error')+'">'+esc(item.severity||'error')+'</span><div>'+esc(item.message||'')+'<small>'+esc(item.fix||'')+'</small></div></div>').join('')+'</section>':'')+
  (W.testResult?'<section class="wb-test-result"><b>Latest safe test</b><pre>'+esc(JSON.stringify(W.testResult,null,2))+'</pre></section>':'')+(W.configNodeId?configDialogMarkup():'')+'</main>';
-}
-function applyPaneSplit(){
+}function applyPaneSplit(){
  const canvas=document.querySelector('.wb-canvas-section'),library=document.querySelector('.wb-library-panel');
  if(!canvas||!library)return;
- const fraction=Math.min(.72,Math.max(.28,Number(W.workspaceFraction)||.52));
+ const fraction=Math.min(.72,Math.max(.28,Number(W.workspaceFraction)||.46));
  canvas.style.flex=fraction+' 1 0px';
  library.style.flex=(1-fraction)+' 1 0px';
 }
@@ -318,8 +389,8 @@ function drawWires(){
  const world=document.getElementById('wb-world'),svg=document.getElementById('wb-wires');if(!world||!svg)return;
  const rect=world.getBoundingClientRect(),paths=[];
  (W.draft?.edges||[]).forEach(edge=>{
-  const from=document.querySelector('[data-wb-socket][data-node="'+CSS.escape(edge.from)+'"][data-socket="'+CSS.escape(edge.fromSocket)+'"][data-direction="out"]');
-  const to=document.querySelector('[data-wb-socket][data-node="'+CSS.escape(edge.to)+'"][data-socket="'+CSS.escape(edge.toSocket)+'"][data-direction="in"]');
+  const from=document.querySelector('[data-wb-wire-anchor][data-node="'+CSS.escape(edge.from)+'"][data-socket="'+CSS.escape(edge.fromSocket)+'"][data-direction="out"]');
+  const to=document.querySelector('[data-wb-wire-anchor][data-node="'+CSS.escape(edge.to)+'"][data-socket="'+CSS.escape(edge.toSocket)+'"][data-direction="in"]');
   if(!from||!to)return;
   const a=from.getBoundingClientRect(),b=to.getBoundingClientRect();
   const x1=(a.left+a.width/2-rect.left)/W.zoom,y1=(a.top+a.height/2-rect.top)/W.zoom,x2=(b.left+b.width/2-rect.left)/W.zoom,y2=(b.top+b.height/2-rect.top)/W.zoom;

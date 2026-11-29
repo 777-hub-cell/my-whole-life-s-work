@@ -270,6 +270,14 @@ fun ConversationScreen(
         }
     }
     val listState = rememberLazyListState()
+    val conversationScope = rememberCoroutineScope()
+    val isAtLatestMessage by remember(listState) {
+        derivedStateOf {
+            val layoutInfo = listState.layoutInfo
+            val lastVisibleIndex = layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1
+            layoutInfo.totalItemsCount == 0 || lastVisibleIndex >= layoutInfo.totalItemsCount - 1
+        }
+    }
     val visible = remember(messages, searchResults, search, conversation.key) {
         val source = if ((search.isNotBlank() || selectedSearchDay != null) && searchResults != null) searchResults else messages
         source.asSequence()
@@ -795,7 +803,7 @@ fun ConversationScreen(
             } else {
                 LazyColumn(
                     state = listState,
-                    modifier = Modifier.fillMaxSize(),
+                    modifier = Modifier.fillMaxSize().testTag("conversation-messages"),
                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp),
                     verticalArrangement = Arrangement.spacedBy(
                         when (appearance.density) {
@@ -865,6 +873,30 @@ fun ConversationScreen(
                             )
                         }
                     }
+                }
+            }
+            if (visible.isNotEmpty() && !isAtLatestMessage) {
+                Row(
+                    Modifier.align(Alignment.BottomEnd)
+                        .padding(end = 16.dp, bottom = 14.dp)
+                        .clip(RoundedCornerShape(22.dp))
+                        .background(StudioPalette.Surface)
+                        .border(1.dp, StudioPalette.Line, RoundedCornerShape(22.dp))
+                        .clickable {
+                            conversationScope.launch {
+                                listState.animateScrollToItem(
+                                    visible.lastIndex + (if (hasOlderMessages) 1 else 0)
+                                )
+                            }
+                        }
+                        .semantics { contentDescription = "Jump to latest messages" }
+                        .testTag("conversation-jump-to-latest")
+                        .padding(horizontal = 14.dp, vertical = 9.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text("↓", color = StudioPalette.Accent, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                    Text("Latest", color = StudioPalette.Ink, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                 }
             }
             }

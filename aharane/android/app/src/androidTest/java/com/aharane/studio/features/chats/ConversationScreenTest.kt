@@ -10,6 +10,7 @@ import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.longClick
@@ -233,6 +234,39 @@ class ConversationScreenTest {
         compose.waitForIdle()
         compose.runOnIdle { assertEquals(listOf("Send from keyboard"), sent) }
         compose.onNodeWithTag("conversation-composer").assertTextEquals("")
+    }
+
+    @Test
+    fun scrollingUpShowsJumpToLatestAndSelectingItReturnsToNewestMessage() {
+        val conversation = testConversation()
+        val history = List(32) { index ->
+            testIncomingMessage().copy(
+                messageId = "scroll-message-$index",
+                key = conversation.key,
+                text = "History message $index",
+                timestampMillis = 1_763_600_000_000L + index * 60_000L,
+                replyToMessageId = null,
+                quotedMessageText = null
+            )
+        }
+        compose.setContent {
+            AharaneTheme(themeMode = "light") {
+                ConversationScreen(
+                    conversation = conversation,
+                    messages = history,
+                    connected = true,
+                    onBack = {},
+                    onSend = { _, _ -> }
+                )
+            }
+        }
+
+        compose.waitForIdle()
+        compose.onNodeWithTag("conversation-messages").performScrollToIndex(0)
+        compose.waitForIdle()
+        compose.onNodeWithTag("conversation-jump-to-latest").assertIsDisplayed().performClick()
+        compose.waitForIdle()
+        compose.onAllNodesWithTag("conversation-jump-to-latest").assertCountEquals(0)
     }
 
     @Test

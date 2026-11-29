@@ -275,7 +275,7 @@ def main():
             capture("02ab-reply-preview-keyboard.png", 1)
             back()  # Hide the keyboard while keeping the selected quote preview.
             capture("02ac-reply-preview.png", 0.6)
-            back()  # Clear the reply target before continuing other chat screens.
+            tap_label("Cancel reply", content_desc=True, required=False)
             if tap_label("Browse conversation media", content_desc=True, required=False):
                 capture("02b-conversation-media-gallery.png", 1)
                 tap_label("Close media gallery", content_desc=True, required=False)

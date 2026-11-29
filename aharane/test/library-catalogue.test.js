@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { getLibraryCatalogue, libraryCatalogueResponse, validateCatalogueAssets, invokeLibraryConversion } from '../src/library-catalogue.js'
+import { getLibraryCatalogue, libraryCatalogueResponse, validateCatalogueAssets, invokeLibraryConversion, getLibraryAvailability } from '../src/library-catalogue.js'
 import { VISUAL_NODE_LIBRARY, convertTextToNumber, convertTextToBoolean, convertTextToList } from '../src/visual-command-builder.js'
 
 const payload = account => JSON.parse(getLibraryCatalogue(account).payload)
@@ -71,7 +71,7 @@ test('account scoping does not expose Public group operations to Private catalog
 test('conditional authenticated route adapter returns ETag and safe account errors', () => {
   const response = libraryCatalogueResponse({ account: 'public' })
   assert.equal(response.status, 200)
-  assert.equal(response.headers.ETag, '"' + response.body.catalogue.sha256 + '"')
+  assert.match(response.headers.ETag, /^"[0-9a-f]{64}"$/)
   assert.equal(response.headers['Cache-Control'], 'private, no-cache')
   const unchanged = libraryCatalogueResponse({ account: 'public', ifNoneMatch: response.headers.ETag })
   assert.equal(unchanged.status, 304); assert.equal(unchanged.body, null)
@@ -91,4 +91,24 @@ test('conversion rejects bad types, unknown operations and invalid values honest
     ['value.toList', { value: 'a', separator: {} }], ['value.toList', { value: Array(102).fill('a').join(',') }],
     ['value.toNumber', { value: '2', command: 'run' }], ['shell.exec', { value: '2' }],
   ]) assert.throws(() => invokeLibraryConversion(operation, inputs))
+})
+
+test('availability needs trusted adapter contract, connected account and supported operation', () => {
+  const disconnected = getLibraryAvailability({ account: 'public' })
+  assert.equal(disconnected['message.sendText'].available, false)
+  assert.match(disconnected['message.sendText'].reason, /disconnected/)
+  assert.equal(disconnected['value.toNumber'].available, true)
+  const session = { state: 'connected', socket: { sendMessage() {} } }
+  assert.equal(getLibraryAvailability({ account: 'public', session })['message.sendText'].available, true)
+  assert.equal(getLibraryAvailability({ account: 'public', session })['group.getInfo'].available, false)
+  assert.equal(getLibraryAvailability({ account: 'public', session })['message.sendViewOnceText'].available, false)
+  assert.equal(getLibraryAvailability({ account: 'public', session, library: { packageName: '@whiskeysockets/baileys', version: '7.0.0-rc14' } })['message.sendText'].available, false)
+  assert.equal(getLibraryAvailability({ account: 'private', session })['group.getInfo'], undefined)
+})
+test('conditional response ETag changes when capability state changes', () => {
+  const old = libraryCatalogueResponse({ account: 'public' })
+  const fresh = libraryCatalogueResponse({ account: 'public', ifNoneMatch: old.headers.ETag, session: { state: 'connected', socket: { sendMessage() {} } } })
+  assert.equal(fresh.status, 200)
+  assert.notEqual(fresh.headers.ETag, old.headers.ETag)
+  assert.equal(fresh.body.catalogue.sha256, old.body.catalogue.sha256)
 })

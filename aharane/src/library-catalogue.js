@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { VISUAL_NODE_LIBRARY } from './visual-command-builder.js'
 import { CONVERSION_OPERATIONS, invokeLibraryConversion } from './library-conversion.js'
+import { WHATSAPP_LIBRARY } from './whatsapp-contract.js'
 
 export { invokeLibraryConversion }
 export const LIBRARY_SCHEMA_VERSION = 1
@@ -97,6 +98,39 @@ const configFields = {
   'variable.get': [{ id: 'key', label: 'Variable name', control: 'text', required: true }],
   'counter.increment': [{ id: 'key', label: 'Counter name', control: 'text', required: true }],
 }
+// An adapter method is only one gate: publication/handler registration, fork contract,
+// authenticated account, and connected runtime are independently required.
+const OPERATION_METHODS = Object.freeze({
+  'message.sendText': 'sendMessage', 'message.replyText': 'sendMessage', 'message.react': 'sendMessage',
+  'message.editOriginal': 'sendMessage', 'message.deleteOriginal': 'sendMessage', 'message.pinOriginal': 'sendMessage',
+  'message.keepOriginal': 'sendMessage', 'media.forwardOriginal': 'sendMessage', 'message.sendLocation': 'sendMessage',
+  'contact.sendCard': 'sendMessage', 'media.sendImage': 'sendMessage', 'media.sendImages': 'sendMessage',
+  'media.sendMedia': 'sendMessage', 'media.sendViewOnce': 'sendMessage', 'message.sendButtons': 'sendMessage',
+  'message.sendPoll': 'sendMessage', 'chat.setDisappearing': 'sendMessage', 'newsletter.publishText': 'sendMessage',
+  'group.getInfo': 'groupMetadata', 'condition.isGroupAdmin': 'groupMetadata',
+  'group.updateSubject': 'groupUpdateSubject', 'group.updateDescription': 'groupUpdateDescription',
+  'group.participantsUpdate': 'groupParticipantsUpdate', 'group.settingUpdate': 'groupSettingUpdate',
+  'moderation.blockContact': 'updateBlockStatus', 'moderation.unblockContact': 'updateBlockStatus',
+  'profile.updateName': 'updateProfileName', 'profile.updateStatus': 'updateProfileStatus',
+  'newsletter.create': 'newsletterCreate', 'newsletter.follow': 'newsletterFollow', 'newsletter.unfollow': 'newsletterUnfollow',
+})
+export function getLibraryAvailability({ account = 'public', session, library = WHATSAPP_LIBRARY } = {}) {
+  const catalogue = JSON.parse(getLibraryCatalogue(account).payload)
+  const result = {}
+  for (const node of catalogue.assets.filter(asset => asset.kind === 'node')) {
+    let reason = ''
+    const method = OPERATION_METHODS[node.nodeType]
+    if (!trustedTypes.has(node.nodeType) || !trustedHandlers.has((CONVERSION_OPERATIONS.includes(node.nodeType) ? 'conversion:' : 'workflow:') + node.operationId)) reason = 'The trusted server operation is not registered.'
+    else if (node.nodeType === 'message.sendViewOnceText') reason = 'WhatsApp beta View Once text has not been certified for this account.'
+    else if (method) {
+      if (library?.packageName !== WHATSAPP_LIBRARY.packageName || library?.version !== WHATSAPP_LIBRARY.version) reason = 'The WhatsApp runtime does not match the reviewed adapter contract.'
+      else if (!session || session.state !== 'connected' || !session.socket) reason = 'This WhatsApp account is disconnected. Cached workflows remain editable.'
+      else if (typeof session.socket[method] !== 'function') reason = 'This WhatsApp account does not support the required reviewed adapter operation.'
+    }
+    result[node.nodeType] = { available: !reason, reason }
+  }
+  return result
+}
 function makeAssets(account) {
   const base = (id, kind, name, description, category) => ({
     id, kind, name, description, category, version: manifest.version, schemaVersion: 1,
@@ -114,6 +148,7 @@ function makeAssets(account) {
     const asset = {
       ...base('node:' + node.type, 'node', node.name, node.description, node.category),
       nodeType: node.type, engineId: engine.id, operationId: node.type, ports: nodePorts,
+      capabilities: OPERATION_METHODS[node.type] ? ['whatsapp.connected', 'whatsapp.' + OPERATION_METHODS[node.type]] : [],
       configurationFields: [...nodePorts.inputs.filter(port => port.type !== 'exec').map(port => ({ id: port.id, label: port.label, control: control(port.type), required: false })), ...(configFields[node.type] || [])],
     }
     if (node.type.startsWith('group.') || node.type === 'condition.isGroupAdmin' || node.type === 'chat.setDisappearing' || node.type === 'trigger.message') asset.accountScopes = ['public']
@@ -134,13 +169,14 @@ export function getLibraryCatalogue(account) {
   }
   return snapshots.get(key)
 }
-export function libraryCatalogueResponse({ account, ifNoneMatch } = {}) {
+export function libraryCatalogueResponse({ account, ifNoneMatch, session, library = WHATSAPP_LIBRARY } = {}) {
   try {
     const catalogue = getLibraryCatalogue(account)
-    const etag = '"' + catalogue.sha256 + '"'
+    const availability = getLibraryAvailability({ account: account || 'public', session, library })
+    const etag = '"' + createHash('sha256').update(catalogue.sha256 + JSON.stringify(availability)).digest('hex') + '"'
     const headers = { ETag: etag, 'Cache-Control': 'private, no-cache', Vary: 'Cookie, Authorization' }
     if (typeof ifNoneMatch === 'string' && ifNoneMatch.split(',').map(value => value.trim()).includes(etag)) return { status: 304, headers, body: null }
-    return { status: 200, headers, body: { ok: true, catalogue } }
+    return { status: 200, headers, body: { ok: true, catalogue, availability } }
   } catch {
     return { status: 400, headers: { 'Cache-Control': 'no-store' }, body: { ok: false, error: 'Account must be private or public.' } }
   }

@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { normalizeUpdatePath, validateUpdateManifest } from '../src/update-manager.js'
+import { normalizeUpdatePath, validateUpdateManifest, validateUpdateLockfile } from '../src/update-manager.js'
 
 const validPackage = {
   name: 'aharane-whatsapp-bot',
@@ -92,4 +92,27 @@ test('the update dependency policy is identical to the committed runtime contrac
   for (const version of ['latest', '^0.5.6', '0.5.5']) {
     assert.throws(() => validateUpdateManifest(validManifest, { ...validPackage, dependencies: { [WHATSAPP_LIBRARY.packageName]: version } }))
   }
+})
+
+test('resolved lockfile pins the reviewed fork registry, version and integrity', () => {
+  const makeLock = () => ({
+    lockfileVersion: 3,
+    packages: {
+      '': { name: validPackage.name, version: validPackage.version, dependencies: validPackage.dependencies },
+      'node_modules/@itsliaaa/baileys': { version: '0.5.6', resolved: 'https://registry.npmjs.org/@itsliaaa/baileys/-/baileys-0.5.6.tgz', integrity: 'sha512-dGVzdA==' },
+    },
+  })
+  assert.equal(validateUpdateLockfile(makeLock(), validPackage).packageName, '@itsliaaa/baileys')
+  for (const mutate of [
+    lock => { lock.lockfileVersion = 2 },
+    lock => { lock.packages[''].version = '9.9.9' },
+    lock => { lock.packages['node_modules/@itsliaaa/baileys'].version = '0.5.5' },
+    lock => { lock.packages['node_modules/@itsliaaa/baileys'].resolved = 'https://untrusted.example/baileys.tgz' },
+    lock => { lock.packages['node_modules/@itsliaaa/baileys'].integrity = '' },
+    lock => { lock.packages['node_modules/other/node_modules/@whiskeysockets/baileys'] = { version: '7.0.0-rc14' } },
+  ]) {
+    const lock = makeLock(); mutate(lock)
+    assert.throws(() => validateUpdateLockfile(lock, validPackage))
+  }
+  assert.throws(() => validateUpdateLockfile(null, validPackage))
 })

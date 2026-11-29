@@ -90,6 +90,40 @@ export function validateUpdateManifest(manifest, packageJson) {
   }
 }
 
+/**
+ * Validate an npm v3 resolved lock before a build/update is eligible. Package metadata
+ * alone cannot detect a transport substitution in a transitive resolved entry.
+ */
+export function validateUpdateLockfile(lockfile, packageJson) {
+  validateUpdateManifest({
+    package_type: 'aharane-bot-update', target: 'aharane', format_version: 1,
+    bot_version: packageJson?.version,
+  }, packageJson)
+  if (!lockfile || lockfile.lockfileVersion !== 3 || !lockfile.packages || typeof lockfile.packages !== 'object') {
+    fail('Aharane requires an npm lockfile version 3 for resolved dependency verification.')
+  }
+  const root = lockfile.packages['']
+  if (!root || root.name !== packageJson.name || root.version !== packageJson.version ||
+      root.dependencies?.[WHATSAPP_LIBRARY.packageName] !== WHATSAPP_LIBRARY.version) {
+    fail('The dependency lock does not match Aharane package metadata.')
+  }
+  const transportPath = 'node_modules/' + WHATSAPP_LIBRARY.packageName
+  const transport = lockfile.packages[transportPath]
+  if (!transport || transport.version !== WHATSAPP_LIBRARY.version ||
+      (transport.name && transport.name !== WHATSAPP_LIBRARY.packageName) ||
+      transport.resolved !== 'https://registry.npmjs.org/@itsliaaa/baileys/-/baileys-' + WHATSAPP_LIBRARY.version + '.tgz' ||
+      typeof transport.integrity !== 'string' || !/^sha512-[A-Za-z0-9+/]+={0,2}$/.test(transport.integrity)) {
+    fail('The resolved lockfile must pin the reviewed Baileys fork, version, registry and integrity.')
+  }
+  for (const [location, dependency] of Object.entries(lockfile.packages)) {
+    if (/(?:^|\/)node_modules\/@whiskeysockets\/baileys$/.test(location) ||
+        /(?:^|\/)node_modules\/@itsliaaa\/baileys$/.test(location) && dependency?.version !== WHATSAPP_LIBRARY.version) {
+      fail('The resolved dependency tree contains an unintended Baileys substitution.')
+    }
+  }
+  return { packageName: WHATSAPP_LIBRARY.packageName, version: WHATSAPP_LIBRARY.version, lockfileVersion: 3, integrity: transport.integrity }
+}
+
 function openZip(zipPath) {
   return yauzl.openPromise(zipPath, {
     lazyEntries: true,

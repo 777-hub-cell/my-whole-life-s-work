@@ -2,10 +2,10 @@ name: Aharane Android
 
 on:
   pull_request:
-    branches: [mscc-azure, feat/aharane-kotlin-native-foundation-20261119, audit/aharane-complete-quality-20261123]
+    branches: [aharane/source-import-20261125, mscc-azure, feat/aharane-kotlin-native-foundation-20261119, audit/aharane-complete-quality-20261123]
     paths: ['aharane/android/**', 'aharane/src/**', 'aharane/test/**', 'aharane/package.json', '.github/workflows/aharane-android.yml']
   push:
-    branches: [mscc-azure, aharane/source-import-20261125]
+    branches: [mscc-azure, aharane/source-import-20261125, agent/aharane-integrated-release-20261129]
     paths: ['aharane/android/**', 'aharane/src/**', 'aharane/test/**', 'aharane/package.json', '.github/workflows/aharane-android.yml']
   workflow_dispatch:
     inputs:
@@ -80,7 +80,25 @@ jobs:
           arch: x86_64
           profile: pixel_7
           disable-animations: true
-          script: cd aharane/android && sh ./ci-gradle-retry.sh connectedDebugAndroidTest
+          script: |
+            set +e
+            cd aharane/android
+            sh ./ci-gradle-retry.sh connectedDebugAndroidTest
+            test_status=$?
+            mkdir -p poll-diagnostics
+            adb pull /sdcard/Android/data/com.aharane.studio/files/poll-diagnostics/. poll-diagnostics/ || true
+            exit "$test_status"
+      - name: Upload instrumentation evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: aharane-instrumentation-evidence-api36
+          path: |
+            aharane/android/poll-diagnostics/**
+            aharane/android/app/build/reports/androidTests/**
+            aharane/android/app/build/outputs/androidTest-results/**
+          if-no-files-found: warn
+          retention-days: 14
       - name: Assemble debug APK
         working-directory: aharane/android
         run: sh ./ci-gradle-retry.sh assembleDebug
@@ -322,7 +340,14 @@ jobs:
           arch: x86_64
           profile: pixel_2
           disable-animations: true
-          script: cd aharane/android && sh ./ci-gradle-retry.sh connectedDebugAndroidTest
+          script: |
+            set +e
+            cd aharane/android
+            sh ./ci-gradle-retry.sh connectedDebugAndroidTest
+            test_status=$?
+            mkdir -p poll-diagnostics
+            adb pull /sdcard/Android/data/com.aharane.studio/files/poll-diagnostics/. poll-diagnostics/ || true
+            exit "$test_status"
 
   web-reference-screenshots:
     name: Capture actual web Studio reference at mobile size

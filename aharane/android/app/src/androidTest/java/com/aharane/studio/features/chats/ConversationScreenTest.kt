@@ -272,6 +272,58 @@ class ConversationScreenTest {
     }
 
     @Test
+    fun incomingMessagesArrivingWhileReadingHistoryAreCountedOnJumpControl() {
+        val conversation = testConversation()
+        val history = List(12) { index ->
+            testIncomingMessage().copy(
+                messageId = "count-history-$index",
+                key = conversation.key,
+                text = "History message $index",
+                timestampMillis = 1_763_600_000_000L + index * 60_000L,
+                replyToMessageId = null,
+                quotedMessageText = null
+            )
+        }
+        val activeMessages = androidx.compose.runtime.mutableStateOf(history)
+        compose.setContent {
+            AharaneTheme(themeMode = "light") {
+                ConversationScreen(
+                    conversation = conversation,
+                    messages = activeMessages.value,
+                    connected = true,
+                    onBack = {},
+                    onSend = { _, _ -> }
+                )
+            }
+        }
+
+        compose.waitForIdle()
+        compose.onNodeWithTag("conversation-messages").performScrollToIndex(0)
+        compose.waitForIdle()
+        compose.runOnIdle {
+            activeMessages.value = history + listOf(
+                history.last().copy(
+                    messageId = "count-new-1",
+                    text = "First new message",
+                    timestampMillis = history.last().timestampMillis + 60_000L
+                ),
+                history.last().copy(
+                    messageId = "count-new-2",
+                    text = "Second new message",
+                    timestampMillis = history.last().timestampMillis + 120_000L
+                )
+            )
+        }
+        compose.waitForIdle()
+        compose.onNodeWithTag("conversation-jump-to-latest")
+            .assertIsDisplayed()
+            .assertTextEquals("↓", "2 new")
+            .performClick()
+        compose.waitForIdle()
+        compose.onAllNodesWithTag("conversation-jump-to-latest").assertCountEquals(0)
+    }
+
+    @Test
     fun groupedGroupMessagesShowSenderIdentityOnlyOnTheFirstBubble() {
         val conversation = testConversation().copy(
             key = ConversationKey(ChatAccount.PRIVATE, "120363000000000001@g.us"),

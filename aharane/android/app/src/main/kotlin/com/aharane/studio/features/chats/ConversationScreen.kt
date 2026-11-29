@@ -278,6 +278,27 @@ fun ConversationScreen(
             layoutInfo.totalItemsCount == 0 || lastVisibleIndex >= layoutInfo.totalItemsCount - 1
         }
     }
+    var newIncomingWhileReading by remember(conversation.key) { mutableIntStateOf(0) }
+    var observedLatestMessageId by remember(conversation.key) {
+        mutableStateOf(messages.lastOrNull { it.key == conversation.key }?.messageId)
+    }
+    LaunchedEffect(messages.lastOrNull { it.key == conversation.key }?.messageId, conversation.key) {
+        val scopedMessages = messages.filter { it.key == conversation.key }
+        val latest = scopedMessages.lastOrNull()
+        val previousId = observedLatestMessageId
+        if (latest != null && previousId != null && latest.messageId != previousId && !isAtLatestMessage) {
+            val previousIndex = scopedMessages.indexOfLast { it.messageId == previousId }
+            val newlyReceived = if (previousIndex >= 0) scopedMessages.drop(previousIndex + 1) else listOf(latest)
+            newIncomingWhileReading += newlyReceived.count {
+                it.direction == MessageDirection.INCOMING && !it.isSystem
+            }
+        }
+        observedLatestMessageId = latest?.messageId
+        if (isAtLatestMessage) newIncomingWhileReading = 0
+    }
+    LaunchedEffect(isAtLatestMessage, conversation.key) {
+        if (isAtLatestMessage) newIncomingWhileReading = 0
+    }
     val visible = remember(messages, searchResults, search, conversation.key) {
         val source = if ((search.isNotBlank() || selectedSearchDay != null) && searchResults != null) searchResults else messages
         source.asSequence()
@@ -890,14 +911,25 @@ fun ConversationScreen(
                                 listState.animateScrollToItem(latestMessageListIndex)
                             }
                         }
-                        .semantics { contentDescription = "Jump to latest messages" }
+                        .semantics {
+                            contentDescription = if (newIncomingWhileReading > 0) {
+                                "Jump to latest messages, $newIncomingWhileReading new messages"
+                            } else {
+                                "Jump to latest messages"
+                            }
+                        }
                         .testTag("conversation-jump-to-latest")
                         .padding(horizontal = 14.dp, vertical = 9.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Text("↓", color = StudioPalette.Accent, fontSize = 17.sp, fontWeight = FontWeight.Bold)
-                    Text("Latest", color = StudioPalette.Ink, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    Text(
+                        if (newIncomingWhileReading > 0) "$newIncomingWhileReading new" else "Latest",
+                        color = StudioPalette.Ink,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
                 }
             }
             }

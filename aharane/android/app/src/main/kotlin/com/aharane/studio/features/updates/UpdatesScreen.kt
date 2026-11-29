@@ -40,89 +40,225 @@ fun UpdatesScreen(repository: UpdatesDataSource, connected: Boolean, onBack: () 
         @Suppress("DEPRECATION")
         installed.versionCode.toLong()
     }
+
     suspend fun save(next: JSONObject) {
         store.write(next)
         withContext(Dispatchers.Main) { state = JSONObject(next.toString()) }
     }
+
     suspend fun refresh(check: Boolean) {
         val next = if (check) repository.checkForUpdates() else repository.updateCentreStatus()
-        require(next.optBoolean("ok") && next.optInt("schemaVersion") == 1) { "Unsupported update status response." }
+        require(next.optBoolean("ok") && next.optInt("schemaVersion") == 1) {
+            "The update service returned an unsupported response."
+        }
         save(next)
     }
+
     LaunchedEffect(repository.serverCacheKey, connected) {
         state = store.read()
         catalogueVersion = repository.cachedLibrary("private")?.version.orEmpty()
         if (connected) {
-            try { refresh(false) }
-            catch (failure: Exception) { error = failure.message ?: "Could not retrieve update status." }
+            try {
+                refresh(false)
+                error = ""
+            } catch (failure: Exception) {
+                error = failure.message ?: "Could not retrieve update status."
+            }
         }
     }
+
     val operation = state.optJSONObject("operation")
     val operationStatus = operation?.optString("status").orEmpty()
     LaunchedEffect(operation?.optString("id"), operationStatus, connected) {
-        if (connected && operationStatus in setOf("validating", "preflight", "staging", "applying", "checking-health", "rolling-back", "restarting", "queued")) {
+        if (connected && operationStatus in setOf(
+                "validating", "preflight", "staging", "applying",
+                "checking-health", "rolling-back", "restarting", "queued"
+            )
+        ) {
             delay(2_000)
-            try { refresh(false) } catch (failure: Exception) { error = "Reconnecting: " + failure.message.orEmpty() }
+            try {
+                refresh(false)
+            } catch (failure: Exception) {
+                error = "Reconnecting to the update service: " + failure.message.orEmpty()
+            }
         }
     }
+
+    val checkedAt = state.optString("checkedAt").takeIf { it.isNotBlank() && it != "null" }
+    val library = state.optJSONObject("library") ?: JSONObject()
+    val runtime = state.optJSONObject("runtime") ?: JSONObject()
+    val apk = state.optJSONObject("android") ?: JSONObject()
+    val runtimeAvailable = runtime.optBoolean("available") && runtime.optBoolean("canApply")
+    val approvedApkAvailable = apk.optBoolean("available") &&
+        apk.optString("status") == "approved" &&
+        apk.optLong("versionCode") > installedCode
+    val serverVersion = runtime.optString("currentVersion").takeIf { it.isNotBlank() && it != "null" }
+    val approvedServerVersion = runtime.optString("latestVersion").takeIf { it.isNotBlank() && it != "null" }
+    val approvedApkVersion = apk.optString("latestVersion").takeIf { it.isNotBlank() && it != "null" }
+    val savedCatalogue = catalogueVersion.takeIf { it.isNotBlank() }
+    val serverCatalogue = library.optString("currentVersion").takeIf { it.isNotBlank() && it != "null" }
+
+    val runtimeMessage = when {
+        !connected -> "Connect to your Aharane server to check for an approved runtime release."
+        runtimeAvailable -> "An approved server update is ready to review."
+        runtime.optString("status") in setOf("current", "up-to-date") -> "Your server is already up to date."
+        runtime.optString("status") == "unavailable" -> "No approved server release is currently published."
+        runtime.optString("reason").isNotBlank() -> runtime.optString("reason")
+        else -> "Server update status has not been confirmed yet."
+    }
+
+    val apkMessage = when {
+        !connected -> "Connect to check whether a newer Android app has been approved."
+        approvedApkAvailable -> "A newer approved Android version is ready."
+        apk.optString("status") == "unavailable" -> "No approved Android release is currently published."
+        apk.optString("status") in setOf("current", "up-to-date") -> "This installation is up to date."
+        else -> "No newer approved Android release is available for this installation."
+    }
+
     Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 18.dp, vertical = 14.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        TextButton(onClick = onBack) { Text("Back") }
-        Text("Updates", style = MaterialTheme.typography.headlineSmall)
-        Text("Installed Android app: " + installed.versionName + " (" + installedCode + ")")
-        Text("Last successful check: " + state.optString("checkedAt", "").takeUnless { it == "null" }.orEmpty().ifBlank { "Not checked" })
-        Button(
-            modifier = Modifier.fillMaxWidth().testTag("check-for-updates"),
-            enabled = connected && !busy,
-            onClick = {
-                scope.launch {
-                    busy = true; error = ""
-                    try {
-                        refresh(true)
-                        val catalogue = repository.syncLibrary("private")
-                        catalogueVersion = catalogue?.version.orEmpty()
-                        repository.syncLibrary("public")
-                    } catch (failure: Exception) { error = failure.message ?: "Update check failed. Saved definitions remain available." }
-                    finally { busy = false }
+        TextButton(onClick = onBack, contentPadding = PaddingValues(horizontal = 2.dp, vertical = 6.dp)) {
+            Text("Back")
+        }
+
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text("Updates", style = MaterialTheme.typography.headlineMedium)
+            Text(
+                "Keep your Aharane app, server and Library definitions current.",
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                style = MaterialTheme.typography.bodyMedium
+            )
+        }
+
+        Card(
+            Modifier.fillMaxWidth().testTag("updates-overview"),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
+        ) {
+            Column(
+                Modifier.fillMaxWidth().padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                        Text(
+                            if (connected) "Update service connected" else "Connect to check for updates",
+                            style = MaterialTheme.typography.titleMedium
+                        )
+                        Text(
+                            if (connected) "Check for approved releases and sync compatible Library definitions."
+                            else "Your installed app and saved Library stay available while offline.",
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    }
+                    Surface(
+                        color = if (connected) MaterialTheme.colorScheme.primaryContainer
+                        else MaterialTheme.colorScheme.secondaryContainer,
+                        shape = MaterialTheme.shapes.large
+                    ) {
+                        Text(
+                            if (connected) "ONLINE" else "OFFLINE",
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                            color = if (connected) MaterialTheme.colorScheme.onPrimaryContainer
+                            else MaterialTheme.colorScheme.onSecondaryContainer,
+                            style = MaterialTheme.typography.labelSmall
+                        )
+                    }
                 }
-            }
-        ) { Text(if (busy) "Working…" else "Check for updates") }
-        if (!connected) Text("Offline · saved update results and Library remain available.")
-        if (error.isNotBlank()) Text(error, color = MaterialTheme.colorScheme.error, modifier = Modifier.testTag("update-error"))
-        UpdateCard("Library definitions") {
-            val library = state.optJSONObject("library") ?: JSONObject()
-            Text("Saved catalogue: " + catalogueVersion.take(12).ifBlank { "Not downloaded" })
-            Text("Server catalogue: " + library.optString("currentVersion").take(12).ifBlank { "Unknown" })
-            Text("Compatible Engine and Node definitions sync without restarting your server.")
-        }
-        UpdateCard("Aharane server runtime") {
-            val runtime = state.optJSONObject("runtime") ?: JSONObject()
-            Text("Running: " + runtime.optString("currentVersion").ifBlank { "Unknown" })
-            Text("Approved: " + runtime.optString("latestVersion").takeUnless { it == "null" }.orEmpty().ifBlank { "Unavailable" })
-            Text(runtime.optString("reason").ifBlank { runtime.optString("status", "Not checked") })
-            if (runtime.optString("releaseNotes").isNotBlank()) Text(runtime.optString("releaseNotes"))
-            if (operation != null) Text("Operation " + operation.optString("id") + ": " + operationStatus + operation.optString("error").takeUnless { it == "null" }.orEmpty().let { if (it.isBlank()) "" else "\n" + it })
-            if (runtime.optBoolean("available") && runtime.optBoolean("canApply")) {
-                OutlinedButton(enabled = connected && !busy, onClick = { confirmRuntime = true }) { Text("Update server to " + runtime.optString("latestVersion")) }
-            }
-        }
-        UpdateCard("Android app") {
-            val apk = state.optJSONObject("android") ?: JSONObject()
-            val available = apk.optBoolean("available") && apk.optString("status") == "approved" && apk.optLong("versionCode") > installedCode
-            Text("Approved version: " + apk.optString("latestVersion").takeUnless { it == "null" }.orEmpty().ifBlank { "Unavailable" })
-            Text(apk.optString("releaseNotes").ifBlank { if (available) "Android will ask you to approve installation." else "No newer approved APK is available for this installation." })
-            val localStage = state.optString("localApkStage")
-            if (localStage.isNotBlank()) Text("Last APK action: " + localStage)
-            if (available) {
                 Button(
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("check-for-updates"),
                     enabled = connected && !busy,
                     onClick = {
+                        scope.launch {
+                            busy = true
+                            error = ""
+                            try {
+                                refresh(true)
+                                val privateCatalogue = repository.syncLibrary("private")
+                                catalogueVersion = privateCatalogue?.version.orEmpty()
+                                repository.syncLibrary("public")
+                            } catch (failure: Exception) {
+                                error = failure.message ?: "Update check failed. Your saved definitions were kept."
+                            } finally {
+                                busy = false
+                            }
+                        }
+                    }
+                ) {
+                    if (busy) {
+                        CircularProgressIndicator(
+                            Modifier.size(18.dp),
+                            strokeWidth = 2.dp,
+                            color = MaterialTheme.colorScheme.onPrimary
+                        )
+                        Spacer(Modifier.width(9.dp))
+                    }
+                    Text(if (busy) "Checking…" else "Check for updates")
+                }
+                Text(
+                    checkedAt?.let { "Last successful check · $it" } ?: "No successful update check yet",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = MaterialTheme.typography.labelSmall
+                )
+            }
+        }
+
+        if (error.isNotBlank()) {
+            Card(
+                Modifier.fillMaxWidth().testTag("update-error"),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer)
+            ) {
+                Text(
+                    error,
+                    Modifier.padding(14.dp),
+                    color = MaterialTheme.colorScheme.onErrorContainer,
+                    style = MaterialTheme.typography.bodyMedium
+                )
+            }
+        }
+
+        UpdateSection(
+            title = "Android app",
+            subtitle = "This device",
+            status = when {
+                approvedApkAvailable -> "UPDATE READY"
+                connected -> "CHECKED"
+                else -> "NOT CHECKED"
+            }
+        ) {
+            Text(
+                "Installed version",
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                style = MaterialTheme.typography.labelMedium
+            )
+            Text(
+                "${installed.versionName ?: "Unknown version"}  ·  build $installedCode",
+                style = MaterialTheme.typography.titleMedium
+            )
+            Text(apkMessage, style = MaterialTheme.typography.bodyMedium)
+            approvedApkVersion?.let {
+                Text("Approved version · $it", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            apk.optString("releaseNotes").takeIf { it.isNotBlank() && it != "null" }?.let {
+                Text(it, style = MaterialTheme.typography.bodySmall)
+            }
+            if (approvedApkAvailable) {
+                Button(
+                    enabled = connected && !busy,
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 46.dp),
+                    onClick = {
                         if (Build.VERSION.SDK_INT >= 26 && !context.packageManager.canRequestPackageInstalls()) {
-                            context.startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + context.packageName)))
+                            context.startActivity(
+                                Intent(
+                                    Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                                    Uri.parse("package:" + context.packageName)
+                                )
+                            )
                         } else scope.launch {
-                            busy = true; error = ""
+                            busy = true
+                            error = ""
                             try {
                                 val file = installer.downloadAndValidate(JSONObject(apk.toString())) { stage ->
                                     save(JSONObject(state.toString()).put("localApkStage", stage))
@@ -132,44 +268,146 @@ fun UpdatesScreen(repository: UpdatesDataSource, connected: Boolean, onBack: () 
                             } catch (failure: Exception) {
                                 error = failure.message ?: "APK update failed."
                                 save(JSONObject(state.toString()).put("localApkStage", "failed").put("localApkError", error))
-                            } finally { busy = false }
+                            } finally {
+                                busy = false
+                            }
                         }
                     }
                 ) { Text("Update Android app") }
             }
+            state.optString("localApkStage").takeIf { it.isNotBlank() && it != "null" }?.let {
+                Text("Last installation step · " + it.replace('-', ' '), color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
         }
-        Spacer(Modifier.height(20.dp))
+
+        UpdateSection(
+            title = "Aharane server",
+            subtitle = "Runtime",
+            status = when {
+                runtimeAvailable -> "UPDATE READY"
+                connected -> "CHECKED"
+                else -> "NOT CHECKED"
+            }
+        ) {
+            serverVersion?.let { Text("Running version · $it", style = MaterialTheme.typography.bodyMedium) }
+            approvedServerVersion?.let { Text("Approved version · $it", style = MaterialTheme.typography.bodyMedium) }
+            Text(runtimeMessage, style = MaterialTheme.typography.bodyMedium)
+            runtime.optString("releaseNotes").takeIf { it.isNotBlank() && it != "null" }?.let {
+                Text(it, style = MaterialTheme.typography.bodySmall)
+            }
+            if (operation != null) {
+                Text(
+                    "Update operation · " + operationStatus.replace('-', ' ') +
+                        operation.optString("error").takeIf { it.isNotBlank() && it != "null" }?.let { "\n$it" }.orEmpty(),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = MaterialTheme.typography.bodySmall
+                )
+            }
+            if (runtimeAvailable) {
+                OutlinedButton(
+                    enabled = connected && !busy,
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 46.dp),
+                    onClick = { confirmRuntime = true }
+                ) { Text("Review server update") }
+            }
+        }
+
+        UpdateSection(
+            title = "Library definitions",
+            subtitle = "Engines and Nodes",
+            status = when {
+                savedCatalogue != null -> "SAVED"
+                connected -> "NOT SYNCED"
+                else -> "OFFLINE"
+            }
+        ) {
+            savedCatalogue?.let {
+                Text("Saved catalogue · " + it.take(12), style = MaterialTheme.typography.bodyMedium)
+            } ?: Text(
+                "No Library catalogue has been saved on this device yet.",
+                style = MaterialTheme.typography.bodyMedium
+            )
+            serverCatalogue?.let {
+                Text("Server catalogue · " + it.take(12), style = MaterialTheme.typography.bodyMedium)
+            } ?: Text(
+                if (connected) "The server has not published a catalogue version."
+                else "Connect to check the latest catalogue.",
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                style = MaterialTheme.typography.bodySmall
+            )
+            Text(
+                "Compatible Engine and Node definitions sync without restarting your server.",
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                style = MaterialTheme.typography.bodySmall
+            )
+        }
+
+        Spacer(Modifier.height(8.dp))
     }
+
     if (confirmRuntime) AlertDialog(
         onDismissRequest = { confirmRuntime = false },
         title = { Text("Apply approved server update?") },
-        text = { Text("The Aharane server may restart and WhatsApp connections may briefly reconnect. Cached chats remain readable.") },
+        text = {
+            Text("The Aharane server may restart and WhatsApp connections may briefly reconnect. Cached chats remain readable.")
+        },
         confirmButton = {
             TextButton(onClick = {
                 confirmRuntime = false
-                val runtime = state.optJSONObject("runtime") ?: return@TextButton
+                val runtimeRelease = state.optJSONObject("runtime") ?: return@TextButton
                 scope.launch {
-                    busy = true; error = ""
+                    busy = true
+                    error = ""
                     try {
                         val requestId = UUID.randomUUID().toString()
                         save(JSONObject(state.toString()).put("runtimeRequestId", requestId))
-                        val response = repository.applyRuntimeUpdate(runtime.getString("releaseId"), requestId)
+                        val response = repository.applyRuntimeUpdate(runtimeRelease.getString("releaseId"), requestId)
                         save(JSONObject(state.toString()).put("operation", response.getJSONObject("operation")))
                         refresh(false)
-                    } catch (failure: Exception) { error = failure.message ?: "Server update failed. Refresh status before retrying." }
-                    finally { busy = false }
+                    } catch (failure: Exception) {
+                        error = failure.message ?: "Server update failed. Refresh status before retrying."
+                    } finally {
+                        busy = false
+                    }
                 }
             }) { Text("Update server") }
         },
-        dismissButton = { TextButton(onClick = { confirmRuntime = false }) { Text("Cancel") } }
+        dismissButton = {
+            TextButton(onClick = { confirmRuntime = false }) { Text("Cancel") }
+        }
     )
 }
 
 @Composable
-private fun UpdateCard(title: String, content: @Composable ColumnScope.() -> Unit) {
+private fun UpdateSection(
+    title: String,
+    subtitle: String,
+    status: String,
+    content: @Composable ColumnScope.() -> Unit
+) {
     Card(Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(title, style = MaterialTheme.typography.titleMedium)
+        Column(
+            Modifier.fillMaxWidth().padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(9.dp)
+        ) {
+            Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(title, style = MaterialTheme.typography.titleMedium)
+                    Text(subtitle, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelSmall)
+                }
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    shape = MaterialTheme.shapes.large
+                ) {
+                    Text(
+                        status,
+                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        style = MaterialTheme.typography.labelSmall
+                    )
+                }
+            }
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
             content()
         }
     }

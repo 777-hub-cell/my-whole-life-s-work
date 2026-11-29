@@ -283,9 +283,8 @@ class ConversationScreenTest {
             }
         }
 
-        compose.onNodeWithTag("message-reaction-chip-selected-message-0")
+        compose.onNodeWithContentDescription("Remove your ❤️ reaction")
             .assertIsDisplayed()
-            .assert(hasContentDescription("Remove your ❤️ reaction"))
             .performClick()
         compose.runOnIdle { assertEquals("", submittedReaction) }
     }

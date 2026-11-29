@@ -308,6 +308,9 @@ fun ConversationScreen(
             conversationKey = conversation.key
         )
     }
+    // One extra LazyColumn item is inserted above the messages while older history exists.
+    // Keep the initial positioning and floating jump action on the same, outer-scope target.
+    val latestMessageListIndex = visible.lastIndex + (if (hasOlderMessages) 1 else 0)
 
     val recentStickers = remember(messages, conversation.key) {
         messages.filter { it.kind == MessageKind.STICKER && it.key == conversation.key }
@@ -335,7 +338,6 @@ fun ConversationScreen(
             val lastPreviouslyVisible = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index
             val atBottom = lastPreviouslyVisible == null ||
                 lastPreviouslyVisible >= listState.layoutInfo.totalItemsCount - 2
-            val latestMessageListIndex = visible.lastIndex + (if (hasOlderMessages) 1 else 0)
             if (!initialPositionApplied || atBottom || search.isNotBlank() || selectedSearchDay != null) {
                 listState.animateScrollToItem(latestMessageListIndex)
             }

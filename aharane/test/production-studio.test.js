@@ -715,8 +715,11 @@ test('responsive chat screenshots include the reaction picker and reply preview'
 })
 
 test('Live web chat animates new sent and received messages once', async () => {
+ const app = await read('../control-centre/app.js')
  const bridge = await read('../control-centre/production-bridge.js')
  const css = await read('../control-centre/styles.css')
+ assert.ok(app.includes("animateLatestChatMessage('sending')"))
+ assert.ok(app.includes("animateLatestChatMessage('receiving')"))
  assert.ok(bridge.includes('chatAnimationSeen'))
  assert.ok(bridge.includes('chatAnimationBaseline'))
  assert.ok(bridge.includes("unit.classList.add('chat-message-enter','chat-message-'+direction)"))

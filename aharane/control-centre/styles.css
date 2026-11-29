@@ -679,3 +679,28 @@ body.aharane-workspace-open .app{height:100dvh;min-height:100dvh;overflow:hidden
  .chat-message-pop{width:min(248px,calc(100vw - 16px))}
  .message-emoji-row button,.message-emoji-more button{width:28px;min-width:28px;height:32px;font-size:19px}
 }
+
+/* New live chat messages enter once without shifting a reader's scroll position. */
+.message-unit.chat-message-enter.chat-message-receiving{
+ animation:chat-message-receive 220ms cubic-bezier(.2,.8,.2,1) both;
+ transform-origin:left 80%;
+}
+.message-unit.chat-message-enter.chat-message-sending{
+ animation:chat-message-send 190ms cubic-bezier(.16,1,.3,1) both;
+ transform-origin:right 80%;
+}
+@keyframes chat-message-receive{
+ 0%{opacity:0;transform:translate3d(-3px,9px,0) scale(.985)}
+ 72%{opacity:1;transform:translate3d(0,-1px,0) scale(1.003)}
+ 100%{opacity:1;transform:translate3d(0,0,0) scale(1)}
+}
+@keyframes chat-message-send{
+ 0%{opacity:0;transform:translate3d(0,8px,0) scale(.97)}
+ 72%{opacity:1;transform:translate3d(0,-1px,0) scale(1.006)}
+ 100%{opacity:1;transform:translate3d(0,0,0) scale(1)}
+}
+.rpb.on .rpi{animation:chat-reply-preview-in 170ms cubic-bezier(.2,.8,.2,1) both}
+@keyframes chat-reply-preview-in{
+ from{opacity:0;transform:translate3d(-5px,3px,0)}
+ to{opacity:1;transform:translate3d(0,0,0)}
+}

@@ -145,6 +145,7 @@ fun ConversationScreen(
     aiReplyAvailable: Boolean = false,
     onGenerateAiReply: suspend (String, String, String, String) -> String = { _, _, _, _ -> "" },
     mediaRequestsAvailable: Boolean = connected,
+    canQueueText: Boolean = connected,
     appearance: ChatAppearance = ChatAppearance(),
     hasOlderMessages: Boolean = false,
     loadingOlderMessages: Boolean = false,
@@ -900,18 +901,19 @@ fun ConversationScreen(
                 }
             }
             val hasDraft = draft.isNotBlank()
+            val composerActionAvailable = if (hasDraft) canQueueText else canQueueMedia
             Box(
                 Modifier.size(44.dp).clip(CircleShape)
                     .background(
-                        if ((hasDraft || voiceRecording) && connected) StudioPalette.Accent
+                        if ((hasDraft || voiceRecording) && composerActionAvailable) StudioPalette.Accent
                         else StudioPalette.Background
                     )
                     .border(
                         1.dp,
-                        if ((hasDraft || voiceRecording) && connected) StudioPalette.Accent else StudioPalette.Line,
+                        if ((hasDraft || voiceRecording) && composerActionAvailable) StudioPalette.Accent else StudioPalette.Line,
                         CircleShape
                     )
-                    .clickable(enabled = if (hasDraft) connected else canQueueMedia) {
+                    .clickable(enabled = composerActionAvailable) {
                         if (hasDraft) {
                             val messageText = draft.trim()
                             if (messageText.isNotEmpty()) {
@@ -936,7 +938,7 @@ fun ConversationScreen(
                         voiceRecording -> "Stop and send voice note"
                         else -> "Start voice note"
                     },
-                    tint = if ((hasDraft || voiceRecording) && connected) Color.White else StudioPalette.Muted,
+                    tint = if ((hasDraft || voiceRecording) && composerActionAvailable) Color.White else StudioPalette.Muted,
                     modifier = Modifier.size(19.dp)
                 )
             }
@@ -1400,8 +1402,13 @@ fun ConversationScreen(
                             }
                         )
                         if (pollOptionsDraft.size > 2) {
-                            StudioPaletteAction("Remove") {
-                                pollOptionsDraft = pollOptionsDraft.filterIndexed { optionIndex, _ -> optionIndex != index }
+                            androidx.compose.material3.TextButton(
+                                onClick = {
+                                    pollOptionsDraft = pollOptionsDraft.filterIndexed { optionIndex, _ -> optionIndex != index }
+                                },
+                                modifier = Modifier.heightIn(min = 48.dp).testTag("poll-option-remove-$index")
+                            ) {
+                                Text("Remove", color = StudioPalette.Accent)
                             }
                         }
                     }
@@ -1420,8 +1427,19 @@ fun ConversationScreen(
                 val validOptions = normalizedOptions.size in 2..12 &&
                     normalizedOptions.all(String::isNotBlank) &&
                     normalizedOptions.map { it.lowercase(Locale.ROOT) }.distinct().size == normalizedOptions.size
-                Row(Modifier.fillMaxWidth().testTag("poll-create-actions"), horizontalArrangement = Arrangement.End) {
-                    StudioPaletteAction("Cancel") { pollCreateOpen = false }
+                // Actions in a Row must share its bounded width. The menu-only
+                // StudioPaletteAction fills the entire row and leaves the next
+                // child (Create poll) at zero width, regardless of dialog height.
+                Row(
+                    Modifier.fillMaxWidth().testTag("poll-create-actions"),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    androidx.compose.material3.TextButton(
+                        onClick = { pollCreateOpen = false },
+                        modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("poll-create-cancel")
+                    ) {
+                        Text("Cancel", color = StudioPalette.Accent)
+                    }
                     val canSubmitPoll = connected && pollQuestionDraft.isNotBlank() && validOptions
                     androidx.compose.material3.Button(
                         onClick = {
@@ -1435,7 +1453,7 @@ fun ConversationScreen(
                             pollCreateOpen = false
                         },
                         enabled = canSubmitPoll,
-                        modifier = Modifier.testTag("poll-create-submit"),
+                        modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("poll-create-submit"),
                         shape = RoundedCornerShape(10.dp),
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 9.dp),
                         colors = androidx.compose.material3.ButtonDefaults.buttonColors(

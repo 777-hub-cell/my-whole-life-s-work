@@ -24,6 +24,9 @@ const W={
 const esc=v=>String(v==null?'':v).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const clone=v=>JSON.parse(JSON.stringify(v));
 const uid=()=>crypto.randomUUID?crypto.randomUUID():'node-'+Date.now().toString(36)+'-'+Math.random().toString(36).slice(2,8);
+const WEB_LIBRARY_CACHE_KEY='aharane-web-node-library-v1';
+function readNodeLibraryCache(){try{const value=JSON.parse(localStorage.getItem(WEB_LIBRARY_CACHE_KEY)||'null');return value?.version===1&&Array.isArray(value.groups)?value:null}catch{return null}}
+function saveNodeLibraryCache(groups,customNodes){try{localStorage.setItem(WEB_LIBRARY_CACHE_KEY,JSON.stringify({version:1,groups,customNodes:Array.isArray(customNodes)?customNodes:[],savedAt:Date.now()}));return true}catch{return false}}
 const notify=m=>typeof toast==='function'?toast(m):console.info(m);
 async function api(path,opts){
  opts=Object.assign({credentials:'same-origin',cache:'no-store'},opts||{});
@@ -97,7 +100,7 @@ function openWorkspace(subpage,returnTab){
 }
 function openWebCommandBuilder(){
  W.returnTab='home';W.account='private';W.builderReady=false;W.loading=false;W.draft=null;
- W.workflows=[];W.groups=[];W.customNodes=[];W.isNew=true;W.dirty=false;W.message='';
+ W.workflows=[];const cachedLibrary=readNodeLibraryCache();W.groups=cachedLibrary?.groups||[];W.customNodes=cachedLibrary?.customNodes||[];W.isNew=true;W.dirty=false;W.message='';
  W.category='All';W.search='';W.selectedNodeId=null;W.pendingSocket=null;W.configNodeId=null;W.configDraft=null;W.validation=null;W.testResult=null;W.zoom=.72;
  openWorkspace('web-builder','home');void loadBuilder();
 }
@@ -122,8 +125,9 @@ async function loadBuilder(){
   const response=await api('visual-commands?account='+W.account);
   if(S.sub!=='web-builder')return;
   W.workflows=Array.isArray(response.workflows)?response.workflows:[];
-  W.groups=Array.isArray(response.library)?response.library:[];
-  W.customNodes=Array.isArray(response.customNodes)?response.customNodes:[];
+  if(Array.isArray(response.library)&&response.library.length)W.groups=response.library;
+  if(Array.isArray(response.customNodes))W.customNodes=response.customNodes;
+  saveNodeLibraryCache(W.groups,W.customNodes);
   W.draft=W.workflows[0]?clone(W.workflows[0]):newDraft(W.account);
   W.isNew=!W.workflows.length;W.dirty=false;W.selectedNodeId=W.draft.nodes[0]?.id||null;
   W.validation=W.draft.validation||null;W.message='';W.builderReady=true;
@@ -205,66 +209,76 @@ function libraryMarkup(){
  }).join('');
  return '<section class="wb-library-panel"><div class="wb-library-heading"><div><small>AVAILABLE NODES</small><h2>Node library</h2><p>'+W.groups.reduce((sum,group)=>sum+(group.nodes||[]).length,0)+' verified node types</p></div><button type="button" class="wb-text-button" data-wb-manage-engines>My Engines</button></div><label class="wb-search-wrap"><span>⌕</span><input id="wb-search" value="'+esc(W.search)+'" placeholder="Search nodes…" aria-label="Search nodes"></label><div class="wb-category-chips">'+categories.map(category=>'<button type="button" class="'+(W.category===category?'active':'')+'" data-wb-category="'+esc(category)+'">'+esc(category)+'</button>').join('')+'</div><div class="wb-lib-scroll">'+(visible||'<p class="wb-muted">No node types match this search.</p>')+'</div></section>';
 }
-const NODE_FIELDS={
- 'group.updateSubject':[['subject','New group name','text']],
- 'group.updateDescription':[['description','New group description','textarea']],
- 'group.participantsUpdate':[['action','Action (add/remove/promote/demote)','text'],['participants','Phone numbers, one per line','textarea']],
- 'group.settingUpdate':[['setting','Setting (announcement/not_announcement/locked/unlocked)','text']],
- 'moderation.blockContact':[['phone','Contact phone number','text']],
- 'moderation.unblockContact':[['phone','Contact phone number','text']],
- 'profile.updateName':[['name','Profile name','text']],
- 'profile.updateStatus':[['status','Profile status','text']],
- 'newsletter.create':[['name','Newsletter name','text'],['description','Newsletter description','textarea']],
- 'newsletter.follow':[['newsletterJid','Newsletter JID','text']],
- 'newsletter.unfollow':[['newsletterJid','Newsletter JID','text']],
- 'newsletter.publishText':[['newsletterJid','Newsletter JID','text'],['text','Post text','textarea']],
- 'message.sendText':[['text','Message text','textarea']],
- 'message.replyText':[['text','Message text','textarea']],
- 'message.react':[['emoji','Emoji','text']],
- 'message.sendViewOnceText':[['text','View Once text (beta; requires account rollout)','textarea']],
- 'media.sendViewOnce':[['kind','Media type','select:kind'],['caption','Caption (optional)','textarea']],
- 'media.sendMedia':[['kind','Media type','select:kind'],['caption','Caption (optional)','textarea']],
- 'message.editOriginal':[['text','Replacement text','textarea']],
- 'message.pinOriginal':[['action','Action (pin/unpin)','text'],['seconds','Duration in seconds','number']],
- 'message.keepOriginal':[['action','Action (keep/unkeep)','text']],
- 'chat.setDisappearing':[['seconds','Timer seconds','number']],
- 'message.sendPoll':[['title','Poll question','text'],['options','Options, one per line','textarea'],['selectableCount','Selectable answers (1–12)','number']],
- 'message.sendLocation':[['latitude','Latitude (-90 to 90)','number'],['longitude','Longitude (-180 to 180)','number'],['name','Location label','text']],
- 'contact.sendCard':[['name','Contact display name','text'],['phone','Phone number','text']],
- 'message.sendButtons':[['text','Message text','textarea'],['buttons','One per line: Label|id','textarea']],
- 'condition.equals':[['left','Left value','text'],['right','Right value','text']],
- 'condition.contains':[['text','Text to inspect','text'],['search','Contains','text']],
- 'variable.set':[['key','Variable name','text'],['value','Value','textarea']],
+const NODE_EXTRA_FIELDS={
+ 'trigger.command':[['command','Command name','text'],['aliases','Aliases, comma-separated or one per line','textarea'],['maxMessagesPerRun','Maximum messages per execution (1–500)','number']],
+ 'trigger.message':[['maxMessagesPerRun','Maximum messages per execution (1–500)','number']],
+ 'group.participantsUpdate':[['action','Participant action','select:participant-action']],
+ 'media.sendMedia':[['kind','Media type','select:kind']],
+ 'media.sendViewOnce':[['kind','Media type','select:view-once-kind']],
+ 'message.pinOriginal':[['action','Action','select:pin-action']],
+ 'message.keepOriginal':[['action','Action','select:keep-action']],
+ 'media.sendImages':[['limit','Maximum messages (1–20)','number']],
+ 'variable.set':[['key','Variable name','text']],
  'variable.get':[['key','Variable name','text']],
- 'counter.increment':[['key','Counter name','text']],
- 'flow.delay':[['milliseconds','Wait duration (0–10000 ms)','number']],
- 'flow.repeat':[['count','Repeat count (1–10)','number']],
- 'media.sendImage':[['caption','Image caption (optional)','textarea']],
- 'media.sendImages':[['caption','Image caption (optional)','textarea'],['limit','Maximum messages (1–20)','number']],
- 'value.toList':[['separator','List separator (default comma)','text']]
+ 'counter.increment':[['key','Counter name','text']]
 };
+const FIELD_OPTIONS={
+ 'select:kind':['image','video','audio','document','sticker'],
+ 'select:view-once-kind':['image','video','audio'],
+ 'select:participant-action':['add','remove','promote','demote'],
+ 'select:pin-action':['pin','unpin'],
+ 'select:keep-action':['keep','unkeep'],
+ 'select:group-setting':['announcement','not_announcement','locked','unlocked']
+};
+const LONG_TEXT_FIELDS=new Set(['text','description','options','buttons','participants','caption','value']);
+function portConfigField(node,port,config){
+ if(!port||port.type==='exec')return'';
+ const key=String(port.id||''),label=String(port.label||key)+(port.required===false?' (optional)':'');
+ if(['image','media'].includes(port.type)||(['media.sendImages'].includes(node.type)&&key==='images')||(['value.toText','value.toNumber','value.toBoolean','value.toList'].includes(node.type)&&key==='value')){
+  return '<div class="wb-config-note"><b>'+esc(label)+'</b><br>Connect a compatible '+esc(port.type)+' output to this input on the canvas.</div>';
+ }
+ let type='text';
+ if(node.type==='group.settingUpdate'&&key==='setting')type='select:group-setting';
+ else if(port.type==='number')type='number';
+ else if(port.type==='boolean')type='boolean';
+ else if(port.type==='json')type='json';
+ else if(port.type==='list')type=node.type.startsWith('engine.')||node.type.startsWith('custom.')?'list-json':'textarea';
+ else if(LONG_TEXT_FIELDS.has(key))type='textarea';
+ return configField(key,label,type,config[key]??(type==='list-json'?'[]':type==='json'?'{}':''));
+}
+function parseStructuredConfig(value,type){
+ if(type==='list-json'){
+  const parsed=JSON.parse(String(value || '[]'));
+  if(!Array.isArray(parsed))throw new Error('This input must be a JSON array.');
+  return parsed;
+ }
+ return JSON.parse(String(value || '{}'));
+}
 function configField(key,label,type,value){
- const id='wb-config-'+key,attributes='data-wb-config-field="'+esc(key)+'" data-type="'+type+'"',val=value??'';
+ const id='wb-config-'+key,attributes='data-wb-config-field="'+esc(key)+'" data-type="'+type+'"';let val=value??'';
  if(type==='boolean')return '<label class="wb-config-field toggle"><span>'+esc(label)+'</span><input type="checkbox" '+attributes+' '+(String(val)==='true'?'checked':'')+'></label>';
  if(type==='number')return '<label class="wb-config-field"><span>'+esc(label)+'</span><input type="number" id="'+id+'" '+attributes+' value="'+esc(val)+'"></label>';
  if(type.startsWith('select:')){
-  const options=type==='select:kind'?['image','video','audio','document','sticker']:[];
+  const options=FIELD_OPTIONS[type]||[];
   return '<label class="wb-config-field"><span>'+esc(label)+'</span><select id="'+id+'" '+attributes+'>'+options.map(option=>'<option value="'+option+'" '+(val===option?'selected':'')+'>'+option+'</option>').join('')+'</select></label>';
  }
- if(type==='textarea')return '<label class="wb-config-field"><span>'+esc(label)+'</span><textarea id="'+id+'" rows="3" '+attributes+'>'+esc(val)+'</textarea></label>';
+ if((type==='list-json'&&Array.isArray(val))||(type==='json'&&val&&typeof val==='object'))val=JSON.stringify(val,null,2);
+ if(type==='textarea'||type==='json'||type==='list-json')return '<label class="wb-config-field"><span>'+esc(label)+'</span><textarea id="'+id+'" rows="3" '+attributes+' placeholder="'+(type==='list-json'?'Valid JSON array':type==='json'?'Valid JSON':'')+'">'+esc(val)+'</textarea></label>';
  return '<label class="wb-config-field"><span>'+esc(label)+'</span><input type="text" id="'+id+'" '+attributes+' value="'+esc(val)+'"></label>';
 }
 function configDialogMarkup(){
  const node=W.draft?.nodes.find(item=>item.id===W.configNodeId);if(!node)return'';
  const definition=def(node.type)||{name:node.type,description:'Saved node definition unavailable.',category:'Node',ports:{inputs:[],outputs:[]}};
- const config=W.configDraft||clone(node.config||{});let fields='';
- const add=(key,label,type='text')=>{fields+=configField(key,label,type,config[key]??'')};
- if(node.type==='trigger.command'){add('command','Command name');add('aliases','Aliases, comma-separated or one per line','textarea');add('maxMessagesPerRun','Maximum messages per execution (1–500)','number')}
- else if(node.type==='trigger.message')add('maxMessagesPerRun','Maximum messages per execution (1–500)','number');
- else{
-  (NODE_FIELDS[node.type]||[]).forEach(([key,label,type])=>add(key,label,type));
-  if(node.type.startsWith('custom.')||node.type.startsWith('engine.'))(definition.ports?.inputs||[]).filter(port=>port.type!=='exec').forEach(port=>add(port.id,port.label+' ('+port.type+')',port.type==='number'?'number':port.type==='list'?'textarea':'text'));
- }
+ const config=W.configDraft||clone(node.config||{}),definitionAvailable=Boolean(def(node.type));let fields='';
+ const rendered=new Set();
+ (definition.ports?.inputs||[]).forEach(port=>{
+  if(port.type==='exec'||rendered.has(port.id))return;
+  fields+=portConfigField(node,port,config);rendered.add(port.id);
+ });
+ (NODE_EXTRA_FIELDS[node.type]||[]).forEach(([key,label,type])=>{
+  if(rendered.has(key))return;
+  fields+=configField(key,label,type,config[key]??'');rendered.add(key);
+ });
  let extra='';
  if(node.type==='trigger.command'||node.type==='trigger.message'){
   const options=['direct','groups','both'].filter(value=>W.account==='public'||value==='direct'),scope=config.chatScope||'direct';
@@ -272,7 +286,7 @@ function configDialogMarkup(){
  }
  if(node.type==='trigger.command')extra+='<div class="wb-config-section">'+[['requireQuoted','Require a quoted message'],['requireReply','Only accept replies']].map(([key,label])=>'<label class="wb-config-field toggle"><span>'+label+'</span><input type="checkbox" data-wb-config-field="'+key+'" data-type="boolean" '+(String(config[key])==='true'?'checked':'')+'></label>').join('')+'</div>';
  const edges=W.draft.edges.filter(edge=>edge.from===node.id||edge.to===node.id);
- return '<div class="wb-modal-scrim" data-wb-modal-close><section class="wb-config-dialog" role="dialog" aria-modal="true" aria-labelledby="wb-config-title"><header><div class="wb-config-icon accent-'+nodeAccent(node.type,definition.category)+'">'+glyph(node.type)+'</div><div class="wb-config-heading"><small>'+esc(definition.category||'NODE')+'</small><h2 id="wb-config-title">'+esc(definition.name||node.type)+'</h2><p>'+esc(definition.description||'')+'</p></div><button type="button" data-wb-cancel-config aria-label="Close">×</button></header><div class="wb-config-meta"><code>'+esc(node.type)+'</code><span>'+(definition.ports?.inputs||[]).length+' inputs · '+(definition.ports?.outputs||[]).length+' outputs</span></div><div class="wb-config-body"><h3>Settings</h3>'+(fields||'<div class="wb-config-note">This node uses connected typed sockets. Connect compatible outputs and inputs on the canvas.</div>')+extra+'<section><h3>Connections <small>'+edges.length+'</small></h3>'+(edges.length?edges.map(edge=>'<div class="wb-config-edge"><span>'+esc(edge.from===node.id?'Output '+edge.fromSocket+' → '+edge.toSocket:'Input '+edge.toSocket+' ← '+edge.fromSocket)+'</span><button type="button" data-wb-remove-edge="'+esc(edge.id)+'">Remove</button></div>').join(''):'<p class="wb-config-note">Tap an output socket, then a compatible input socket on another node to connect them.</p>')+'</section></div><footer><button type="button" class="wb-action danger" data-wb-delete-node>Delete node</button><button type="button" class="wb-action secondary" data-wb-disconnect>Disconnect</button><span></span><button type="button" class="wb-action secondary" data-wb-cancel-config>Cancel</button><button type="button" class="wb-action primary" data-wb-apply-config>Apply changes</button></footer></section></div>';
+ return '<div class="wb-modal-scrim" data-wb-modal-close><section class="wb-config-dialog" role="dialog" aria-modal="true" aria-labelledby="wb-config-title"><header><div class="wb-config-icon accent-'+nodeAccent(node.type,definition.category)+'">'+glyph(node.type)+'</div><div class="wb-config-heading"><small>'+esc(definition.category||'NODE')+'</small><h2 id="wb-config-title">'+esc(definition.name||node.type)+'</h2><p>'+esc(definition.description||'')+'</p></div><button type="button" data-wb-cancel-config aria-label="Close">×</button></header><div class="wb-config-meta"><code>'+esc(node.type)+'</code><span>'+(definition.ports?.inputs||[]).length+' inputs · '+(definition.ports?.outputs||[]).length+' outputs</span></div><div class="wb-config-body"><h3>Settings</h3>'+(fields||(definitionAvailable?'<div class="wb-config-note">This node uses connected typed sockets. Connect compatible outputs and inputs on the canvas.</div>':'<div class="wb-config-note">This saved node type is not in the current verified library. Its existing settings are preserved below. Restore its definition before replacing it.</div><pre class="wb-json">'+esc(JSON.stringify(config,null,2))+'</pre>'))+extra+'<section><h3>Connections <small>'+edges.length+'</small></h3>'+(edges.length?edges.map(edge=>'<div class="wb-config-edge"><span>'+esc(edge.from===node.id?'Output '+edge.fromSocket+' → '+edge.toSocket:'Input '+edge.toSocket+' ← '+edge.fromSocket)+'</span><button type="button" data-wb-remove-edge="'+esc(edge.id)+'">Remove</button></div>').join(''):'<p class="wb-config-note">Tap an output socket, then a compatible input socket on another node to connect them.</p>')+'</section></div><footer><button type="button" class="wb-action danger" data-wb-delete-node>Delete node</button><button type="button" class="wb-action secondary" data-wb-disconnect>Disconnect</button><span></span><button type="button" class="wb-action secondary" data-wb-cancel-config>Cancel</button><button type="button" class="wb-action primary" data-wb-apply-config>Apply changes</button></footer></section></div>';
 }
 function renderBuilderPage(){
  const workflow=W.draft||newDraft(),nodes=workflow.nodes||[],edges=workflow.edges||[];
@@ -353,6 +367,12 @@ function updateConfigField(target){
 function applyNodeConfig(){
  const node=W.draft.nodes.find(item=>item.id===W.configNodeId);if(!node)return;
  const config=clone(W.configDraft||{});
+ if(node.type.startsWith('engine.')||node.type.startsWith('custom.')){
+  for(const field of document.querySelectorAll('[data-wb-config-field][data-type="json"],[data-wb-config-field][data-type="list-json"]')){
+   const key=field.dataset.wbConfigField;
+   try{config[key]=parseStructuredConfig(config[key],field.dataset.type)}catch(error){note('Invalid '+key+' input: '+error.message,'error');return}
+  }
+ }
  if(node.type==='trigger.command'){
   config.command=String(config.command||'').trim().replace(/^\.+/,'');
   config.aliases=(Array.isArray(config.aliases)?config.aliases:String(config.aliases||'').split(/[,\n]/)).map(value=>String(value).trim()).filter(Boolean);

@@ -572,3 +572,27 @@ test('opening a fresh Builder from Home resets the node library filter', async (
   const workspace = await read('../control-centre/web-workspace.js')
   assert.ok(workspace.includes("W.category='All';W.search='';W.selectedNodeId=null;W.pendingSocket=null"))
 })
+
+test('the web API proxy exposes the authenticated Builder, Engine, chat and update APIs without opening arbitrary upstream paths', async () => {
+  const proxy = await read('../control-centre/api/aharane/[...path].js')
+  assert.ok(proxy.includes("const UPSTREAM_SESSION_COOKIE = 'aharane_admin_session'"))
+  assert.ok(proxy.includes("headers.Cookie = UPSTREAM_SESSION_COOKIE"))
+  assert.ok(proxy.includes("route === 'auth/status'"))
+  assert.ok(proxy.includes("route === 'auth/change-password'"))
+  assert.ok(proxy.includes("parts[0] === 'visual-commands'"))
+  assert.ok(proxy.includes("parts[0] === 'engines'"))
+  assert.ok(proxy.includes("parts[0] === 'chats'"))
+  assert.ok(proxy.includes("parts[0] === 'accounts'"))
+  assert.ok(proxy.includes("!SAFE_SEGMENT.test(part)"))
+  assert.ok(!proxy.includes("new URL('/aharane' + route"))
+})
+
+test('the visual Builder derives settings from server port definitions and parses structured Engine inputs', async () => {
+  const workspace = await read('../control-centre/web-workspace.js')
+  assert.ok(workspace.includes('function portConfigField('))
+  assert.ok(workspace.includes("port.type==='list'"))
+  assert.ok(workspace.includes("'list-json'"))
+  assert.ok(workspace.includes("JSON.parse(String(value || '[]'))"))
+  assert.ok(workspace.includes('WEB_LIBRARY_CACHE_KEY'))
+  assert.ok(workspace.includes('saveNodeLibraryCache'))
+})

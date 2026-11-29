@@ -198,7 +198,7 @@ fun UpdatesScreen(repository: UpdatesDataSource, connected: Boolean, onBack: () 
                     Text(if (busy) "Checking…" else "Check for updates")
                 }
                 Text(
-                    checkedAt?.let { "Last successful check · $it" } ?: "No successful update check yet",
+                    checkedAt?.let { "Last successful check: $it" } ?: "No successful update check yet",
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     style = MaterialTheme.typography.labelSmall
                 )

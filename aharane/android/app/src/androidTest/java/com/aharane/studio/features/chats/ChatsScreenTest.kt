@@ -6,6 +6,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
@@ -145,6 +146,33 @@ class ChatsScreenTest {
             actions
         )
         compose.onAllNodesWithText("selected").assertCountEquals(0)
+    }
+
+    @Test
+    fun savedAvatarPreferenceShowsAndHidesConversationAvatars() {
+        val conversations = listOf(
+            summary(ChatAccount.PRIVATE, "2348000000010@s.whatsapp.net", "Avatar preference contact")
+        )
+        val showAvatars = androidx.compose.runtime.mutableStateOf(true)
+        compose.setContent {
+            AharaneTheme(themeMode = "light") {
+                ChatsScreen(
+                    account = ChatAccount.PRIVATE,
+                    onAccountSelected = {},
+                    filter = ChatFilter.ALL,
+                    onFilterSelected = {},
+                    conversations = conversations,
+                    accountConnected = false,
+                    savedShowAvatars = showAvatars.value
+                )
+            }
+        }
+
+        compose.onNodeWithText("Avatar preference contact").assertIsDisplayed()
+        compose.onAllNodesWithTag("chat-avatar").assertCountEquals(1)
+        compose.runOnIdle { showAvatars.value = false }
+        compose.waitForIdle()
+        compose.onAllNodesWithTag("chat-avatar").assertCountEquals(0)
     }
 
     @Test

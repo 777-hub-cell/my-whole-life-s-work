@@ -841,7 +841,9 @@ fun ConversationScreen(
                             autoDownloadVideoPreviews = autoDownloadVideoPreviews,
                             showTimestamp = appearance.showTimestamps,
                             groupedWithPrevious = appearance.groupMessages && previous != null &&
-                                previous.direction == message.direction && previous.senderName == message.senderName && sameDay(previous.timestampMillis, message.timestampMillis),
+                                !previous.isSystem && !message.isSystem && previous.key == message.key &&
+                                previous.direction == message.direction && previous.senderName == message.senderName &&
+                                sameDay(previous.timestampMillis, message.timestampMillis),
                             reply = message.replyToMessageId?.let { id -> messages.firstOrNull { it.messageId == id && it.key == conversation.key } },
                             onReply = { replyTo = message },
                             onRetryOutgoing = { onRetryOutgoingMessage(message) },

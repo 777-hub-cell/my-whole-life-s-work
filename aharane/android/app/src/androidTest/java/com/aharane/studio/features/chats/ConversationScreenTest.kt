@@ -314,6 +314,53 @@ class ConversationScreenTest {
     }
 
     @Test
+    fun groupMessageAfterSystemEventShowsSenderIdentityAgain() {
+        val conversation = testConversation().copy(
+            key = ConversationKey(ChatAccount.PRIVATE, "120363000000000001@g.us"),
+            title = "Project group",
+            isGroup = true
+        )
+        val first = testIncomingMessage().copy(
+            key = conversation.key,
+            messageId = "before-system-event",
+            senderName = "Amina",
+            timestampMillis = 1_763_600_000_000L
+        )
+        val systemEvent = first.copy(
+            messageId = "system-event",
+            text = "A group member joined",
+            timestampMillis = first.timestampMillis + 15_000L,
+            isSystem = true
+        )
+        val afterEvent = first.copy(
+            messageId = "after-system-event",
+            text = "Amina's next message",
+            timestampMillis = first.timestampMillis + 30_000L
+        )
+        compose.setContent {
+            AharaneTheme(themeMode = "light") {
+                ConversationScreen(
+                    conversation = conversation,
+                    messages = listOf(first, systemEvent, afterEvent),
+                    connected = true,
+                    appearance = ChatAppearance(
+                        showAvatars = true,
+                        showSenderLabels = true,
+                        groupMessages = true
+                    ),
+                    onBack = {},
+                    onSend = { _, _ -> }
+                )
+            }
+        }
+
+        compose.onNodeWithTag("message-sender-avatar-after-system-event").assertIsDisplayed()
+        compose.onNodeWithTag("message-sender-label-after-system-event")
+            .assertIsDisplayed()
+            .assertTextEquals("Amina")
+    }
+
+    @Test
     fun outgoingBubbleExposesItsKnownDeliveryStatusAndTimestamp() {
         val outgoing = testIncomingMessage().copy(
             direction = com.aharane.studio.core.model.MessageDirection.OUTGOING,

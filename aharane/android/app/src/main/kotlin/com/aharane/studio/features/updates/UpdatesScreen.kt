@@ -45,7 +45,7 @@ fun UpdatesScreen(repository: UpdatesDataSource, connected: Boolean, onBack: () 
         withContext(Dispatchers.Main) { state = JSONObject(next.toString()) }
     }
     suspend fun refresh(check: Boolean) {
-        val next = if (check) repository.checkForUpdates() else repository.updateStatus()
+        val next = if (check) repository.checkForUpdates() else repository.updateCentreStatus()
         require(next.optBoolean("ok") && next.optInt("schemaVersion") == 1) { "Unsupported update status response." }
         save(next)
     }
@@ -60,7 +60,7 @@ fun UpdatesScreen(repository: UpdatesDataSource, connected: Boolean, onBack: () 
     val operation = state.optJSONObject("operation")
     val operationStatus = operation?.optString("status").orEmpty()
     LaunchedEffect(operation?.optString("id"), operationStatus, connected) {
-        if (connected && operationStatus in setOf("preflight", "staging", "applying", "checking-health", "rolling-back", "restarting", "queued")) {
+        if (connected && operationStatus in setOf("validating", "preflight", "staging", "applying", "checking-health", "rolling-back", "restarting", "queued")) {
             delay(2_000)
             try { refresh(false) } catch (failure: Exception) { error = "Reconnecting: " + failure.message.orEmpty() }
         }

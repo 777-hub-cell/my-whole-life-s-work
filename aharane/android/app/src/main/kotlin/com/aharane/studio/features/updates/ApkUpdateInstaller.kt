@@ -26,6 +26,27 @@ object ApkUpdatePolicy {
     }
 }
 
+/** Redirects are limited to this repository's GitHub release assets. Credentials are never forwarded. */
+object ApkDownloadPolicy {
+    private val releasePath = Regex("/777-hub-cell/my-whole-life-s-work/releases/download/[A-Za-z0-9][A-Za-z0-9._-]{0,127}/[A-Za-z0-9][A-Za-z0-9._-]{0,127}\\.apk")
+    private val assetPath = Regex("/github-production-release-asset(?:-[a-z0-9]+)?/1438834223/[A-Za-z0-9._/-]+")
+    private fun safeHttps(url: URL) = url.protocol == "https" && url.userInfo == null && url.ref == null && url.port in setOf(-1, 443)
+    fun validateSource(url: URL) {
+        require(safeHttps(url) && url.host == "github.com" && releasePath.matches(url.path)) { "APK source must be an approved Aharane GitHub release." }
+    }
+    fun redirect(current: URL, location: String, redirectCount: Int): URL {
+        require(redirectCount in 1..3 && location.isNotBlank()) { "APK download redirected too many times." }
+        val target = URL(current, location)
+        val allowed = when (target.host) {
+            "github.com" -> releasePath.matches(target.path)
+            "release-assets.githubusercontent.com", "objects.githubusercontent.com" -> assetPath.matches(target.path)
+            else -> false
+        }
+        require(safeHttps(target) && allowed && ".." !in target.path && "%" !in target.path) { "APK download redirected to an untrusted source." }
+        return target
+    }
+}
+
 /** Downloads only an approved HTTPS manifest candidate; Android obtains the user's installation consent. */
 class ApkUpdateInstaller(private val context: Context) {
     private fun identity(info: android.content.pm.PackageInfo): ApkIdentity {
@@ -57,23 +78,39 @@ class ApkUpdateInstaller(private val context: Context) {
         val installed = identity(manager.getPackageInfo(context.packageName, flags()))
         require(expectedVersion > installed.versionCode && expectedCertificate in installed.certificates) { "Approved APK is incompatible with this installation." }
         val url = URL(manifest.getString("url"))
-        require(url.protocol == "https" && url.host.isNotBlank() && url.userInfo == null && url.ref == null) { "APK source must be HTTPS." }
+        ApkDownloadPolicy.validateSource(url)
         val directory = File(context.filesDir, "approved-apk").apply { mkdirs() }
         val partial = File(directory, "candidate.part")
         val target = File(directory, "candidate.apk")
         onStage("downloading")
-        val connection = (url.openConnection() as HttpURLConnection).apply {
-            instanceFollowRedirects = false
-            connectTimeout = 15_000
-            readTimeout = 30_000
-            useCaches = false
-            setRequestProperty("Accept", "application/vnd.android.package-archive")
-        }
+        var activeUrl = url
+        var redirects = 0
+        var connection: HttpURLConnection? = null
         try {
-            require(connection.responseCode == 200) { "APK download failed or redirected. Check for updates again." }
+            while (true) {
+                val attempt = (activeUrl.openConnection() as HttpURLConnection).apply {
+                    instanceFollowRedirects = false
+                    connectTimeout = 15_000
+                    readTimeout = 30_000
+                    useCaches = false
+                    setRequestProperty("Accept", "application/vnd.android.package-archive")
+                }
+                connection = attempt
+                val status = attempt.responseCode
+                if (status in setOf(301, 302, 303, 307, 308)) {
+                    val location = attempt.getHeaderField("Location").orEmpty()
+                    attempt.disconnect()
+                    redirects++
+                    activeUrl = ApkDownloadPolicy.redirect(activeUrl, location, redirects)
+                    continue
+                }
+                require(status == 200) { "APK download failed. Check for updates again." }
+                break
+            }
+            val download = requireNotNull(connection)
             val expectedSize = manifest.optLong("downloadBytes", 0)
             var bytes = 0L
-            connection.inputStream.use { input ->
+            download.inputStream.use { input ->
                 partial.outputStream().use { output ->
                     val buffer = ByteArray(64 * 1024)
                     while (true) {
@@ -99,7 +136,7 @@ class ApkUpdateInstaller(private val context: Context) {
             require(partial.renameTo(target)) { "Could not stage the validated APK." }
             target
         } finally {
-            connection.disconnect()
+            connection?.disconnect()
             partial.delete()
         }
     }

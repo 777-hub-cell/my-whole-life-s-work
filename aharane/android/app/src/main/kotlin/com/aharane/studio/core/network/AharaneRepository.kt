@@ -191,7 +191,7 @@ interface VisualCommandDataSource {
         throw UnsupportedOperationException("Custom node management is unavailable.")
 }
 
-class AharaneRepository(private val connection: AharaneConnectionManager) : VisualCommandDataSource, com.aharane.studio.features.updates.UpdatesDataSource {
+class AharaneRepository(private val connection: AharaneConnectionManager) : VisualCommandDataSource, com.aharane.studio.features.updates.UpdatesDataSource, com.aharane.studio.features.files.EngineLibraryDataSource {
     private val catalogueStore = com.aharane.studio.core.library.LibraryCatalogueRepository(connection.appContext)
     override val serverCacheKey: String get() = connection.savedStudioUrl
     override suspend fun cachedLibrary(account: String): com.aharane.studio.core.library.LibraryCatalogue? =
@@ -202,7 +202,7 @@ class AharaneRepository(private val connection: AharaneConnectionManager) : Visu
         val response = client.get("library", mapOf("account" to account))
         return catalogueStore.save(server, account, response)
     }
-    override suspend fun updateStatus(): JSONObject = api.get("updates/status")
+    override suspend fun updateCentreStatus(): JSONObject = api.get("updates/status")
     override suspend fun checkForUpdates(): JSONObject = api.post("updates/check", JSONObject())
     override suspend fun applyRuntimeUpdate(releaseId: String, requestId: String): JSONObject = api.post(
         "updates/runtime", JSONObject().put("releaseId", releaseId).put("requestId", requestId)
@@ -239,15 +239,15 @@ class AharaneRepository(private val connection: AharaneConnectionManager) : Visu
     suspend fun channelUpdates(account: ChatAccount, jid: String): JSONObject =
         api.get("whatsapp/${account.apiValue}/channels/${encodePath(jid)}/updates")
 
-    suspend fun engineLibrary(): JSONObject = api.get("engines")
+    override suspend fun engineLibrary(): JSONObject = api.get("engines")
 
-    suspend fun readEngine(id: String): JSONObject =
+    override suspend fun readEngine(id: String): JSONObject =
         api.get("engines/" + encodePath(id)).optJSONObject("engine") ?: JSONObject()
 
-    suspend fun createEngine(manifest: JSONObject, code: String): JSONObject =
+    override suspend fun createEngine(manifest: JSONObject, code: String): JSONObject =
         api.post("engines", JSONObject().put("manifest", manifest).put("code", code))
 
-    suspend fun updateEngine(id: String, manifest: JSONObject, code: String, expectedVersion: Int, expectedRevision: Int = 0): JSONObject =
+    override suspend fun updateEngine(id: String, manifest: JSONObject, code: String, expectedVersion: Int, expectedRevision: Int): JSONObject =
         api.put(
             "engines/" + encodePath(id),
             JSONObject().put("manifest", manifest).put("code", code).put("expectedVersion", expectedVersion)
@@ -255,16 +255,16 @@ class AharaneRepository(private val connection: AharaneConnectionManager) : Visu
                 .also { if (expectedRevision > 0) it.put("expectedRevision", expectedRevision) }
         )
 
-    suspend fun engineCapabilities(id: String): JSONObject =
+    override suspend fun engineCapabilities(id: String): JSONObject =
         api.get("engines/" + encodePath(id) + "/capabilities")
 
-    suspend fun runEngine(id: String, revision: Int, inputs: JSONObject): JSONObject =
+    override suspend fun runEngine(id: String, revision: Int, inputs: JSONObject): JSONObject =
         api.post(
             "engines/" + encodePath(id) + "/run",
             JSONObject().put("revision", revision).put("inputs", inputs)
         )
 
-    suspend fun deleteEngine(id: String): JSONObject =
+    override suspend fun deleteEngine(id: String): JSONObject =
         api.delete("engines/" + encodePath(id), JSONObject().put("confirm", true))
 
     suspend fun runtimeSnapshot(): ServerRuntimeSnapshot {

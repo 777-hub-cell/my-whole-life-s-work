@@ -85,7 +85,7 @@ private fun portDefinitions(source: String): JSONArray {
 
 @Composable
 fun EngineLibraryScreen(
-    repository: AharaneRepository,
+    repository: EngineLibraryDataSource,
     connected: Boolean,
     onBack: () -> Unit
 ) {

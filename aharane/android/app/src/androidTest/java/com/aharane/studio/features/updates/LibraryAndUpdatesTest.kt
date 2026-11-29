@@ -22,6 +22,11 @@ import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
 import java.util.UUID
+import java.io.File
+import android.content.Intent
+import android.graphics.Bitmap
+import com.aharane.studio.features.files.EngineLibraryDataSource
+import com.aharane.studio.features.files.EngineLibraryScreen
 
 private fun fixture(): JSONObject {
     val payload = JSONObject().put("schemaVersion", 1).put("minimumAppVersion", "0.1.0").put("assets", JSONArray())
@@ -45,6 +50,15 @@ private fun fixture(): JSONObject {
 class LibraryAndUpdatesTest {
     @get:Rule val compose = createComposeRule()
 
+    private fun capture(name: String) {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val directory = File(instrumentation.targetContext.getExternalFilesDir(null), "poll-diagnostics").apply { mkdirs() }
+        val bitmap = instrumentation.uiAutomation.takeScreenshot()
+        checkNotNull(bitmap) { "Emulator screenshot unavailable." }
+        File(directory, name + ".png").outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        bitmap.recycle()
+    }
+
     @Test fun cacheSurvivesRepositoryRecreationAndRejectsTamperedRefreshWithoutErasingIt() = runBlocking {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val server = "https://cache-test-" + UUID.randomUUID() + ".example/studio"
@@ -58,6 +72,24 @@ class LibraryAndUpdatesTest {
         assertNull(reopened.cached(server, "public"))
         assertNull(reopened.cached(server + "/other", "private"))
         assertEquals(1, reopened.cached(server, "private")?.nodes?.size)
+    }
+
+
+    @Test fun installerUsesContentUriReadGrantAndAndroidConsentWithoutUninstall() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val directory = File(context.filesDir, "approved-apk").apply { mkdirs() }
+        val file = File(directory, "candidate.apk").apply { writeText("intent-fixture") }
+        try {
+            val intent = ApkUpdateInstaller(context).installationIntent(file)
+            assertEquals(Intent.ACTION_INSTALL_PACKAGE, intent.action)
+            assertEquals("content", intent.data?.scheme)
+            assertEquals(context.packageName + ".files", intent.data?.authority)
+            assertTrue(intent.flags and Intent.FLAG_GRANT_READ_URI_PERMISSION != 0)
+            assertEquals("application/vnd.android.package-archive", intent.type)
+            @Suppress("DEPRECATION")
+            val permissions = context.packageManager.getPackageInfo(context.packageName, android.content.pm.PackageManager.GET_PERMISSIONS).requestedPermissions.orEmpty()
+            assertTrue("Consent-based installation permission is declared", "android.permission.REQUEST_INSTALL_PACKAGES" in permissions)
+        } finally { file.delete() }
     }
 
     @Test fun updateResultAndOperationPersistAcrossStoreRecreation() = runBlocking {
@@ -85,6 +117,31 @@ class LibraryAndUpdatesTest {
         compose.setContent { AharaneTheme(themeMode = "light") { VisualCommandBuilderScreen(source, true, onBack = {}) } }
         compose.onNodeWithText("Cached conversion").performScrollTo().assertIsDisplayed()
         assertFalse(pending.isCompleted)
+        capture("library-cached-builder-before-network")
+    }
+
+
+    @Test fun libraryShowsPublishedEngineAndNodeAndOperationDetail() {
+        val catalogue = LibraryCatalogueValidator.validate(fixture())
+        val source = object : EngineLibraryDataSource {
+            override val serverCacheKey = "test-library-" + UUID.randomUUID()
+            override suspend fun cachedLibrary(account: String) = catalogue
+            override suspend fun syncLibrary(account: String) = catalogue
+            override suspend fun engineLibrary() = JSONObject().put("engines", JSONArray())
+            override suspend fun readEngine(id: String): JSONObject = error("unused")
+            override suspend fun createEngine(manifest: JSONObject, code: String): JSONObject = error("unused")
+            override suspend fun updateEngine(id: String, manifest: JSONObject, code: String, expectedVersion: Int, expectedRevision: Int): JSONObject = error("unused")
+            override suspend fun engineCapabilities(id: String): JSONObject = error("unused")
+            override suspend fun runEngine(id: String, revision: Int, inputs: JSONObject): JSONObject = error("unused")
+            override suspend fun deleteEngine(id: String): JSONObject = error("unused")
+        }
+        compose.setContent { AharaneTheme(themeMode = "light") { EngineLibraryScreen(source, true, onBack = {}) } }
+        compose.onNodeWithText("Conversions").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Cached conversion").assertIsDisplayed()
+        capture("library-published-engine-node-list")
+        compose.onNodeWithText("Conversions").performClick()
+        compose.onNodeWithText("engine · version 1.0.0 · schema 1").assertIsDisplayed()
+        capture("library-engine-operation-detail")
     }
 
     @Test fun updatesButtonCallsCheckAndShowsAuthenticatedResult() {
@@ -98,7 +155,7 @@ class LibraryAndUpdatesTest {
             override val serverCacheKey = "test-ui-" + UUID.randomUUID()
             override suspend fun cachedLibrary(account: String) = catalogue
             override suspend fun syncLibrary(account: String) = catalogue
-            override suspend fun updateStatus() = status(false)
+            override suspend fun updateCentreStatus() = status(false)
             override suspend fun checkForUpdates(): JSONObject { checks++; return status(true) }
             override suspend fun applyRuntimeUpdate(releaseId: String, requestId: String): JSONObject = error("No approved runtime")
         }
@@ -108,5 +165,6 @@ class LibraryAndUpdatesTest {
         compose.waitUntil(5_000) { checks == 1 && compose.onAllNodesWithText("Last successful check: 2026-11-29T12:00:00Z").fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithText("Last successful check: 2026-11-29T12:00:00Z").assertIsDisplayed()
         compose.onNodeWithText("Saved catalogue: " + catalogue.version.take(12)).assertIsDisplayed()
+        capture("updates-after-authenticated-check-fixture")
     }
 }

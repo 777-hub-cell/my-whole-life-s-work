@@ -20,6 +20,7 @@ import android.view.KeyEvent
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
 import com.aharane.studio.core.design.AharaneTheme
 import com.aharane.studio.core.network.VisualCommandDataSource
 import org.json.JSONArray
@@ -52,10 +53,12 @@ class VisualCommandBuilderScreenTest {
         }
         compose.waitForIdle()
 
+        val root = compose.onRoot().fetchSemanticsNode().boundsInRoot
         val workspace = compose.onNodeWithTag("workflow-workspace").fetchSemanticsNode().boundsInRoot
         val trigger = compose.onNodeWithTag("node-card-trigger.command").fetchSemanticsNode().boundsInRoot
         val reply = compose.onNodeWithTag("node-card-message.replyText").fetchSemanticsNode().boundsInRoot
         assertTrue("Preview workspace must have measured bounds", workspace.width > 100f && workspace.height > 100f)
+        assertTrue("Default workspace should use more than 36% of the screen height", workspace.height > root.height * 0.36f)
         assertTrue("Preview trigger must be fully visible horizontally", trigger.left >= workspace.left - 1f && trigger.right <= workspace.right + 1f)
         assertTrue("Preview trigger must be fully visible vertically", trigger.top >= workspace.top - 1f && trigger.bottom <= workspace.bottom + 1f)
         assertTrue("Preview reply must be fully visible horizontally", reply.left >= workspace.left - 1f && reply.right <= workspace.right + 1f)

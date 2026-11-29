@@ -1,6 +1,8 @@
 package com.aharane.studio.features.updates
 
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
@@ -148,6 +150,23 @@ class LibraryAndUpdatesTest {
         compose.onNodeWithText("Conversions").performClick()
         compose.onNodeWithText("engine · version 1.0.0 · schema 1").assertIsDisplayed()
         capture("library-engine-operation-detail")
+    }
+
+    @Test fun offlineUpdatesScreenExplainsWhatNeedsAConnection() {
+        val source = object : UpdatesDataSource {
+            override val serverCacheKey = "offline-ui-" + UUID.randomUUID()
+            override suspend fun cachedLibrary(account: String) = null
+            override suspend fun syncLibrary(account: String) = null
+            override suspend fun updateCentreStatus() = error("Offline screen must not request server status")
+            override suspend fun checkForUpdates() = error("Offline screen must not check for updates")
+            override suspend fun applyRuntimeUpdate(releaseId: String, requestId: String) = error("No offline update")
+        }
+        compose.setContent { AharaneTheme(themeMode = "light") { UpdatesScreen(source, false, onBack = {}) } }
+        compose.onNodeWithText("Connect to check for updates").assertIsDisplayed()
+        compose.onNodeWithTag("check-for-updates").assertIsNotEnabled()
+        compose.onNodeWithText("No Library catalogue has been saved on this device yet.").assertIsDisplayed()
+        compose.onAllNodesWithText("Unknown").assertCountEquals(0)
+        compose.onAllNodesWithText("Unavailable").assertCountEquals(0)
     }
 
     @Test fun updatesButtonCallsCheckAndShowsAuthenticatedResult() {

@@ -449,6 +449,10 @@ class ConversationScreenTest {
 
         compose.onNodeWithContentDescription("Conversation options").performClick()
         compose.onNodeWithText("Create poll").performClick()
+        compose.onNodeWithTag("poll-create-root").assertIsDisplayed()
+        compose.onNodeWithText("QUESTION").assertIsDisplayed()
+        compose.onNodeWithText("ANSWER OPTIONS").assertIsDisplayed()
+        compose.onNodeWithText("Allow multiple choices").assertIsDisplayed()
         compose.onNodeWithTag("poll-question").performClick().performTextInput("Lunch?")
         compose.onNodeWithTag("poll-question").assertTextEquals("Lunch?")
         compose.onNodeWithTag("poll-option-0").performClick().performTextInput("Jollof rice")
@@ -1101,7 +1105,7 @@ class ConversationScreenTest {
 
 
     @Test
-    fun compactConversationHeaderKeepsTheConnectedStatusVisible() {
+    fun conversationHeaderShowsContactNameWithoutAccountTypeOrConnectionStrip() {
         compose.setContent {
             AharaneTheme(themeMode = "light") {
                 Box(Modifier.width(360.dp).height(720.dp)) {
@@ -1116,9 +1120,11 @@ class ConversationScreenTest {
             }
         }
 
-        compose.onNodeWithTag("conversation-session-status")
-            .assertIsDisplayed()
-            .assertTextEquals("Connected")
+        compose.onNodeWithText("A longer contact name").assertIsDisplayed()
+        compose.onAllNodesWithTag("conversation-account-badge").assertCountEquals(0)
+        compose.onAllNodesWithTag("conversation-session-status").assertCountEquals(0)
+        compose.onAllNodesWithText("Direct").assertCountEquals(0)
+        compose.onAllNodesWithText("Connected").assertCountEquals(0)
     }
 
 

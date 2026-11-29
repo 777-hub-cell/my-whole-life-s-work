@@ -567,6 +567,7 @@ class ConversationScreenTest {
         }
         compose.onNodeWithTag("conversation-local-loading-state").assertIsDisplayed()
         compose.onAllNodesWithTag("conversation-empty-state").assertCountEquals(0)
+        capturePoll("conversation-local-history-opening")
     }
 
     @Test
@@ -582,6 +583,7 @@ class ConversationScreenTest {
         compose.onNodeWithTag("conversation-local-error-state").assertIsDisplayed()
         compose.onNodeWithText("Unlock this device and retry.").assertIsDisplayed()
         compose.onAllNodesWithTag("conversation-empty-state").assertCountEquals(0)
+        capturePoll("conversation-local-history-failed")
     }
 
     @Test
@@ -597,6 +599,38 @@ class ConversationScreenTest {
         compose.onNodeWithTag("message-bubble-selected-message").assertIsDisplayed()
         compose.onNodeWithTag("conversation-sync-status").assertIsDisplayed()
         compose.onAllNodesWithTag("conversation-empty-state").assertCountEquals(0)
+        capturePoll("conversation-cached-sync-failed")
+    }
+
+    @Test
+    fun cachedMessagesRemainVisibleWhileSyncIsPending() {
+        compose.setContent {
+            AharaneTheme(themeMode = "light") {
+                ConversationScreen(
+                    conversation = testConversation(), messages = listOf(testIncomingMessage()), connected = true,
+                    syncing = true, onBack = {}, onSend = { _, _ -> }
+                )
+            }
+        }
+        compose.onNodeWithTag("message-bubble-selected-message").assertIsDisplayed()
+        compose.onNodeWithText("Syncing messages…").assertIsDisplayed()
+        compose.onAllNodesWithTag("conversation-empty-state").assertCountEquals(0)
+        capturePoll("conversation-cached-sync-pending")
+    }
+
+    @Test
+    fun firstSyncDoesNotShowAnEmptyConversationClaim() {
+        compose.setContent {
+            AharaneTheme(themeMode = "light") {
+                ConversationScreen(
+                    conversation = testConversation(), messages = emptyList(), connected = true,
+                    syncing = true, onBack = {}, onSend = { _, _ -> }
+                )
+            }
+        }
+        compose.onNodeWithTag("conversation-syncing-state").assertIsDisplayed()
+        compose.onAllNodesWithTag("conversation-empty-state").assertCountEquals(0)
+        capturePoll("conversation-first-sync-pending")
     }
 
     @Test
@@ -623,6 +657,7 @@ class ConversationScreenTest {
         )
         compose.onAllNodes(hasContentDescription("Cancel reply")).assertCountEquals(0)
         compose.onAllNodesWithTag("message-bubble-selected-message").assertCountEquals(0)
+        capturePoll("conversation-switched-public-account")
     }
 
     @Test
@@ -640,6 +675,7 @@ class ConversationScreenTest {
         }
         compose.onNodeWithTag("conversation-empty-state").assertIsDisplayed()
         compose.onNodeWithText("Messages from this conversation will appear here.").assertIsDisplayed()
+        capturePoll("conversation-confirmed-local-empty")
     }
 
     @Test

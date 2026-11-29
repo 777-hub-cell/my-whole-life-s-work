@@ -129,8 +129,9 @@ import java.util.Locale
  * Full-screen native conversation surface. The screen consumes only server-backed
  * summaries/messages supplied by its caller; it never creates sample chat content.
  *
- * The composer remains editable so the user can prepare a draft; sending and
- * server-dependent attachment actions require an available connection.
+ * The composer remains editable so the user can prepare a draft. The caller
+ * enables offline text/media actions only when the protected outbox is available;
+ * live-only operations still require the authenticated connection.
  */
 @Composable
 fun ConversationScreen(

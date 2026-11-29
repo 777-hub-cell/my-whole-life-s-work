@@ -1617,18 +1617,24 @@ private fun MessageBubble(
             verticalAlignment = Alignment.Bottom
         ) {
         if (!outgoing && isGroup && appearance.showAvatars) {
-            Box(
-                Modifier.size(24.dp).clip(CircleShape).background(StudioPalette.Soft),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    (message.senderName?.firstOrNull()?.uppercaseChar() ?: '•').toString(),
-                    color = StudioPalette.Accent,
-                    fontSize = 10.sp,
-                    fontWeight = FontWeight.Bold
-                )
+            if (groupedWithPrevious) {
+                // Keep grouped bubbles aligned with the sender avatar shown on the first message.
+                Spacer(Modifier.width(29.dp))
+            } else {
+                Box(
+                    Modifier.size(24.dp).clip(CircleShape).background(StudioPalette.Soft)
+                        .testTag("message-sender-avatar-${message.messageId}"),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        (message.senderName?.firstOrNull()?.uppercaseChar() ?: '•').toString(),
+                        color = StudioPalette.Accent,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+                Spacer(Modifier.width(5.dp))
             }
-            Spacer(Modifier.width(5.dp))
         }
         Column(
             Modifier.widthIn(max = 310.dp)
@@ -1654,13 +1660,14 @@ private fun MessageBubble(
                 .testTag("message-bubble-" + message.messageId)
                 .padding(horizontal = 12.dp, vertical = 8.dp)
         ) {
-            if (!outgoing && appearance.showSenderLabels && !message.senderName.isNullOrBlank()) {
+            if (!outgoing && appearance.showSenderLabels && !message.senderName.isNullOrBlank() && !groupedWithPrevious) {
                 Text(
                     message.senderName,
                     color = mutedForeground,
                     fontSize = 10.5.sp,
                     fontWeight = FontWeight.SemiBold,
                     modifier = Modifier.padding(bottom = 4.dp)
+                        .testTag("message-sender-label-${message.messageId}")
                 )
             }
             val quotedPreview = reply?.let { it.text.ifBlank { messageAttachmentLabel(it.kind) } }

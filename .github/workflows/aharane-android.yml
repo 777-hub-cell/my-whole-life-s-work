@@ -291,6 +291,7 @@ jobs:
         env:
           AHARANE_COMMAND_BUILDER_ONLY: "1"
           AHARANE_CHAT_PREVIEW: "1"
+          AHARANE_CHAT_PREVIEW: "1"
 
       - name: Upload real app screenshots
         if: always()

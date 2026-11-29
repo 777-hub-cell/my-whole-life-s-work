@@ -29,6 +29,7 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.semantics.SemanticsProperties
 import com.aharane.studio.core.design.AharaneTheme
 import com.aharane.studio.core.model.ChatAccount
 import com.aharane.studio.core.model.ChatSummary
@@ -238,7 +239,11 @@ class ConversationScreenTest {
         compose.onNodeWithTag("conversation-composer").performImeAction()
         compose.waitForIdle()
         compose.runOnIdle { assertEquals(listOf("Send from keyboard"), sent) }
-        compose.onNodeWithTag("conversation-composer").assertTextEquals("")
+        assertEquals(
+            "",
+            compose.onNodeWithTag("conversation-composer").fetchSemanticsNode()
+                .config[SemanticsProperties.EditableText].text
+        )
     }
 
     @Test
@@ -302,7 +307,7 @@ class ConversationScreenTest {
         compose.onNodeWithTag("message-bubble-selected-message")
             .performTouchInput { swipeRight() }
         compose.onNodeWithTag("reply-preview-author").assertTextEquals("Amina")
-        compose.onNodeWithText("This is the selected incoming message.").assertIsDisplayed()
+        compose.onNodeWithTag("reply-preview-text").assertTextEquals("This is the selected incoming message.")
     }
 
     @Test
@@ -391,10 +396,12 @@ class ConversationScreenTest {
             }
         }
 
-        compose.onNodeWithTag("message-sender-avatar-group-first").assertIsDisplayed()
-        compose.onNodeWithTag("message-sender-label-group-first").assertIsDisplayed()
-        compose.onAllNodesWithTag("message-sender-avatar-group-second").assertCountEquals(0)
-        compose.onAllNodesWithTag("message-sender-label-group-second").assertCountEquals(0)
+        compose.onNodeWithTag("conversation-messages").performScrollToIndex(0)
+        compose.waitForIdle()
+        compose.onNodeWithTag("message-sender-avatar-group-first", useUnmergedTree = true).assertIsDisplayed()
+        compose.onNodeWithTag("message-sender-label-group-first", useUnmergedTree = true).assertIsDisplayed()
+        compose.onAllNodesWithTag("message-sender-avatar-group-second", useUnmergedTree = true).assertCountEquals(0)
+        compose.onAllNodesWithTag("message-sender-label-group-second", useUnmergedTree = true).assertCountEquals(0)
         compose.onNodeWithTag("message-bubble-group-second").assertIsDisplayed()
     }
 
@@ -439,8 +446,10 @@ class ConversationScreenTest {
             }
         }
 
-        compose.onNodeWithTag("message-sender-avatar-after-system-event").assertIsDisplayed()
-        compose.onNodeWithTag("message-sender-label-after-system-event")
+        compose.onNodeWithTag("conversation-messages").performScrollToIndex(2)
+        compose.waitForIdle()
+        compose.onNodeWithTag("message-sender-avatar-after-system-event", useUnmergedTree = true).assertIsDisplayed()
+        compose.onNodeWithTag("message-sender-label-after-system-event", useUnmergedTree = true)
             .assertIsDisplayed()
             .assertTextEquals("Amina")
     }
@@ -502,8 +511,8 @@ class ConversationScreenTest {
             }
         }
 
-        compose.onNodeWithTag("message-time-selected-message").assertIsDisplayed()
-        compose.onNodeWithTag("message-status-selected-message")
+        compose.onNodeWithTag("message-time-selected-message", useUnmergedTree = true).assertIsDisplayed()
+        compose.onNodeWithTag("message-status-selected-message", useUnmergedTree = true)
             .assertIsDisplayed()
             .assertTextEquals("✓✓")
     }
@@ -540,7 +549,11 @@ class ConversationScreenTest {
         compose.runOnIdle { activeConversation.value = publicConversation }
         compose.waitForIdle()
 
-        compose.onNodeWithTag("conversation-composer").assertTextEquals("")
+        assertEquals(
+            "",
+            compose.onNodeWithTag("conversation-composer").fetchSemanticsNode()
+                .config[SemanticsProperties.EditableText].text
+        )
         compose.onAllNodes(hasContentDescription("Cancel reply")).assertCountEquals(0)
     }
 

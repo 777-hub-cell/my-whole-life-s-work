@@ -169,10 +169,10 @@ class ChatsScreenTest {
         }
 
         compose.onNodeWithText("Avatar preference contact").assertIsDisplayed()
-        compose.onAllNodesWithTag("chat-avatar").assertCountEquals(1)
+        compose.onAllNodesWithTag("chat-avatar", useUnmergedTree = true).assertCountEquals(1)
         compose.runOnIdle { showAvatars.value = false }
         compose.waitForIdle()
-        compose.onAllNodesWithTag("chat-avatar").assertCountEquals(0)
+        compose.onAllNodesWithTag("chat-avatar", useUnmergedTree = true).assertCountEquals(0)
     }
 
     @Test

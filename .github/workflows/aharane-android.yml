@@ -23,7 +23,7 @@ concurrency:
   # Keep an active verification run alive. New commits should queue behind it instead of
   # cancelling instrumentation and APK builds before they finish.
   group: aharane-android-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   server-workflow-tests:

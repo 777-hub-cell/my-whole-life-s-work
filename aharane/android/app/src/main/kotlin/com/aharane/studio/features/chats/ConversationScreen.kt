@@ -232,14 +232,14 @@ fun ConversationScreen(
     val focusManager = LocalFocusManager.current
     // The keyboard Send action and the visible send control share one guarded path.
     // A disconnected session never drops the locally saved draft.
-    val sendDraft = {
+    val sendDraft by rememberUpdatedState(newValue = {
         val messageText = draft.trim()
         if (connected && messageText.isNotEmpty()) {
             onSend(messageText, replyTo)
             draft = ""
             replyTo = null
         }
-    }
+    })
     val wallpaperBrush = when (appearance.wallpaper) {
         "solid", "default" -> Brush.linearGradient(listOf(appearanceColor(appearance.wallpaperColor), appearanceColor(appearance.wallpaperColor)))
         "gradient" -> Brush.linearGradient(listOf(appearanceColor(appearance.gradientStart), appearanceColor(appearance.gradientEnd)))
@@ -407,8 +407,8 @@ fun ConversationScreen(
                             ),
                             keyboardActions = KeyboardActions(
                                 onDone = {
+                                    pollFocus.clearFocus(force = true)
                                     pollKeyboard?.hide()
-                                    pollFocus.clearFocus()
                                 }
                             ),
                             textStyle = MaterialTheme.typography.bodyMedium.copy(color = StudioPalette.Ink),
@@ -453,8 +453,8 @@ fun ConversationScreen(
                             val question = pollQuestionDraft.trim()
                             val options = pollOptionsDraft.map(String::trim)
                             onCreatePoll(question, options, if (pollAllowMultiple) options.size else 1)
+                            pollFocus.clearFocus(force = true)
                             pollKeyboard?.hide()
-                            pollFocus.clearFocus()
                             pollCreateOpen = false
                         },
                         enabled = canSubmitPoll,
@@ -970,7 +970,8 @@ fun ConversationScreen(
                         color = StudioPalette.Muted,
                         fontSize = 12.sp,
                         maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.testTag("reply-preview-text")
                     )
                 }
                 ConversationTool(Icons.Outlined.Close, "Cancel reply") { replyTo = null }
@@ -1087,8 +1088,8 @@ fun ConversationScreen(
                         if ((hasDraft || voiceRecording) && connected) StudioPalette.Accent else StudioPalette.Line,
                         CircleShape
                     )
-                    .clickable(enabled = if (hasDraft) connected else canQueueMedia) {
-                        if (hasDraft) {
+                    .clickable(enabled = if (draft.isNotBlank()) connected else canQueueMedia) {
+                        if (draft.isNotBlank()) {
                             sendDraft()
                         } else {
                             stickerTrayOpen = false

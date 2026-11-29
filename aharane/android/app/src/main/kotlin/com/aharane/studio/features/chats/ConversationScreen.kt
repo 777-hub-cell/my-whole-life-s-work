@@ -190,33 +190,33 @@ fun ConversationScreen(
     onDownloadMedia: (ChatMessage) -> Unit = {},
     onOpenLocation: (ChatMessage) -> Unit = {}
 ) {
-    var draft by rememberSaveable(conversation.key.jid) { mutableStateOf("") }
-    var replyTo by remember { mutableStateOf<ChatMessage?>(null) }
-    var searchOpen by rememberSaveable { mutableStateOf(false) }
+    var draft by rememberSaveable(conversation.key.account.apiValue, conversation.key.jid) { mutableStateOf("") }
+    var replyTo by remember(conversation.key.account.apiValue, conversation.key.jid) { mutableStateOf<ChatMessage?>(null) }
+    var searchOpen by rememberSaveable(conversation.key.account.apiValue, conversation.key.jid) { mutableStateOf(false) }
     var mediaGalleryOpen by rememberSaveable(conversation.key.account.apiValue, conversation.key.jid) { mutableStateOf(false) }
     var mediaGalleryFilter by rememberSaveable(conversation.key.account.apiValue, conversation.key.jid) { mutableStateOf("All") }
-    var search by rememberSaveable { mutableStateOf("") }
-    var selectedSearchDay by rememberSaveable { mutableStateOf<Long?>(null) }
-    var moreOpen by remember { mutableStateOf(false) }
-    var stickerTrayOpen by remember { mutableStateOf(false) }
-    var recentStickerDialogOpen by remember { mutableStateOf(false) }
-    var pollCreateOpen by remember { mutableStateOf(false) }
+    var search by rememberSaveable(conversation.key.account.apiValue, conversation.key.jid) { mutableStateOf("") }
+    var selectedSearchDay by rememberSaveable(conversation.key.account.apiValue, conversation.key.jid) { mutableStateOf<Long?>(null) }
+    var moreOpen by remember(conversation.key.account.apiValue, conversation.key.jid) { mutableStateOf(false) }
+    var stickerTrayOpen by remember(conversation.key.account.apiValue, conversation.key.jid) { mutableStateOf(false) }
+    var recentStickerDialogOpen by remember(conversation.key.account.apiValue, conversation.key.jid) { mutableStateOf(false) }
+    var pollCreateOpen by remember(conversation.key.account.apiValue, conversation.key.jid) { mutableStateOf(false) }
     // Keep poll drafts in the conversation composition rather than the Dialog
     // window so IME/window-inset recompositions cannot reset text before submit.
     var pollQuestionDraft by remember(conversation.key.account.apiValue, conversation.key.jid) { mutableStateOf("") }
     var pollOptionsDraft by remember(conversation.key.account.apiValue, conversation.key.jid) { mutableStateOf(listOf("", "")) }
     var pollAllowMultiple by remember(conversation.key.account.apiValue, conversation.key.jid) { mutableStateOf(false) }
-    var actionMessage by remember { mutableStateOf<ChatMessage?>(null) }
-    var aiReplyMessage by remember { mutableStateOf<ChatMessage?>(null) }
-    var aiReplyTone by rememberSaveable { mutableStateOf("Natural") }
-    var aiReplyInstruction by rememberSaveable { mutableStateOf("") }
-    var aiReplyDraft by remember { mutableStateOf("") }
-    var aiReplyLoading by remember { mutableStateOf(false) }
-    var aiReplyError by remember { mutableStateOf("") }
+    var actionMessage by remember(conversation.key.account.apiValue, conversation.key.jid) { mutableStateOf<ChatMessage?>(null) }
+    var aiReplyMessage by remember(conversation.key.account.apiValue, conversation.key.jid) { mutableStateOf<ChatMessage?>(null) }
+    var aiReplyTone by rememberSaveable(conversation.key.account.apiValue, conversation.key.jid) { mutableStateOf("Natural") }
+    var aiReplyInstruction by rememberSaveable(conversation.key.account.apiValue, conversation.key.jid) { mutableStateOf("") }
+    var aiReplyDraft by remember(conversation.key.account.apiValue, conversation.key.jid) { mutableStateOf("") }
+    var aiReplyLoading by remember(conversation.key.account.apiValue, conversation.key.jid) { mutableStateOf(false) }
+    var aiReplyError by remember(conversation.key.account.apiValue, conversation.key.jid) { mutableStateOf("") }
     val aiReplyScope = rememberCoroutineScope()
     val aiReplyTones = listOf("Natural", "Friendly", "Casual", "Professional", "Formal", "Empathetic", "Concise", "Apologetic", "Confident")
-    var forwardMessage by remember { mutableStateOf<ChatMessage?>(null) }
-    var deleteMessage by remember { mutableStateOf<ChatMessage?>(null) }
+    var forwardMessage by remember(conversation.key.account.apiValue, conversation.key.jid) { mutableStateOf<ChatMessage?>(null) }
+    var deleteMessage by remember(conversation.key.account.apiValue, conversation.key.jid) { mutableStateOf<ChatMessage?>(null) }
     val context = LocalContext.current
     var wallpaperBitmap by remember(appearance.photoUri) { mutableStateOf<ImageBitmap?>(null) }
     LaunchedEffect(appearance.photoUri) {

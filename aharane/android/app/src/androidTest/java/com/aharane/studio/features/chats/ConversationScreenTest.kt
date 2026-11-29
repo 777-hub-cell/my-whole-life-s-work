@@ -260,6 +260,42 @@ class ConversationScreenTest {
     }
 
     @Test
+    fun conversationDraftAndReplyTargetDoNotLeakAcrossAccountsWithTheSameJid() {
+        val privateConversation = testConversation()
+        val publicConversation = privateConversation.copy(
+            key = ConversationKey(ChatAccount.PUBLIC, privateConversation.key.jid)
+        )
+        val activeConversation = androidx.compose.runtime.mutableStateOf(privateConversation)
+        val incoming = testIncomingMessage()
+
+        compose.setContent {
+            AharaneTheme(themeMode = "light") {
+                ConversationScreen(
+                    conversation = activeConversation.value,
+                    messages = if (activeConversation.value.key.account == ChatAccount.PRIVATE) {
+                        listOf(incoming)
+                    } else {
+                        emptyList()
+                    },
+                    connected = true,
+                    onBack = {},
+                    onSend = { _, _ -> }
+                )
+            }
+        }
+
+        compose.onNodeWithTag("conversation-composer").performTextInput("Private account draft")
+        compose.onNodeWithTag("message-bubble-selected-message").performTouchInput { swipeRight() }
+        compose.onNodeWithContentDescription("Cancel reply").assertIsDisplayed()
+
+        compose.runOnIdle { activeConversation.value = publicConversation }
+        compose.waitForIdle()
+
+        compose.onNodeWithTag("conversation-composer").assertTextEquals("")
+        compose.onAllNodes(hasContentDescription("Cancel reply")).assertCountEquals(0)
+    }
+
+    @Test
     fun connectedComposerOpensStickerTrayBeforeImportingASticker() {
         var stickerPickerRequests = 0
         var sentMessages = 0

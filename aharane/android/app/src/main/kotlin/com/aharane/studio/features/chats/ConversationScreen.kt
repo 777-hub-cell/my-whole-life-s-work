@@ -1305,10 +1305,12 @@ fun ConversationScreen(
     if (pollCreateOpen) {
         androidx.compose.ui.window.Dialog(onDismissRequest = { pollCreateOpen = false }) {
             Column(
-                Modifier.fillMaxWidth().heightIn(max = 560.dp)
-                    .verticalScroll(rememberScrollState())
+                Modifier.fillMaxWidth()
                     .clip(RoundedCornerShape(18.dp))
-                    .background(StudioPalette.Surface).padding(18.dp),
+                    .background(StudioPalette.Surface)
+                    .padding(18.dp)
+                    .heightIn(max = 524.dp)
+                    .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Text("Create poll", color = StudioPalette.Ink, fontSize = 18.sp, fontWeight = FontWeight.Bold)

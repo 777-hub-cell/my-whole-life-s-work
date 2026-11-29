@@ -521,12 +521,29 @@ test('Builder node configuration preserves typed values and command aliases', as
 test('Builder node dragging keeps canvas coordinates aligned and the config backdrop closes the dialog', async () => {
   const workspace = await read('../control-centre/web-workspace.js')
   assert.ok(workspace.includes("card.style.left=node.x+'px';card.style.top=node.y+'px'"))
-  assert.ok(workspace.includes("Math.max(0,minX*W.zoom-60)"))
-  assert.ok(workspace.includes("Math.max(0,minY*W.zoom-50)"))
+  assert.ok(workspace.includes('function zoomCanvasAt(clientX,clientY,nextZoom)'))
+  assert.ok(workspace.includes('viewport.scrollLeft=Math.max(0,worldX*next-anchorX)'))
+  assert.ok(workspace.includes('viewport.scrollTop=Math.max(0,worldY*next-anchorY)'))
+  assert.ok(workspace.includes('W.panDrag={pointerId:event.pointerId'))
+  assert.ok(workspace.includes('W.panDrag.viewport.scrollLeft=W.panDrag.startLeft-dx'))
   assert.ok(workspace.includes('[data-wb-modal-close]'))
   assert.ok(workspace.includes('event.target===button'))
 })
 
+
+test('Engine management has one Builder shortcut and the canvas supports free pan and anchored zoom', async () => {
+ const workspace = await read('../control-centre/web-workspace.js')
+ const css = await read('../control-centre/styles.css')
+ const library = workspace.slice(workspace.indexOf('function libraryMarkup()'),workspace.indexOf('const NODE_EXTRA_FIELDS'))
+ const builder = workspace.slice(workspace.indexOf('function renderBuilderPage()'),workspace.indexOf('function applyPaneSplit()'))
+ assert.ok(!library.includes('My Engines'), 'The Node Library must not repeat the Engine Library shortcut.')
+ assert.equal((builder.match(/data-wb-manage-engines/g)||[]).length,1, 'The Builder should expose one Engine Library destination.')
+ assert.ok(workspace.includes('function canvasDimensions()'))
+ assert.ok(workspace.includes('function zoomCanvasAt(clientX,clientY,nextZoom)'))
+ assert.ok(workspace.includes('zoomCanvasAt(event.clientX,event.clientY,W.zoom*factor)'))
+ assert.ok(workspace.includes('viewport.classList.add(\'is-panning\')'))
+ assert.ok(css.includes('.wb-viewport.is-panning{cursor:grabbing'))
+})
 
 test('web workspace declares only one renderer and one Builder event handler', async () => {
   const workspace = await read('../control-centre/web-workspace.js')

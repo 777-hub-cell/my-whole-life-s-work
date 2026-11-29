@@ -137,6 +137,10 @@ fun ConversationScreen(
     conversation: ChatSummary,
     messages: List<ChatMessage>,
     connected: Boolean,
+    localHistoryLoaded: Boolean = true,
+    localHistoryError: String = "",
+    syncing: Boolean = false,
+    syncError: String = "",
     onLoadAvatar: suspend (ChatSummary) -> ByteArray? = { null },
     aiReplyAvailable: Boolean = false,
     onGenerateAiReply: suspend (String, String, String, String) -> String = { _, _, _, _ -> "" },
@@ -190,6 +194,7 @@ fun ConversationScreen(
     onDownloadMedia: (ChatMessage) -> Unit = {},
     onOpenLocation: (ChatMessage) -> Unit = {}
 ) {
+    key(conversation.key) {
     var draft by rememberSaveable(conversation.key.jid) { mutableStateOf("") }
     var replyTo by remember { mutableStateOf<ChatMessage?>(null) }
     var searchOpen by rememberSaveable { mutableStateOf(false) }
@@ -423,6 +428,28 @@ fun ConversationScreen(
             }
         }
 
+        val historyNotice = when {
+            localHistoryError.isNotBlank() && visible.isNotEmpty() -> "Saved messages remain available. " + localHistoryError
+            syncError.isNotBlank() -> "Could not sync. " + syncError
+            syncing -> "Syncing messages…"
+            else -> ""
+        }
+        if (historyNotice.isNotBlank()) {
+            Row(
+                Modifier.fillMaxWidth().background(StudioPalette.Surface)
+                    .padding(horizontal = 12.dp, vertical = 6.dp).testTag("conversation-sync-status"),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    historyNotice, color = StudioPalette.Muted, fontSize = 11.sp,
+                    modifier = Modifier.weight(1f)
+                )
+                if (syncError.isNotBlank() && !syncing) {
+                    StudioPaletteAction("Retry sync", onClick = onSyncConversation)
+                }
+            }
+        }
+
         AnimatedVisibility(
             visible = searchOpen,
             enter = fadeIn(tween(if (LocalStudioMotionEnabled.current) 130 else 0)) +
@@ -625,7 +652,12 @@ fun ConversationScreen(
                         .background(StudioPalette.Surface.copy(alpha = 0.94f))
                         .border(1.dp, StudioPalette.Line, RoundedCornerShape(20.dp))
                         .padding(horizontal = 22.dp, vertical = 24.dp)
-                        .testTag("conversation-empty-state"),
+                        .testTag(when {
+                            localHistoryError.isNotBlank() -> "conversation-local-error-state"
+                            !localHistoryLoaded -> "conversation-local-loading-state"
+                            syncing -> "conversation-syncing-state"
+                            else -> "conversation-empty-state"
+                        }),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(9.dp)
                 ) {
@@ -641,14 +673,25 @@ fun ConversationScreen(
                         )
                     }
                     Text(
-                        if (search.isBlank()) "No messages yet" else "No matching messages",
+                        when {
+                            localHistoryError.isNotBlank() -> "Saved messages unavailable"
+                            !localHistoryLoaded -> "Opening saved messages…"
+                            syncing -> "Checking this conversation…"
+                            search.isNotBlank() || selectedSearchDay != null -> "No matching messages"
+                            else -> "No messages yet"
+                        },
                         color = StudioPalette.Ink,
                         fontSize = 16.sp,
                         fontWeight = FontWeight.SemiBold
                     )
                     Text(
-                        if (search.isBlank()) "Messages from this conversation will appear here."
-                        else "Try another word or clear the search.",
+                        when {
+                            localHistoryError.isNotBlank() -> localHistoryError
+                            !localHistoryLoaded -> "Reading this conversation from encrypted storage."
+                            syncing -> "Saved messages are loaded. New messages will appear as they arrive."
+                            search.isNotBlank() || selectedSearchDay != null -> "Try another word or clear the search."
+                            else -> "Messages from this conversation will appear here."
+                        },
                         color = StudioPalette.Muted,
                         fontSize = 13.sp,
                         lineHeight = 19.sp,
@@ -1441,6 +1484,7 @@ fun ConversationScreen(
                 StudioPaletteAction("Close", onClick = { moreOpen = false })
             }
         }
+    }
     }
 }
 

@@ -34,6 +34,8 @@ import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.printToString
 import java.io.File
 import android.graphics.Bitmap
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.test.performTextClearance
 
 class ConversationScreenTest {
     @get:Rule(order = 0)
@@ -449,6 +451,74 @@ class ConversationScreenTest {
         compose.onNodeWithText("Sign in to send stickers.").assertIsDisplayed()
         compose.onNodeWithTag("conversation-composer").assertTextEquals("Draft stays on this phone")
     }
+    @Test
+    fun openingLocalHistoryDoesNotClaimTheConversationIsEmpty() {
+        compose.setContent {
+            AharaneTheme(themeMode = "light") {
+                ConversationScreen(
+                    conversation = testConversation(), messages = emptyList(), connected = false,
+                    localHistoryLoaded = false, onBack = {}, onSend = { _, _ -> }
+                )
+            }
+        }
+        compose.onNodeWithTag("conversation-local-loading-state").assertIsDisplayed()
+        compose.onAllNodesWithTag("conversation-empty-state").assertCountEquals(0)
+    }
+
+    @Test
+    fun storageFailureDoesNotClaimTheConversationIsEmpty() {
+        compose.setContent {
+            AharaneTheme(themeMode = "light") {
+                ConversationScreen(
+                    conversation = testConversation(), messages = emptyList(), connected = false,
+                    localHistoryError = "Unlock this device and retry.", onBack = {}, onSend = { _, _ -> }
+                )
+            }
+        }
+        compose.onNodeWithTag("conversation-local-error-state").assertIsDisplayed()
+        compose.onNodeWithText("Unlock this device and retry.").assertIsDisplayed()
+        compose.onAllNodesWithTag("conversation-empty-state").assertCountEquals(0)
+    }
+
+    @Test
+    fun cachedMessagesRemainVisibleWhenSyncFails() {
+        compose.setContent {
+            AharaneTheme(themeMode = "light") {
+                ConversationScreen(
+                    conversation = testConversation(), messages = listOf(testIncomingMessage()), connected = false,
+                    syncError = "Server unavailable.", onBack = {}, onSend = { _, _ -> }
+                )
+            }
+        }
+        compose.onNodeWithTag("message-bubble-selected-message").assertIsDisplayed()
+        compose.onNodeWithTag("conversation-sync-status").assertIsDisplayed()
+        compose.onAllNodesWithTag("conversation-empty-state").assertCountEquals(0)
+    }
+
+    @Test
+    fun changingAccountAndConversationClearsComposerReplyAndSelectionState() {
+        val selected = mutableStateOf(testConversation())
+        compose.setContent {
+            AharaneTheme(themeMode = "light") {
+                ConversationScreen(
+                    conversation = selected.value, messages = listOf(testIncomingMessage()), connected = true,
+                    onBack = {}, onSend = { _, _ -> }
+                )
+            }
+        }
+        compose.onNodeWithTag("conversation-composer").performTextInput("Private draft")
+        compose.onNodeWithTag("message-bubble-selected-message").performTouchInput { swipeRight() }
+        compose.onNodeWithContentDescription("Cancel reply").assertIsDisplayed()
+        compose.runOnIdle {
+            selected.value = selected.value.copy(
+                key = ConversationKey(ChatAccount.PUBLIC, selected.value.key.jid)
+            )
+        }
+        compose.onNodeWithTag("conversation-composer").assertTextEquals("")
+        compose.onAllNodes(hasContentDescription("Cancel reply")).assertCountEquals(0)
+        compose.onAllNodesWithTag("message-bubble-selected-message").assertCountEquals(0)
+    }
+
     @Test
     fun emptyConversationShowsHelpfulEmptyStateInsteadOfBlankSurface() {
         compose.setContent {

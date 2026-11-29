@@ -623,3 +623,12 @@ test('native-style Builder retains web Home navigation and labels the node libra
   assert.ok(workspace.includes('<small>NODE LIBRARY</small><h2>Available nodes</h2>'))
   assert.ok(css.includes('.wb-command-screen .wb-native-back'))
 })
+
+ 
+test('native node faces retain version metadata and the Engine Library quick action', async () => {
+  const workspace = await read('../control-centre/web-workspace.js')
+  const css = await read('../control-centre/styles.css')
+  assert.ok(workspace.includes('class="wb-node-code" aria-hidden="true"'))
+  assert.ok(workspace.includes('class="wb-top-actions wb-native-engine-actions"'))
+  assert.ok(css.includes('.wb-command-screen .wb-native-project-row .wb-native-engine-actions'))
+})

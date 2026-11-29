@@ -570,3 +570,10 @@ body.aharane-workspace-open .app{height:100dvh;min-height:100dvh;overflow:hidden
  font:400 24px/1 var(--body)
 }
 .wb-command-screen .wb-native-back:active{transform:scale(.96)}
+
+/* Keep automation metadata available without changing the native card's visible face. */
+.wb-command-screen .wb-node-code{
+ position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;
+ clip:rect(0,0,0,0);white-space:nowrap;border:0
+}
+.wb-command-screen .wb-native-project-row .wb-native-engine-actions{display:flex;align-items:center;justify-content:flex-end;min-width:0}

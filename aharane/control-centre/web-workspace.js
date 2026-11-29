@@ -254,7 +254,7 @@ function renderNode(node,index){
  const category=esc(definition.category||'Action');
  return '<article class="wb-node-card '+(W.selectedNodeId===node.id?'selected':'')+' accent-'+nodeAccent(node.type,definition.category)+'" data-wb-node="'+esc(node.id)+'" data-wb-open-config="'+esc(node.id)+'" title="'+esc(definition.description||'')+'" style="left:'+(Number(node.x)||0)+'px;top:'+(Number(node.y)||0)+'px">'+
  '<header class="wb-node-head" data-wb-drag="'+esc(node.id)+'"><span class="wb-node-icon">'+glyph(node.type)+'</span><span class="wb-node-title"><small>'+category+version+'</small><b>'+esc(definition.name||node.type)+'</b></span>'+(errors.length?'<span class="wb-node-error-dot" aria-label="Node has validation errors">!</span>':'')+'</header>'+
- '<div class="wb-node-summary">'+esc(nodeSummary(node))+'</div><div class="wb-node-ports">'+portMarkup(node,definition,'inputs')+portMarkup(node,definition,'outputs')+'</div>'+
+ '<div class="wb-node-code" aria-hidden="true">'+esc(node.type)+version+'</div><div class="wb-node-summary">'+esc(nodeSummary(node))+'</div><div class="wb-node-ports">'+portMarkup(node,definition,'inputs')+portMarkup(node,definition,'outputs')+'</div>'+
  (errors.length?'<div class="wb-node-warning">'+esc(errors[0].message||'Check this node')+'</div>':'')+'</article>';
 }function libraryMarkup(){
  const categories=['All',...W.groups.map(group=>group.category||group.name).filter(Boolean)];
@@ -363,7 +363,7 @@ function renderBuilderPage(){
  '<div class="wb-native-enabled"><label class="wb-enabled"><input id="wb-enabled" type="checkbox" '+(workflow.enabled?'checked':'')+'><span>Enabled</span></label><span class="wb-account-state '+(workflow.enabled?'active':'')+'">'+(workflow.enabled?'Active':'Paused')+'</span></div></section>'+
  '<section class="wb-native-project-row"><select id="wb-saved" class="wb-saved-select" aria-label="Saved commands"><option value="">Saved commands…</option>'+saved+'</select>'+
  '<label class="wb-workflow-name"><span>COMMAND NAME</span><input id="wb-name" value="'+esc(workflow.name)+'" maxlength="80" placeholder="Name this command"></label>'+
- '<button type="button" class="wb-action secondary wb-engine-button" data-wb-manage-engines>Engine library</button></section>'+
+ '<div class="wb-top-actions wb-native-engine-actions"><button type="button" class="wb-action secondary wb-engine-button" data-wb-manage-engines>Engine library</button></div></section>'+
  status+
  '<div class="wb-builder-layout"><section class="wb-canvas-section"><div class="wb-section-toolbar"><div><small>WORKSPACE</small><b>'+nodes.length+' nodes · '+edges.length+' wires</b></div><span class="wb-hint">Drag nodes · tap matching sockets to connect · tap a node to configure</span><div class="wb-canvas-tools"><button type="button" data-wb-fit title="Fit workspace">Fit</button><button type="button" data-wb-zoom="-" title="Zoom out">−</button><span id="wb-zoom-label">'+Math.round(W.zoom*100)+'%</span><button type="button" data-wb-zoom="+" title="Zoom in">＋</button></div></div>'+
  '<div class="wb-viewport" id="wb-viewport"><div class="wb-world-frame" id="wb-world-frame"><div class="wb-world" id="wb-world"><svg class="wb-wires" id="wb-wires" viewBox="0 0 2400 1800" preserveAspectRatio="none"></svg>'+

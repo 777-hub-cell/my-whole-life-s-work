@@ -13,7 +13,7 @@ const W={
  workflows:[],groups:[],customNodes:[],draft:null,isNew:true,dirty:false,
  loading:false,busy:false,builderReady:false,message:'',messageKind:'info',
  validation:null,testResult:null,search:'',category:'All',selectedNodeId:null,moreOpen:false,
- pendingSocket:null,configNodeId:null,configDraft:null,zoom:.78,drag:null,
+ pendingSocket:null,configNodeId:null,configDraft:null,zoom:.78,drag:null,panDrag:null,
  engines:[],enginesReady:false,engine:null,caps:null,engineMode:'list',
  engineMessage:'',engineBusy:false,engineSearch:'',editingId:null,
  editorName:'',editorId:'',editorVersion:'1',editorInputs:'query:string',
@@ -265,7 +265,7 @@ function renderNode(node,index){
   if(!nodes.length)return'';
   return '<section class="wb-lib-category"><div class="wb-lib-category-title">'+esc(name)+' <small>'+nodes.length+'</small></div><div class="wb-lib-grid">'+nodes.map(node=>'<button type="button" class="wb-lib-node accent-'+nodeAccent(node.type,name)+'" data-wb-add="'+esc(node.type)+'"><span class="wb-lib-icon">'+glyph(node.type)+'</span><span><b>'+esc(node.name)+'</b><small>'+esc(node.description||'')+'</small></span><i>＋</i></button>').join('')+'</div></section>';
  }).join('');
- return '<section class="wb-library-panel"><div class="wb-library-heading"><div><small>NODE LIBRARY</small><h2>Available nodes</h2><p>'+W.groups.reduce((sum,group)=>sum+(group.nodes||[]).length,0)+' nodes ready to add</p></div><button type="button" class="wb-text-button" data-wb-manage-engines>My Engines</button></div><label class="wb-search-wrap"><span>⌕</span><input id="wb-search" value="'+esc(W.search)+'" placeholder="Search nodes…" aria-label="Search nodes"></label><div class="wb-category-chips">'+categories.map(category=>'<button type="button" class="'+(W.category===category?'active':'')+'" data-wb-category="'+esc(category)+'">'+esc(category)+'</button>').join('')+'</div><div class="wb-lib-scroll">'+(visible||'<p class="wb-muted">No node types match this search.</p>')+'</div></section>';
+ return '<section class="wb-library-panel"><div class="wb-library-heading"><div><small>NODE LIBRARY</small><h2>Available nodes</h2><p>'+W.groups.reduce((sum,group)=>sum+(group.nodes||[]).length,0)+' nodes ready to add</p></div></div><label class="wb-search-wrap"><span>⌕</span><input id="wb-search" value="'+esc(W.search)+'" placeholder="Search nodes…" aria-label="Search nodes"></label><div class="wb-category-chips">'+categories.map(category=>'<button type="button" class="'+(W.category===category?'active':'')+'" data-wb-category="'+esc(category)+'">'+esc(category)+'</button>').join('')+'</div><div class="wb-lib-scroll">'+(visible||'<p class="wb-muted">No node types match this search.</p>')+'</div></section>';
 }
 const NODE_EXTRA_FIELDS={
  'trigger.command':[['command','Command name','text'],['aliases','Aliases, comma-separated or one per line','textarea'],['maxMessagesPerRun','Maximum messages per execution (1–500)','number']],
@@ -366,11 +366,33 @@ function renderBuilderPage(){
  canvas.style.flex=fraction+' 1 0px';
  library.style.flex=(1-fraction)+' 1 0px';
 }
+function canvasDimensions(){
+ const nodes=W.draft?.nodes||[];
+ return{
+  width:Math.max(2400,...nodes.map(node=>Math.ceil((Number(node.x)||0)+430))),
+  height:Math.max(1800,...nodes.map(node=>Math.ceil((Number(node.y)||0)+390)))
+ };
+}
 function updateZoom(){
- const frame=document.getElementById('wb-world-frame'),world=document.getElementById('wb-world'),label=document.getElementById('wb-zoom-label');
- if(frame){frame.style.width=(2400*W.zoom)+'px';frame.style.height=(1800*W.zoom)+'px'}
- if(world)world.style.transform='scale('+W.zoom+')';
+ const frame=document.getElementById('wb-world-frame'),world=document.getElementById('wb-world'),svg=document.getElementById('wb-wires'),label=document.getElementById('wb-zoom-label');
+ const size=canvasDimensions();
+ if(frame){frame.style.width=(size.width*W.zoom)+'px';frame.style.height=(size.height*W.zoom)+'px'}
+ if(world){world.style.width=size.width+'px';world.style.height=size.height+'px';world.style.transform='scale('+W.zoom+')'}
+ if(svg){svg.setAttribute('viewBox','0 0 '+size.width+' '+size.height);svg.style.width=size.width+'px';svg.style.height=size.height+'px'}
  if(label)label.textContent=Math.round(W.zoom*100)+'%';
+}
+function zoomCanvasAt(clientX,clientY,nextZoom){
+ const viewport=document.getElementById('wb-viewport');if(!viewport)return;
+ const previous=W.zoom,next=Math.min(1.5,Math.max(.28,Number(nextZoom)||previous));
+ if(next===previous)return;
+ const rect=viewport.getBoundingClientRect();
+ const anchorX=Number.isFinite(clientX)?clientX-rect.left-viewport.clientLeft:viewport.clientWidth/2;
+ const anchorY=Number.isFinite(clientY)?clientY-rect.top-viewport.clientTop:viewport.clientHeight/2;
+ const worldX=(viewport.scrollLeft+anchorX)/previous,worldY=(viewport.scrollTop+anchorY)/previous;
+ W.zoom=next;updateZoom();
+ viewport.scrollLeft=Math.max(0,worldX*next-anchorX);
+ viewport.scrollTop=Math.max(0,worldY*next-anchorY);
+ requestAnimationFrame(drawWires);
 }
 function drawWires(){
  const world=document.getElementById('wb-world'),svg=document.getElementById('wb-wires');if(!world||!svg)return;
@@ -388,11 +410,20 @@ function drawWires(){
  svg.innerHTML=paths.join('');
 }
 function fitCanvas(){
- const viewport=document.getElementById('wb-viewport');if(!viewport||!W.draft?.nodes?.length)return;
- const minX=Math.min(...W.draft.nodes.map(node=>Number(node.x)||0)),minY=Math.min(...W.draft.nodes.map(node=>Number(node.y)||0));
- const maxX=Math.max(...W.draft.nodes.map(node=>(Number(node.x)||0)+270)),maxY=Math.max(...W.draft.nodes.map(node=>(Number(node.y)||0)+190));
- W.zoom=Math.min(1.25,Math.max(.28,Math.min((viewport.clientWidth-100)/(maxX-minX+180),(viewport.clientHeight-90)/(maxY-minY+140))));
- updateZoom();requestAnimationFrame(()=>{viewport.scrollLeft=Math.max(0,minX*W.zoom-60);viewport.scrollTop=Math.max(0,minY*W.zoom-50);drawWires()});
+ const viewport=document.getElementById('wb-viewport');if(!viewport)return;
+ const nodes=W.draft?.nodes||[];
+ if(!nodes.length){W.zoom=.72;updateZoom();viewport.scrollLeft=0;viewport.scrollTop=0;requestAnimationFrame(drawWires);return}
+ const minX=Math.min(...nodes.map(node=>Number(node.x)||0)),minY=Math.min(...nodes.map(node=>Number(node.y)||0));
+ const maxX=Math.max(...nodes.map(node=>(Number(node.x)||0)+270)),maxY=Math.max(...nodes.map(node=>(Number(node.y)||0)+220));
+ const spanX=Math.max(270,maxX-minX),spanY=Math.max(220,maxY-minY);
+ const availableWidth=Math.max(120,viewport.clientWidth-100),availableHeight=Math.max(120,viewport.clientHeight-100);
+ W.zoom=Math.min(1.25,Math.max(.28,Math.min(availableWidth/spanX,availableHeight/spanY)));
+ updateZoom();
+ requestAnimationFrame(()=>{
+  viewport.scrollLeft=Math.max(0,((minX+maxX)/2)*W.zoom-viewport.clientWidth/2);
+  viewport.scrollTop=Math.max(0,((minY+maxY)/2)*W.zoom-viewport.clientHeight/2);
+  drawWires();
+ });
 }
 function renderWorkspace(){
  nav();if(typeof pill==='function')pill();
@@ -479,8 +510,15 @@ function bindBuilder(){
   if(button.hasAttribute('data-wb-socket')){connectSockets(button);return}
   if(button.hasAttribute('data-wb-new')){if(W.dirty&&!confirm('Discard unsaved command changes and create a new command?'))return;W.moreOpen=false;W.draft=newDraft(W.account);W.isNew=true;W.dirty=false;W.validation=null;W.testResult=null;W.selectedNodeId=null;W.message='';renderWorkspace();return}
   if(button.hasAttribute('data-wb-fit')){fitCanvas();return}
-  if(button.dataset.wbZoom){W.zoom=Math.min(1.5,Math.max(.28,W.zoom+(button.dataset.wbZoom==='+'?.1:-.1)));updateZoom();requestAnimationFrame(drawWires);return}
+  if(button.dataset.wbZoom){zoomCanvasAt(null,null,W.zoom+(button.dataset.wbZoom==='+'?.1:-.1));return}
   if(button.hasAttribute('data-wb-cancel-connect')){W.pendingSocket=null;renderWorkspace();return}
+ };
+ view.onwheel=event=>{
+  if(!event.ctrlKey&&!event.metaKey)return;
+  if(!event.target.closest('#wb-viewport'))return;
+  event.preventDefault();
+  const factor=event.deltaY<0?1.08:1/1.08;
+  zoomCanvasAt(event.clientX,event.clientY,W.zoom*factor);
  };
  view.onchange=event=>{
   const target=event.target;
@@ -498,12 +536,27 @@ function bindBuilder(){
  view.onpointerdown=event=>{
   const splitter=event.target.closest('[data-wb-resize]');
   if(splitter){W.resizing={pointerId:event.pointerId};try{splitter.setPointerCapture(event.pointerId)}catch{}event.preventDefault();return}
-  const handle=event.target.closest('[data-wb-drag]');if(!handle||event.target.closest('button'))return;
-  const id=handle.dataset.wbDrag,node=W.draft?.nodes.find(item=>item.id===id);if(!node)return;
-  W.drag={nodeId:id,startX:event.clientX,startY:event.clientY,startNodeX:Number(node.x)||0,startNodeY:Number(node.y)||0,moved:false};
-  try{handle.setPointerCapture(event.pointerId)}catch{}event.preventDefault();
+  const handle=event.target.closest('[data-wb-drag]');
+  if(handle&&!event.target.closest('button')){
+   const id=handle.dataset.wbDrag,node=W.draft?.nodes.find(item=>item.id===id);if(!node)return;
+   W.drag={nodeId:id,startX:event.clientX,startY:event.clientY,startNodeX:Number(node.x)||0,startNodeY:Number(node.y)||0,moved:false};
+   try{handle.setPointerCapture(event.pointerId)}catch{}event.preventDefault();return;
+  }
+  const viewport=event.target.closest('#wb-viewport');
+  if(!viewport||event.target.closest('.wb-node-card'))return;
+  if(event.pointerType==='mouse'&&event.button!==0)return;
+  W.panDrag={pointerId:event.pointerId,startX:event.clientX,startY:event.clientY,startLeft:viewport.scrollLeft,startTop:viewport.scrollTop,viewport,moved:false};
+  viewport.classList.add('is-panning');
+  try{viewport.setPointerCapture(event.pointerId)}catch{}event.preventDefault();
  };
  view.onpointermove=event=>{
+  if(W.panDrag&&event.pointerId===W.panDrag.pointerId){
+   const dx=event.clientX-W.panDrag.startX,dy=event.clientY-W.panDrag.startY;
+   if(Math.abs(dx)+Math.abs(dy)>2)W.panDrag.moved=true;
+   W.panDrag.viewport.scrollLeft=W.panDrag.startLeft-dx;
+   W.panDrag.viewport.scrollTop=W.panDrag.startTop-dy;
+   return;
+  }
   if(W.resizing){
    const layout=view.querySelector('.wb-builder-layout'),rect=layout?.getBoundingClientRect();
    if(rect&&rect.height>0){W.workspaceFraction=Math.min(.72,Math.max(.28,(event.clientY-rect.top)/rect.height));applyPaneSplit();requestAnimationFrame(drawWires)}
@@ -513,10 +566,19 @@ function bindBuilder(){
   const dx=(event.clientX-W.drag.startX)/W.zoom,dy=(event.clientY-W.drag.startY)/W.zoom;
   if(Math.abs(dx)+Math.abs(dy)>3)W.drag.moved=true;
   node.x=Math.max(8,Math.round(W.drag.startNodeX+dx));node.y=Math.max(8,Math.round(W.drag.startNodeY+dy));
-  const card=view.querySelector('[data-wb-node="'+CSS.escape(node.id)+'"]');if(card){card.style.left=node.x+'px';card.style.top=node.y+'px'}drawWires();
+  const card=view.querySelector('[data-wb-node="'+CSS.escape(node.id)+'"]');if(card){card.style.left=node.x+'px';card.style.top=node.y+'px'}
+  updateZoom();drawWires();
  };
- view.onpointerup=()=>{if(W.resizing){W.resizing=null;return}if(W.drag){if(W.drag.moved)markDirty();W.drag=null}};
- view.onpointercancel=()=>{if(W.resizing){W.resizing=null;return}if(W.drag){markDirty();W.drag=null}};
+ view.onpointerup=event=>{
+  if(W.panDrag&&event.pointerId===W.panDrag.pointerId){W.panDrag.viewport.classList.remove('is-panning');W.panDrag=null;return}
+  if(W.resizing){W.resizing=null;return}
+  if(W.drag){if(W.drag.moved)markDirty();W.drag=null}
+ };
+ view.onpointercancel=event=>{
+  if(W.panDrag&&event.pointerId===W.panDrag.pointerId){W.panDrag.viewport.classList.remove('is-panning');W.panDrag=null;return}
+  if(W.resizing){W.resizing=null;return}
+  if(W.drag){markDirty();W.drag=null}
+ };
 }
 async function saveWorkflow(){
  if(W.busy||!W.draft)return;W.busy=true;renderWorkspace();

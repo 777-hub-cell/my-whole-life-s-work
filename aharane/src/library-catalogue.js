@@ -1,0 +1,147 @@
+import { createHash } from 'node:crypto'
+import { readFileSync } from 'node:fs'
+import { VISUAL_NODE_LIBRARY } from './visual-command-builder.js'
+import { CONVERSION_OPERATIONS, invokeLibraryConversion } from './library-conversion.js'
+
+export { invokeLibraryConversion }
+export const LIBRARY_SCHEMA_VERSION = 1
+export const LIBRARY_PORT_TYPES = Object.freeze(['exec', 'string', 'message', 'number', 'list', 'image', 'media', 'boolean'])
+export const LIBRARY_CONTROLS = Object.freeze(['text', 'multiline', 'number', 'boolean', 'select', 'list', 'json', 'media', 'secret-reference'])
+const manifest = JSON.parse(readFileSync(new URL('../library/builtin-manifest.json', import.meta.url), 'utf8'))
+const builtins = VISUAL_NODE_LIBRARY.flatMap(group => group.nodes.map(node => ({ ...node, category: group.category })))
+const trustedTypes = new Set(manifest.trustedNodeTypes)
+if (manifest.schemaVersion !== 1 || trustedTypes.size !== manifest.trustedNodeTypes.length ||
+    manifest.trustedNodeTypes.some(type => !builtins.some(node => node.type === type))) throw new Error('Invalid reviewed Library publication.')
+const trustedHandlers = new Set(manifest.trustedNodeTypes.map(type => (CONVERSION_OPERATIONS.includes(type) ? 'conversion:' : 'workflow:') + type))
+const BASE = ['id', 'kind', 'name', 'description', 'category', 'version', 'schemaVersion', 'minimumAppVersion', 'accountScopes', 'capabilities', 'deprecated']
+const ID = /^[A-Za-z][A-Za-z0-9._:-]{0,119}$/
+const SEMVER = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/
+const fail = message => { throw new Error('Invalid Library catalogue: ' + message) }
+const object = value => value && typeof value === 'object' && !Array.isArray(value)
+function exact(value, allowed) {
+  if (!object(value) || Object.keys(value).some(key => !allowed.includes(key))) fail('unknown or unsafe field')
+}
+function text(value, max = 1000) {
+  if (typeof value !== 'string' || !value.length || value.length > max || /[\u0000-\u0008\u000b\u000c\u000e-\u001f]/.test(value)) fail('invalid text')
+}
+function identifier(value) { if (typeof value !== 'string' || !ID.test(value)) fail('invalid identifier') }
+function ports(value) {
+  if (!Array.isArray(value) || value.length > 64) fail('invalid ports')
+  const ids = new Set()
+  for (const port of value) {
+    exact(port, ['id', 'label', 'type', 'required'])
+    identifier(port.id); text(port.label, 200)
+    if (ids.has(port.id) || !LIBRARY_PORT_TYPES.includes(port.type) || typeof port.required !== 'boolean') fail('duplicate/invalid port')
+    ids.add(port.id)
+  }
+}
+function fields(value) {
+  if (!Array.isArray(value) || value.length > 64) fail('invalid configuration fields')
+  const ids = new Set()
+  for (const field of value) {
+    exact(field, ['id', 'label', 'control', 'required', 'options'])
+    identifier(field.id); text(field.label, 200)
+    if (ids.has(field.id) || !LIBRARY_CONTROLS.includes(field.control) || typeof field.required !== 'boolean') fail('duplicate/unsupported configuration field')
+    ids.add(field.id)
+    if (field.control === 'select') {
+      if (!Array.isArray(field.options) || !field.options.length || field.options.length > 100) fail('select options required')
+      field.options.forEach(option => text(option, 200))
+    } else if (Object.hasOwn(field, 'options')) fail('options only apply to select fields')
+  }
+}
+export function validateCatalogueAssets(assets) {
+  if (!Array.isArray(assets) || !assets.length || assets.length > 1000) fail('invalid asset list')
+  const ids = new Set(), engines = new Map()
+  for (const asset of assets) {
+    exact(asset, [...BASE, ...(asset?.kind === 'engine' ? ['operations'] : ['nodeType', 'engineId', 'operationId', 'ports', 'configurationFields'])])
+    identifier(asset.id); text(asset.name, 200); text(asset.description); text(asset.category, 200)
+    if (ids.has(asset.id) || !['engine', 'node'].includes(asset.kind) || asset.schemaVersion !== 1 ||
+        !SEMVER.test(asset.version) || !SEMVER.test(asset.minimumAppVersion) || typeof asset.deprecated !== 'boolean') fail('invalid asset identity/version')
+    ids.add(asset.id)
+    if (!Array.isArray(asset.accountScopes) || !asset.accountScopes.length ||
+        new Set(asset.accountScopes).size !== asset.accountScopes.length || asset.accountScopes.some(scope => !['public', 'private'].includes(scope))) fail('invalid account scope')
+    if (!Array.isArray(asset.capabilities) || asset.capabilities.length > 32 || asset.capabilities.some(capability => typeof capability !== 'string' || !ID.test(capability))) fail('invalid capabilities')
+    if (asset.kind === 'engine') {
+      if (!Array.isArray(asset.operations) || !asset.operations.length || asset.operations.length > 100) fail('invalid Engine operations')
+      const operations = new Map()
+      for (const operation of asset.operations) {
+        exact(operation, ['id', 'handlerId', 'inputs', 'outputs'])
+        identifier(operation.id); identifier(operation.handlerId)
+        if (operations.has(operation.id) || !trustedHandlers.has(operation.handlerId) ||
+            operation.handlerId !== (CONVERSION_OPERATIONS.includes(operation.id) ? 'conversion:' : 'workflow:') + operation.id) fail('unknown trusted handler')
+        ports(operation.inputs); ports(operation.outputs)
+        operations.set(operation.id, operation)
+      }
+      engines.set(asset.id, { asset, operations })
+    } else {
+      identifier(asset.nodeType); identifier(asset.engineId); identifier(asset.operationId)
+      if (!trustedTypes.has(asset.nodeType) || asset.operationId !== asset.nodeType) fail('unknown node operation')
+      exact(asset.ports, ['inputs', 'outputs']); ports(asset.ports.inputs); ports(asset.ports.outputs)
+      fields(asset.configurationFields)
+    }
+  }
+  for (const asset of assets.filter(asset => asset.kind === 'node')) {
+    const engine = engines.get(asset.engineId), operation = engine?.operations.get(asset.operationId)
+    if (!operation || JSON.stringify(operation.inputs) !== JSON.stringify(asset.ports.inputs) ||
+        JSON.stringify(operation.outputs) !== JSON.stringify(asset.ports.outputs) ||
+        asset.accountScopes.some(scope => !engine.asset.accountScopes.includes(scope))) fail('missing/incompatible Engine operation')
+  }
+  return assets
+}
+const makePort = port => ({ id: port.id, label: port.label, type: port.type, required: port.required === true })
+const control = type => ['number', 'boolean', 'list', 'media'].includes(type) ? type : type === 'image' ? 'media' : 'text'
+const configFields = {
+  'trigger.command': [{ id: 'command', label: 'Command name', control: 'text', required: true }, { id: 'chatScope', label: 'Chat scope', control: 'select', required: false, options: ['direct', 'groups', 'both'] }, { id: 'maxMessagesPerRun', label: 'Maximum messages per run', control: 'number', required: false }],
+  'trigger.message': [{ id: 'chatScope', label: 'Chat scope', control: 'select', required: false, options: ['direct', 'groups', 'both'] }],
+  'variable.set': [{ id: 'key', label: 'Variable name', control: 'text', required: true }],
+  'variable.get': [{ id: 'key', label: 'Variable name', control: 'text', required: true }],
+  'counter.increment': [{ id: 'key', label: 'Counter name', control: 'text', required: true }],
+}
+function makeAssets(account) {
+  const base = (id, kind, name, description, category) => ({
+    id, kind, name, description, category, version: manifest.version, schemaVersion: 1,
+    minimumAppVersion: manifest.minimumAppVersion, accountScopes: ['private', 'public'], capabilities: [], deprecated: false,
+  })
+  const engines = [
+    { ...base('aharane.conversion', 'engine', 'Value conversions', 'Trusted finite number, text, boolean and list conversions. These operations are shared with workflow nodes.', 'Conversions'), operations: [] },
+    { ...base('aharane.workflow', 'engine', 'Workflow runtime', 'Reviewed built-in workflow operations. WhatsApp execution still requires the authenticated account, trusted context, current permissions and an available transport.', 'Workflow'), operations: [] },
+  ]
+  const nodes = builtins.filter(node => trustedTypes.has(node.type)).map(node => {
+    const converted = CONVERSION_OPERATIONS.includes(node.type)
+    const engine = engines[converted ? 0 : 1]
+    const nodePorts = { inputs: node.ports.inputs.map(makePort), outputs: node.ports.outputs.map(makePort) }
+    engine.operations.push({ id: node.type, handlerId: (converted ? 'conversion:' : 'workflow:') + node.type, inputs: nodePorts.inputs, outputs: nodePorts.outputs })
+    const asset = {
+      ...base('node:' + node.type, 'node', node.name, node.description, node.category),
+      nodeType: node.type, engineId: engine.id, operationId: node.type, ports: nodePorts,
+      configurationFields: [...nodePorts.inputs.filter(port => port.type !== 'exec').map(port => ({ id: port.id, label: port.label, control: control(port.type), required: false })), ...(configFields[node.type] || [])],
+    }
+    if (node.type.startsWith('group.') || node.type === 'condition.isGroupAdmin' || node.type === 'chat.setDisappearing' || node.type === 'trigger.message') asset.accountScopes = ['public']
+    return asset
+  }).filter(node => !account || node.accountScopes.includes(account))
+  // Keep Engine operations visible only where at least one included node uses them.
+  for (const engine of engines) engine.operations = engine.operations.filter(operation => nodes.some(node => node.engineId === engine.id && node.operationId === operation.id))
+  return validateCatalogueAssets([...engines.filter(engine => engine.operations.length), ...nodes].sort((a, b) => a.id.localeCompare(b.id)))
+}
+const snapshots = new Map()
+export function getLibraryCatalogue(account) {
+  if (account != null && account !== '' && !['private', 'public'].includes(account)) throw new Error('Account must be private or public.')
+  const key = account || ''
+  if (!snapshots.has(key)) {
+    const payload = JSON.stringify({ schemaVersion: 1, minimumAppVersion: manifest.minimumAppVersion, assets: makeAssets(key) })
+    const sha256 = createHash('sha256').update(payload, 'utf8').digest('hex')
+    snapshots.set(key, Object.freeze({ schemaVersion: 1, catalogueVersion: sha256, sha256, payload }))
+  }
+  return snapshots.get(key)
+}
+export function libraryCatalogueResponse({ account, ifNoneMatch } = {}) {
+  try {
+    const catalogue = getLibraryCatalogue(account)
+    const etag = '"' + catalogue.sha256 + '"'
+    const headers = { ETag: etag, 'Cache-Control': 'private, no-cache', Vary: 'Cookie, Authorization' }
+    if (typeof ifNoneMatch === 'string' && ifNoneMatch.split(',').map(value => value.trim()).includes(etag)) return { status: 304, headers, body: null }
+    return { status: 200, headers, body: { ok: true, catalogue } }
+  } catch {
+    return { status: 400, headers: { 'Cache-Control': 'no-store' }, body: { ok: false, error: 'Account must be private or public.' } }
+  }
+}

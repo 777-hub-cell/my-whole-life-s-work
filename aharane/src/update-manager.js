@@ -3,6 +3,7 @@ import { mkdir, readdir, stat } from 'node:fs/promises'
 import path from 'node:path'
 import { pipeline } from 'node:stream/promises'
 import yauzl from 'yauzl'
+import { WHATSAPP_LIBRARY } from './whatsapp-contract.js'
 
 export const MAX_ARCHIVE_BYTES = 50 * 1024 * 1024
 export const MAX_UNCOMPRESSED_BYTES = 160 * 1024 * 1024
@@ -72,11 +73,14 @@ export function validateUpdateManifest(manifest, packageJson) {
   if (typeof packageJson.engines?.node !== 'string' || !/(?:^|\s|>)>=\s*24(?:\.0(?:\.0)?)?(?:\s|$)/.test(packageJson.engines.node)) {
     fail('The update must require Node.js 24 or newer.')
   }
-  if (packageJson.dependencies?.['@whiskeysockets/baileys'] !== '7.0.0-rc14') {
-    fail('The update must keep the reviewed official @whiskeysockets/baileys version 7.0.0-rc14.')
+  if (packageJson.dependencies?.[WHATSAPP_LIBRARY.packageName] !== WHATSAPP_LIBRARY.version) {
+    fail('The update must keep the reviewed ' + WHATSAPP_LIBRARY.packageName + ' version ' + WHATSAPP_LIBRARY.version + '.')
   }
-  if (packageJson.dependencies?.['@itsliaaa/baileys'] || packageJson.devDependencies?.['@itsliaaa/baileys']) {
-    fail('The unverified third-party Baileys fork is not allowed in Aharane updates.')
+  for (const group of ['dependencies', 'devDependencies', 'optionalDependencies', 'peerDependencies']) {
+    if (Object.hasOwn(packageJson[group] || {}, '@whiskeysockets/baileys') ||
+        (group !== 'dependencies' && Object.hasOwn(packageJson[group] || {}, WHATSAPP_LIBRARY.packageName))) {
+      fail('Aharane updates cannot substitute or override the reviewed Baileys runtime dependency.')
+    }
   }
   return {
     package_type: manifest.package_type,

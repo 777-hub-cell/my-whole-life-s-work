@@ -154,7 +154,7 @@ def long_press_label(label: str, *, content_desc: bool = False, occurrence: int 
         for node in nodes():
             value = node.attrib.get("content-desc" if content_desc else "text", "")
             if value == label or (not content_desc and label in value):
-                bounds = re.fullmatch(r"\\[(\\d+),(\\d+)\\]\\[(\\d+),(\\d+)\\]", node.attrib.get("bounds", ""))
+                bounds = re.fullmatch(r"\[(\d+),(\d+)\]\[(\d+),(\d+)\]", node.attrib.get("bounds", ""))
                 if bounds:
                     x1, y1, x2, y2 = tuple(map(int, bounds.groups()))
                     matches.append((len(value), (x2 - x1) * (y2 - y1), (x1, y1, x2, y2)))

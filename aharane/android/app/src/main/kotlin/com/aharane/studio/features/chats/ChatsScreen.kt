@@ -318,25 +318,6 @@ fun ChatsScreen(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
-                    Row(
-                        Modifier.clip(RoundedCornerShape(20.dp))
-                            .background(if (accountConnected) StudioPalette.Soft else StudioPalette.Surface)
-                            .border(1.dp, StudioPalette.Line, RoundedCornerShape(20.dp))
-                            .padding(horizontal = 9.dp, vertical = 5.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp)
-                    ) {
-                        Box(
-                            Modifier.size(6.dp).clip(CircleShape)
-                                .background(if (accountConnected) StudioPalette.Accent else StudioPalette.Muted)
-                        )
-                        Text(
-                            if (accountConnected) "Linked" else "Not linked",
-                            color = StudioPalette.Muted,
-                            fontSize = 10.5.sp,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                    }
                 }
             }
         }

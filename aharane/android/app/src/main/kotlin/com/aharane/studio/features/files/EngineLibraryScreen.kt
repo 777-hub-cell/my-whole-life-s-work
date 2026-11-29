@@ -2,6 +2,8 @@ package com.aharane.studio.features.files
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -88,6 +90,8 @@ fun EngineLibraryScreen(
     onBack: () -> Unit
 ) {
     val scope = rememberCoroutineScope()
+    var published by remember { mutableStateOf<com.aharane.studio.core.library.LibraryCatalogue?>(null) }
+    var catalogueDetail by remember { mutableStateOf<JSONObject?>(null) }
     var entries by remember { mutableStateOf<List<EngineRow>>(emptyList()) }
     var loading by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf("") }
@@ -119,6 +123,8 @@ fun EngineLibraryScreen(
         scope.launch {
             loading = true
             try {
+                val catalogue = repository.syncLibrary("private")
+                published = catalogue
                 val response = repository.engineLibrary()
                 val rows = response.optJSONArray("engines") ?: JSONArray()
                 entries = buildList {
@@ -134,7 +140,11 @@ fun EngineLibraryScreen(
         }
     }
 
-    LaunchedEffect(connected) { refresh() }
+    LaunchedEffect(repository.serverCacheKey, connected) {
+        published = repository.cachedLibrary("private")
+        if (connected) refresh()
+        else error = if (published != null) "Offline · saved Library remains available." else "Connect to download the Library."
+    }
 
     Column(
         Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).padding(16.dp),
@@ -152,7 +162,7 @@ fun EngineLibraryScreen(
             }
         }
         Text(
-            "Engines run in a restricted JavaScript runtime. External requests require approved HTTPS hostnames below.",
+            "Published Library definitions are managed by your server. Workspace Engines below are separately reviewed and edited.",
             fontSize = 12.sp, color = StudioPalette.Muted
         )
         if (error.isNotBlank()) {
@@ -239,6 +249,18 @@ fun EngineLibraryScreen(
                 }
             )
             LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                published?.let { catalogue ->
+                    item { Text("Library " + catalogue.version.take(12) + " · schema 1", color = StudioPalette.Muted, fontSize = 12.sp) }
+                    val assets = (catalogue.engines + catalogue.nodes).filter { it.optString("name").contains(search, true) || it.optString("description").contains(search, true) }
+                    items(assets, key = { "published:" + it.getString("id") }) { asset ->
+                        Column(Modifier.fillMaxWidth().background(StudioPalette.Surface, RoundedCornerShape(12.dp)).clickable { catalogueDetail = asset }.padding(14.dp)) {
+                            Text(asset.getString("name"), color = StudioPalette.Ink, fontWeight = FontWeight.SemiBold)
+                            Text(asset.getString("kind").replaceFirstChar { it.uppercase() } + " · " + asset.getString("version"), color = StudioPalette.Accent, fontSize = 12.sp)
+                            Text(asset.getString("description"), color = StudioPalette.Muted, fontSize = 12.sp)
+                        }
+                    }
+                    item { Text("Workspace Engines", color = StudioPalette.Ink, fontWeight = FontWeight.SemiBold) }
+                }
                 val visible = entries.filter { it.name.contains(search, true) || it.id.contains(search, true) }
                 if (visible.isEmpty()) {
                     item {
@@ -336,6 +358,29 @@ fun EngineLibraryScreen(
                 ) { Text(if (testing) "Running…" else "Run") }
             },
             dismissButton = { TextButton(enabled = !testing, onClick = { testOpen = false }) { Text("Close") } }
+        )
+    }
+    catalogueDetail?.let { asset ->
+        AlertDialog(
+            onDismissRequest = { catalogueDetail = null },
+            title = { Text(asset.getString("name")) },
+            text = {
+                Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(asset.getString("description"))
+                    Text(asset.getString("kind") + " · version " + asset.getString("version") + " · schema " + asset.getInt("schemaVersion"))
+                    if (asset.getString("kind") == "engine") {
+                        val operations = asset.getJSONArray("operations")
+                        for (i in 0 until operations.length()) {
+                            val op = operations.getJSONObject(i)
+                            Text(op.getString("id") + "\nInputs: " + op.getJSONArray("inputs").toString() + "\nOutputs: " + op.getJSONArray("outputs").toString(), fontSize = 12.sp)
+                        }
+                    } else {
+                        Text("Engine: " + asset.getString("engineId") + "\nOperation: " + asset.getString("operationId"), fontSize = 12.sp)
+                        Text("Add this node from Home → Setup → Visual command builder.", fontSize = 12.sp)
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { catalogueDetail = null }) { Text("Close") } }
         )
     }
     if (deletingId != null) {

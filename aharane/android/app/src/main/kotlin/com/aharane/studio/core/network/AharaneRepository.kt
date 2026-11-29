@@ -178,6 +178,8 @@ data class ChatSyncPage(
 )
 
 interface VisualCommandDataSource {
+    suspend fun cachedLibrary(account: String): com.aharane.studio.core.library.LibraryCatalogue? = null
+    suspend fun syncLibrary(account: String): com.aharane.studio.core.library.LibraryCatalogue? = null
     suspend fun visualCommands(account: String): JSONObject
     suspend fun createVisualCommand(workflow: JSONObject): JSONObject
     suspend fun updateVisualCommand(id: String, workflow: JSONObject): JSONObject
@@ -189,7 +191,23 @@ interface VisualCommandDataSource {
         throw UnsupportedOperationException("Custom node management is unavailable.")
 }
 
-class AharaneRepository(private val connection: AharaneConnectionManager) : VisualCommandDataSource {
+class AharaneRepository(private val connection: AharaneConnectionManager) : VisualCommandDataSource, com.aharane.studio.features.updates.UpdatesDataSource {
+    private val catalogueStore = com.aharane.studio.core.library.LibraryCatalogueRepository(connection.appContext)
+    override val serverCacheKey: String get() = connection.savedStudioUrl
+    override suspend fun cachedLibrary(account: String): com.aharane.studio.core.library.LibraryCatalogue? =
+        if (serverCacheKey.isBlank()) null else catalogueStore.cached(serverCacheKey, account)
+    override suspend fun syncLibrary(account: String): com.aharane.studio.core.library.LibraryCatalogue {
+        val client = api
+        val server = client.endpoint.studioUrl
+        val response = client.get("library", mapOf("account" to account))
+        return catalogueStore.save(server, account, response)
+    }
+    override suspend fun updateStatus(): JSONObject = api.get("updates/status")
+    override suspend fun checkForUpdates(): JSONObject = api.post("updates/check", JSONObject())
+    override suspend fun applyRuntimeUpdate(releaseId: String, requestId: String): JSONObject = api.post(
+        "updates/runtime", JSONObject().put("releaseId", releaseId).put("requestId", requestId)
+            .put("confirmation", "apply-approved-runtime-update")
+    )
     private data class AvatarCacheEntry(val expiresAt: Long, val bytes: ByteArray?)
     private val avatarCache = ConcurrentHashMap<String, AvatarCacheEntry>()
     private val api: AharaneApiClient

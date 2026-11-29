@@ -206,7 +206,6 @@ fun ConversationScreen(
     var pollQuestionDraft by remember(conversation.key.account.apiValue, conversation.key.jid) { mutableStateOf("") }
     var pollOptionsDraft by remember(conversation.key.account.apiValue, conversation.key.jid) { mutableStateOf(listOf("", "")) }
     var pollAllowMultiple by remember(conversation.key.account.apiValue, conversation.key.jid) { mutableStateOf(false) }
-    val pollQuestionFocusRequester = remember { FocusRequester() }
     var actionMessage by remember { mutableStateOf<ChatMessage?>(null) }
     var aiReplyMessage by remember { mutableStateOf<ChatMessage?>(null) }
     var aiReplyTone by rememberSaveable { mutableStateOf("Natural") }
@@ -231,14 +230,6 @@ fun ConversationScreen(
     }
     val keyboardController = LocalSoftwareKeyboardController.current
     val focusManager = LocalFocusManager.current
-    LaunchedEffect(pollCreateOpen) {
-        if (pollCreateOpen) {
-            // Wait for the Dialog field to attach before moving focus into it.
-            withFrameNanos { }
-            pollQuestionFocusRequester.requestFocus()
-            keyboardController?.show()
-        }
-    }
     val wallpaperBrush = when (appearance.wallpaper) {
         "solid", "default" -> Brush.linearGradient(listOf(appearanceColor(appearance.wallpaperColor), appearanceColor(appearance.wallpaperColor)))
         "gradient" -> Brush.linearGradient(listOf(appearanceColor(appearance.gradientStart), appearanceColor(appearance.gradientEnd)))
@@ -1303,17 +1294,20 @@ fun ConversationScreen(
     }
 
     if (pollCreateOpen) {
-        androidx.compose.ui.window.Dialog(onDismissRequest = { pollCreateOpen = false }) {
+        androidx.compose.ui.window.Dialog(
+            onDismissRequest = { pollCreateOpen = false },
+            properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)
+        ) {
+            val pollKeyboard = LocalSoftwareKeyboardController.current
+            val pollFocus = LocalFocusManager.current
             Column(
-                Modifier.fillMaxWidth()
-                    .clip(RoundedCornerShape(18.dp))
+                Modifier.fillMaxSize().systemBarsPadding().imePadding()
                     .background(StudioPalette.Surface)
-                    .padding(18.dp)
-                    .heightIn(max = 524.dp),
+                    .padding(18.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Column(
-                    Modifier.weight(1f, fill = false).fillMaxWidth().verticalScroll(rememberScrollState()),
+                    Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                 Text("Create poll", color = StudioPalette.Ink, fontSize = 18.sp, fontWeight = FontWeight.Bold)
@@ -1324,8 +1318,7 @@ fun ConversationScreen(
                     singleLine = false,
                     maxLines = 3,
                     textStyle = MaterialTheme.typography.bodyMedium.copy(color = StudioPalette.Ink),
-                    modifier = Modifier.focusRequester(pollQuestionFocusRequester)
-                        .fillMaxWidth().clip(RoundedCornerShape(9.dp))
+                    modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(9.dp))
                         .background(StudioPalette.Background).border(1.dp, StudioPalette.Line, RoundedCornerShape(9.dp))
                         .padding(horizontal = 11.dp, vertical = 12.dp).testTag("poll-question"),
                     decorationBox = { inner ->
@@ -1348,8 +1341,8 @@ fun ConversationScreen(
                             ),
                             keyboardActions = KeyboardActions(
                                 onDone = {
-                                    keyboardController?.hide()
-                                    focusManager.clearFocus()
+                                    pollKeyboard?.hide()
+                                    pollFocus.clearFocus()
                                 }
                             ),
                             textStyle = MaterialTheme.typography.bodyMedium.copy(color = StudioPalette.Ink),
@@ -1394,8 +1387,8 @@ fun ConversationScreen(
                             val question = pollQuestionDraft.trim()
                             val options = pollOptionsDraft.map(String::trim)
                             onCreatePoll(question, options, if (pollAllowMultiple) options.size else 1)
-                            keyboardController?.hide()
-                            focusManager.clearFocus()
+                            pollKeyboard?.hide()
+                            pollFocus.clearFocus()
                             pollCreateOpen = false
                         },
                         enabled = canSubmitPoll,

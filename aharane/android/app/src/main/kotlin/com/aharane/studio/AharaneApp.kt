@@ -397,7 +397,11 @@ fun AharaneApp(
     var showGroupChats by remember { mutableStateOf(true) }
     var starredPreviews by remember { mutableStateOf<List<String>>(emptyList()) }
     var chatAppearance by remember { mutableStateOf(chatAppearanceStore.resolve(null).toJson()) }
-    var activeMessages by remember { mutableStateOf<List<ChatMessage>>(emptyList()) }
+    val messagesByConversation = remember { mutableStateMapOf<com.aharane.studio.core.model.ConversationKey, List<ChatMessage>>() }
+    val activeMessages = activeConversation?.key?.let { messagesByConversation[it] }.orEmpty()
+    fun publishMessages(key: com.aharane.studio.core.model.ConversationKey, rows: List<ChatMessage>) {
+        messagesByConversation[key] = rows.filter { it.key == key }
+    }
     var hasOlderMessages by remember { mutableStateOf(false) }
     var loadingOlderMessages by remember { mutableStateOf(false) }
     var editorDiagnosticsByPath by remember { mutableStateOf<Map<String, EditorDiagnosticsResult>>(emptyMap()) }
@@ -529,7 +533,7 @@ fun AharaneApp(
             )
         } while (true)
         return local?.messages(conversation.key)
-            ?: (activeMessages + received).distinctBy { it.messageId }.sortedBy { it.timestampMillis }
+            ?: (messagesByConversation[conversation.key].orEmpty() + received).distinctBy { it.messageId }.sortedBy { it.timestampMillis }
     }
 
     suspend fun flushQueuedTextMessage(conversation: ChatSummary, clientMessageId: String) {
@@ -539,7 +543,7 @@ fun AharaneApp(
 
         local.updateOutgoingMessage(conversation.key, clientMessageId, "SENDING", null)
         if (activeConversation?.key == conversation.key) {
-            activeMessages = local.messages(conversation.key)
+            publishMessages(conversation.key, local.messages(conversation.key))
         }
 
         val messages = local.messages(conversation.key)
@@ -557,7 +561,7 @@ fun AharaneApp(
             }
             local.updateOutgoingMessage(conversation.key, clientMessageId, "FAILED", explanation)
             if (activeConversation?.key == conversation.key) {
-                activeMessages = local.messages(conversation.key)
+                publishMessages(conversation.key, local.messages(conversation.key))
             }
             return
         }
@@ -567,9 +571,9 @@ fun AharaneApp(
             remoteMessageId.takeIf { it.isNotBlank() }
         )
         if (activeConversation?.key == conversation.key) {
-            activeMessages = local.messages(conversation.key)
+            publishMessages(conversation.key, local.messages(conversation.key))
             runCatching { refreshConversationIncrementally(conversation) }
-                .onSuccess { activeMessages = it }
+                .onSuccess { publishMessages(conversation.key, it) }
                 .onFailure { serverError = it.message ?: "Message sent; refreshing history is unavailable." }
         }
     }
@@ -579,7 +583,7 @@ fun AharaneApp(
         val queued = local.outgoingMediaMessage(conversation.key, clientMessageId) ?: return
         if (queued.state == "SENT" || queued.state == "SENDING") return
         local.updateOutgoingMedia(conversation.key, clientMessageId, "SENDING", null)
-        if (activeConversation?.key == conversation.key) activeMessages = local.messages(conversation.key)
+        if (activeConversation?.key == conversation.key) publishMessages(conversation.key, local.messages(conversation.key))
 
         val remoteMessageId = try {
             val bytes = withContext(Dispatchers.IO) {
@@ -602,7 +606,7 @@ fun AharaneApp(
                 error.message ?: "The attachment could not be sent. Retry will reuse the same message ID."
             }
             local.updateOutgoingMedia(conversation.key, clientMessageId, "FAILED", explanation)
-            if (activeConversation?.key == conversation.key) activeMessages = local.messages(conversation.key)
+            if (activeConversation?.key == conversation.key) publishMessages(conversation.key, local.messages(conversation.key))
             return
         }
 
@@ -611,9 +615,9 @@ fun AharaneApp(
             remoteMessageId.takeIf { it.isNotBlank() }
         )
         if (activeConversation?.key == conversation.key) {
-            activeMessages = local.messages(conversation.key)
+            publishMessages(conversation.key, local.messages(conversation.key))
             runCatching { refreshConversationIncrementally(conversation) }
-                .onSuccess { activeMessages = it }
+                .onSuccess { publishMessages(conversation.key, it) }
                 .onFailure { serverError = it.message ?: "Attachment sent; refreshing history is unavailable." }
         }
     }
@@ -649,7 +653,7 @@ fun AharaneApp(
             }
             throw error
         }
-        activeMessages = local.messages(conversation.key)
+        publishMessages(conversation.key, local.messages(conversation.key))
         mediaOutboxRevision += 1
         return clientMessageId
     }
@@ -1031,7 +1035,7 @@ fun AharaneApp(
         val local = localChatRepository
         if (local != null) {
             runCatching {
-                activeMessages = local.messages(conversation.key)
+                publishMessages(conversation.key, local.messages(conversation.key))
                 hasOlderMessages = local.hasOlderMessages(conversation.key)
             }.onFailure {
                 localChatStorageError = it.message ?: "Could not load encrypted local messages."
@@ -1039,7 +1043,7 @@ fun AharaneApp(
         }
         if (authenticated && serverReachable) {
             runCatching {
-                activeMessages = refreshConversationIncrementally(conversation)
+                publishMessages(conversation.key, refreshConversationIncrementally(conversation))
                 hasOlderMessages = localChatRepository?.hasOlderMessages(conversation.key) ?: hasOlderMessages
             }.onFailure {
                 // Preserve the valid cached history when a sync request fails.
@@ -1073,7 +1077,7 @@ fun AharaneApp(
             }.onFailure { failures += "Inbox: ${it.message ?: "unavailable"}" }
             if (openConversation != null) {
                 runCatching {
-                    activeMessages = refreshConversationIncrementally(openConversation)
+                    publishMessages(openConversation.key, refreshConversationIncrementally(openConversation))
                     hasOlderMessages = localChatRepository?.hasOlderMessages(openConversation.key) ?: hasOlderMessages
                 }.onFailure { failures += "Conversation sync: ${it.message ?: "unavailable"}" }
             }
@@ -1948,7 +1952,7 @@ fun AharaneApp(
                         if (target != null && !previewMode && connected) {
                             connectionScope.launch {
                                 try {
-                                    activeMessages = refreshConversationIncrementally(target)
+                                    publishMessages(target.key, refreshConversationIncrementally(target))
                                     serverError = ""
                                 } catch (error: Exception) {
                                     serverError = error.message ?: "Conversation sync failed."
@@ -1963,7 +1967,7 @@ fun AharaneApp(
                                 loadingOlderMessages = true
                                 try {
                                     val before = localChatRepository?.oldestCursor(target.key)
-                                        ?: activeMessages.minWithOrNull(compareBy<ChatMessage> { it.timestampMillis }.thenBy { it.messageId })
+                                        ?: messagesByConversation[target.key].orEmpty().minWithOrNull(compareBy<ChatMessage> { it.timestampMillis }.thenBy { it.messageId })
                                             ?.let { LocalChatRepository.MessageCursor(it.timestampMillis, it.messageId) }
                                     if (before != null && before.timestampMillis > 0L) {
                                         val page = repository.syncMessages(
@@ -1978,8 +1982,8 @@ fun AharaneApp(
                                             target.key,
                                             page.remoteDeletedMessages.map { it.messageId to it.deletedAtMillis }
                                         )
-                                        activeMessages = localChatRepository?.messages(target.key)
-                                            ?: (page.messages + activeMessages).distinctBy { it.messageId }.sortedBy { it.timestampMillis }
+                                        publishMessages(target.key, localChatRepository?.messages(target.key)
+                                            ?: (page.messages + messagesByConversation[target.key].orEmpty()).distinctBy { it.messageId }.sortedBy { it.timestampMillis })
                                         hasOlderMessages = page.hasOlder
                                     } else {
                                         hasOlderMessages = false
@@ -1999,7 +2003,7 @@ fun AharaneApp(
                             connectionScope.launch {
                                 try {
                                     repository.createPoll(target, name, options, selectableCount)
-                                    activeMessages = refreshConversationIncrementally(target)
+                                    publishMessages(target.key, refreshConversationIncrementally(target))
                                     chatsByAccount[target.key.account] = repository.chats(target.key.account)
                                 } catch (error: Exception) {
                                     Toast.makeText(context, error.message ?: "Poll could not be created.", Toast.LENGTH_LONG).show()
@@ -2013,7 +2017,7 @@ fun AharaneApp(
                             connectionScope.launch {
                                 try {
                                     repository.votePoll(target, message, selectedOptions)
-                                    activeMessages = refreshConversationIncrementally(target)
+                                    publishMessages(target.key, refreshConversationIncrementally(target))
                                 } catch (error: Exception) {
                                     Toast.makeText(context, error.message ?: "Poll vote could not be sent.", Toast.LENGTH_LONG).show()
                                 }
@@ -2042,7 +2046,7 @@ fun AharaneApp(
                                     val clientMessageId = local.enqueueTextMessage(
                                         target, text, replyTo?.messageId
                                     )
-                                    activeMessages = local.messages(target.key)
+                                    publishMessages(target.key, local.messages(target.key))
                                     if (connected && currentAccountState?.connected == true) {
                                         flushQueuedTextMessage(target, clientMessageId)
                                     }
@@ -2064,13 +2068,13 @@ fun AharaneApp(
                                     val queuedMedia = local.outgoingMediaMessage(target.key, clientMessageId)
                                     if (queuedMedia?.state == "FAILED") {
                                         local.updateOutgoingMedia(target.key, clientMessageId, "PENDING", null)
-                                        activeMessages = local.messages(target.key)
+                                        publishMessages(target.key, local.messages(target.key))
                                         flushQueuedMediaMessage(target, clientMessageId)
                                     } else {
                                         val queued = local.outgoingMessage(target.key, clientMessageId)
                                         if (queued?.state == "FAILED") {
                                             local.updateOutgoingMessage(target.key, clientMessageId, "PENDING", null)
-                                            activeMessages = local.messages(target.key)
+                                            publishMessages(target.key, local.messages(target.key))
                                             flushQueuedTextMessage(target, clientMessageId)
                                         }
                                     }
@@ -2216,12 +2220,13 @@ fun AharaneApp(
                         }
                     },
                     onStarMessage = { message ->
-                        if (!previewMode) {
+                        val source = activeConversation
+                        if (!previewMode && source != null && source.key == message.key) {
                             connectionScope.launch {
                                 try {
-                                    repository.star(activeConversation!!, message, !message.isStarred)
-                                    activeMessages = refreshConversationIncrementally(activeConversation!!)
-                                    starredPreviews = repository.starredPreviews(activeConversation!!.key.account)
+                                    repository.star(source, message, !message.isStarred)
+                                    publishMessages(source.key, refreshConversationIncrementally(source))
+                                    starredPreviews = repository.starredPreviews(source.key.account)
                                     Toast.makeText(
                                         context,
                                         if (message.isStarred) "Message unstarred." else "Message starred.",
@@ -2234,11 +2239,12 @@ fun AharaneApp(
                         }
                     },
                     onReactMessage = { message, emoji ->
-                        if (!previewMode) {
+                        val source = activeConversation
+                        if (!previewMode && source != null && source.key == message.key) {
                             connectionScope.launch {
                                 try {
-                                    repository.react(activeConversation!!, message, emoji)
-                                    activeMessages = refreshConversationIncrementally(activeConversation!!)
+                                    repository.react(source, message, emoji)
+                                    publishMessages(source.key, refreshConversationIncrementally(source))
                                 } catch (error: Exception) {
                                     Toast.makeText(context, error.message ?: "Could not react to this message.", Toast.LENGTH_LONG).show()
                                 }
@@ -2246,11 +2252,12 @@ fun AharaneApp(
                         }
                     },
                     onForwardMessage = { message, target ->
-                        if (!previewMode) {
+                        val source = activeConversation
+                        if (!previewMode && source != null && source.key == message.key) {
                             connectionScope.launch {
                                 try {
-                                    repository.forwardMessage(activeConversation!!, message, target)
-                                    activeMessages = refreshConversationIncrementally(activeConversation!!)
+                                    repository.forwardMessage(source, message, target)
+                                    publishMessages(source.key, refreshConversationIncrementally(source))
                                     Toast.makeText(context, "Message forwarded.", Toast.LENGTH_SHORT).show()
                                 } catch (error: Exception) {
                                     Toast.makeText(context, error.message ?: "Could not forward this message.", Toast.LENGTH_LONG).show()
@@ -2259,13 +2266,14 @@ fun AharaneApp(
                         }
                     },
                     onDeleteMessage = { message ->
-                        if (!previewMode) {
+                        val source = activeConversation
+                        if (!previewMode && source != null && source.key == message.key) {
                             connectionScope.launch {
                                 try {
-                                    repository.deleteMessage(activeConversation!!, message)
-                                    activeMessages = refreshConversationIncrementally(activeConversation!!)
-                                    chatsByAccount[activeConversation!!.key.account] = localChatRepository?.saveConversations(repository.chats(activeConversation!!.key.account))
-                                        ?: repository.chats(activeConversation!!.key.account)
+                                    repository.deleteMessage(source, message)
+                                    publishMessages(source.key, refreshConversationIncrementally(source))
+                                    chatsByAccount[source.key.account] = localChatRepository?.saveConversations(repository.chats(source.key.account))
+                                        ?: repository.chats(source.key.account)
                                     Toast.makeText(context, "Message deleted.", Toast.LENGTH_SHORT).show()
                                 } catch (error: Exception) {
                                     Toast.makeText(context, error.message ?: "Could not delete this message.", Toast.LENGTH_LONG).show()

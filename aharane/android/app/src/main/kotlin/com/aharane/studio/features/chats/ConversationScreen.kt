@@ -496,8 +496,7 @@ fun ConversationScreen(
                 }
             }
 
-        return@key
-    }
+    } else {
 
     Column(
         Modifier.fillMaxSize().background(StudioPalette.Background).navigationBarsPadding().imePadding()
@@ -1612,6 +1611,7 @@ fun ConversationScreen(
                 StudioPaletteAction("Close", onClick = { moreOpen = false })
             }
         }
+    }
     }
     }
 }

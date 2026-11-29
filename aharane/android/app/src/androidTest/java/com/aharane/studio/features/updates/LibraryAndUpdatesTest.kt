@@ -1,6 +1,8 @@
 package com.aharane.studio.features.updates
 
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
@@ -150,6 +152,23 @@ class LibraryAndUpdatesTest {
         capture("library-engine-operation-detail")
     }
 
+    @Test fun offlineUpdatesScreenExplainsWhatNeedsAConnection() {
+        val source = object : UpdatesDataSource {
+            override val serverCacheKey = "offline-ui-" + UUID.randomUUID()
+            override suspend fun cachedLibrary(account: String) = null
+            override suspend fun syncLibrary(account: String) = null
+            override suspend fun updateCentreStatus() = error("Offline screen must not request server status")
+            override suspend fun checkForUpdates() = error("Offline screen must not check for updates")
+            override suspend fun applyRuntimeUpdate(releaseId: String, requestId: String) = error("No offline update")
+        }
+        compose.setContent { AharaneTheme(themeMode = "light") { UpdatesScreen(source, false, onBack = {}) } }
+        compose.onNodeWithText("Connect to check for updates").assertIsDisplayed()
+        compose.onNodeWithTag("check-for-updates").assertIsNotEnabled()
+        compose.onNodeWithText("No Library catalogue has been saved on this device yet.").assertIsDisplayed()
+        compose.onAllNodesWithText("Unknown").assertCountEquals(0)
+        compose.onAllNodesWithText("Unavailable").assertCountEquals(0)
+    }
+
     @Test fun updatesButtonCallsCheckAndShowsAuthenticatedResult() {
         var checks = 0
         val catalogue = LibraryCatalogueValidator.validate(fixture())
@@ -169,7 +188,7 @@ class LibraryAndUpdatesTest {
         compose.waitForIdle()
         compose.onNodeWithTag("check-for-updates").assertIsDisplayed().performClick()
         compose.waitUntil(5_000) { checks == 1 && compose.onAllNodesWithText("Last successful check: 2026-11-29T12:00:00Z").fetchSemanticsNodes().isNotEmpty() }
-        compose.onNodeWithText("Last successful check: 2026-11-29T12:00:00Z").assertIsDisplayed()
+        compose.onNodeWithText("Last successful check · 2026-11-29T12:00:00Z").assertIsDisplayed()
         compose.onNodeWithText("Saved catalogue: " + catalogue.version.take(12)).assertIsDisplayed()
         capture("updates-after-authenticated-check-fixture")
     }

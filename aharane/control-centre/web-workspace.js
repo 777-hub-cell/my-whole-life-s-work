@@ -359,7 +359,14 @@ function renderBuilderPage(){
  '<section class="wb-native-project-row"><select id="wb-saved" class="wb-saved-select" aria-label="Saved commands"><option value="">Saved commands…</option>'+saved+'</select><div class="wb-top-actions wb-native-engine-actions"><button type="button" class="wb-action secondary wb-engine-button" data-wb-manage-engines>Engine library</button></div></section>'+
  status+(issues.length?'<div class="wb-native-validation" role="status"><b>'+(issues[0].severity==='warning'?'Warning':'Needs attention')+'</b><span>'+esc(issues[0].message||'Check this command')+'</span></div>':'')+
  '<div class="wb-builder-layout"><section class="wb-canvas-section"><div class="wb-section-toolbar"><div><small>WORKSPACE</small><b>'+nodes.length+' nodes · '+edges.length+' wires</b></div><span class="wb-hint">Drag nodes · tap matching sockets to connect · tap a node to configure</span><div class="wb-canvas-tools"><button type="button" data-wb-fit title="Fit workspace">Fit</button><button type="button" data-wb-zoom="-" title="Zoom out">−</button><span id="wb-zoom-label">'+Math.round(W.zoom*100)+'%</span><button type="button" data-wb-zoom="+" title="Zoom in">＋</button></div></div><div class="wb-viewport" id="wb-viewport"><div class="wb-world-frame" id="wb-world-frame"><div class="wb-world" id="wb-world"><svg class="wb-wires" id="wb-wires" viewBox="0 0 2400 1800" preserveAspectRatio="none"></svg>'+(nodes.length?nodes.map(renderNode).join(''):'<div class="wb-canvas-empty"><span>⌘</span><b>Your command starts here</b><p>Add a trigger from the Node Library, then connect it to actions. Select a node to configure it.</p></div>')+'</div></div><div class="wb-canvas-help">Pan the workspace · drag a node to arrange your flow</div></div>'+(W.pendingSocket?'<div class="wb-connect-banner">Choose a compatible '+(W.pendingSocket.direction==='out'?'input':'output')+' socket to finish this connection. <button type="button" data-wb-cancel-connect>Cancel</button></div>':'')+'</section><div class="wb-pane-splitter" data-wb-resize role="separator" aria-orientation="horizontal" aria-label="Resize workspace and node library" tabindex="0"><span></span></div>'+libraryMarkup()+'</div>'+(W.testResult?'<section class="wb-test-result"><b>Latest safe test</b><pre>'+esc(JSON.stringify(W.testResult,null,2))+'</pre></section>':'')+(W.configNodeId?configDialogMarkup():'')+'</main>';
-}function updateZoom(){
+}function applyPaneSplit(){
+ const canvas=document.querySelector('.wb-canvas-section'),library=document.querySelector('.wb-library-panel');
+ if(!canvas||!library)return;
+ const fraction=Math.min(.72,Math.max(.28,Number(W.workspaceFraction)||.56));
+ canvas.style.flex=fraction+' 1 0px';
+ library.style.flex=(1-fraction)+' 1 0px';
+}
+function updateZoom(){
  const frame=document.getElementById('wb-world-frame'),world=document.getElementById('wb-world'),label=document.getElementById('wb-zoom-label');
  if(frame){frame.style.width=(2400*W.zoom)+'px';frame.style.height=(1800*W.zoom)+'px'}
  if(world)world.style.transform='scale('+W.zoom+')';

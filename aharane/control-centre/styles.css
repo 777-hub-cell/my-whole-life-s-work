@@ -632,3 +632,5 @@ body.aharane-workspace-open .app{height:100dvh;min-height:100dvh;overflow:hidden
  .wb-command-screen .wb-account-state{font-size:9px}
  .wb-command-screen .wb-native-project-row{gap:5px}
 }
+
+.wb-command-screen .wb-native-more-menu{position:absolute;top:calc(100% + 6px);right:0;z-index:30;min-width:160px;padding:5px;border:1px solid var(--line);border-radius:12px;background:var(--surf);box-shadow:0 10px 30px #0008}

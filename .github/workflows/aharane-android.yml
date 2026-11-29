@@ -22,7 +22,7 @@ permissions:
 concurrency:
   # Only the newest verification run for this branch should consume Android runners.
   group: aharane-android-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   signing-availability:
@@ -61,10 +61,20 @@ jobs:
           cache-dependency-path: aharane/package.json
       - name: Install server dependencies
         working-directory: aharane
-        run: npm install --no-audit --no-fund
+        run: npm ci --no-audit --no-fund
       - name: Validate reviewed dependency lockfile
         working-directory: aharane
         run: node scripts/validate-dependency-lock.mjs
+      - name: Record catalogue release metadata
+        working-directory: aharane
+        run: |
+          node --input-type=module -e 'import {getLibraryCatalogue} from "./src/library-catalogue.js"; const result={}; for(const account of ["private","public"]){const c=getLibraryCatalogue(account),p=JSON.parse(c.payload);result[account]={version:c.catalogueVersion,schemaVersion:c.schemaVersion,engines:p.assets.filter(a=>a.kind==="engine").length,nodes:p.assets.filter(a=>a.kind==="node").length}} console.log(JSON.stringify(result,null,2))' > library-verification.json
+      - name: Upload catalogue verification metadata
+        uses: actions/upload-artifact@v4
+        with:
+          name: aharane-library-verification
+          path: aharane/library-verification.json
+          if-no-files-found: error
       - name: Preserve resolved dependency lockfile for review
         uses: actions/upload-artifact@v4
         with:

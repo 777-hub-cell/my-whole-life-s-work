@@ -57,6 +57,12 @@ class LibraryAndUpdatesTest {
         checkNotNull(bitmap) { "Emulator screenshot unavailable." }
         File(directory, name + ".png").outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
         bitmap.recycle()
+        instrumentation.uiAutomation.executeShellCommand(
+            "mkdir -p /sdcard/Download/aharane-test-evidence && cp -R " +
+                directory.absolutePath + "/. /sdcard/Download/aharane-test-evidence/"
+        ).use { descriptor ->
+            android.os.ParcelFileDescriptor.AutoCloseInputStream(descriptor).use { it.readBytes() }
+        }
     }
 
     @Test fun cacheSurvivesRepositoryRecreationAndRejectsTamperedRefreshWithoutErasingIt() = runBlocking {

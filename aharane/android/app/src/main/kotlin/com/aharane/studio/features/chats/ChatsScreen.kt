@@ -22,6 +22,7 @@ import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Public
 import androidx.compose.material.icons.outlined.Archive
 import androidx.compose.material.icons.outlined.MoreVert
+import androidx.compose.material.icons.outlined.Search
 
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -293,7 +294,7 @@ fun ChatsScreen(
                 Spacer(Modifier.height(12.dp))
             } else {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) { StudioPageTitle("Chat", compact = true) }
+                    Column(Modifier.weight(1f)) { StudioPageTitle("Chats", compact = true) }
                     ChatHeaderButton(
                         icon = switchIcon,
                         description = if (account == ChatAccount.PRIVATE) "Switch to Public WhatsApp" else "Switch to Private WhatsApp"
@@ -303,29 +304,63 @@ fun ChatsScreen(
                         )
                     }
                 }
-                Text(
-                    "${account.label} account · ${accountConversations.size} conversations",
-                    color = StudioPalette.Muted,
-                    fontSize = 13.sp,
-                    lineHeight = 18.sp,
-                    modifier = Modifier.padding(top = 6.dp, bottom = 12.dp)
-                )
+                Row(
+                    Modifier.fillMaxWidth().padding(top = 7.dp, bottom = 13.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        "${accountDisplayName.ifBlank { account.label }} · ${accountConversations.size} conversations",
+                        color = StudioPalette.Muted,
+                        fontSize = 12.5.sp,
+                        lineHeight = 17.sp,
+                        modifier = Modifier.weight(1f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Row(
+                        Modifier.clip(RoundedCornerShape(20.dp))
+                            .background(if (accountConnected) StudioPalette.Soft else StudioPalette.Surface)
+                            .border(1.dp, StudioPalette.Line, RoundedCornerShape(20.dp))
+                            .padding(horizontal = 9.dp, vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        Box(
+                            Modifier.size(6.dp).clip(CircleShape)
+                                .background(if (accountConnected) StudioPalette.Accent else StudioPalette.Muted)
+                        )
+                        Text(
+                            if (accountConnected) "Linked" else "Not linked",
+                            color = StudioPalette.Muted,
+                            fontSize = 10.5.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                }
             }
         }
         item {
             Row(
-                Modifier.fillMaxWidth().clip(RoundedCornerShape(11.dp))
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(15.dp))
                     .background(StudioPalette.Surface)
-                    .border(1.dp, StudioPalette.Line, RoundedCornerShape(11.dp))
-                    .padding(start = 12.dp, end = 5.dp),
+                    .border(1.dp, StudioPalette.Line, RoundedCornerShape(15.dp))
+                    .padding(start = 13.dp, end = 5.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
+                Icon(
+                    Icons.Outlined.Search,
+                    contentDescription = null,
+                    tint = StudioPalette.Muted,
+                    modifier = Modifier.size(19.dp)
+                )
                 BasicTextField(
                     value = query,
                     onValueChange = { query = it },
                     singleLine = true,
-                    textStyle = androidx.compose.ui.text.TextStyle(color = StudioPalette.Ink, fontSize = 13.sp),
-                    modifier = Modifier.weight(1f).padding(vertical = 12.dp),
+                    textStyle = androidx.compose.ui.text.TextStyle(color = StudioPalette.Ink, fontSize = 13.5.sp),
+                    modifier = Modifier.weight(1f).padding(start = 9.dp, top = 13.dp, bottom = 13.dp)
+                        .testTag("chats-search-input"),
                     decorationBox = { inner ->
                         Box {
                             if (query.isBlank()) {
@@ -339,6 +374,14 @@ fun ChatsScreen(
                         }
                     }
                 )
+                if (query.isNotBlank()) {
+                    Box(
+                        Modifier.size(32.dp).clip(CircleShape).clickable { query = "" },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(Icons.Outlined.Close, contentDescription = "Clear chat search", tint = StudioPalette.Muted, modifier = Modifier.size(17.dp))
+                    }
+                }
                 if (fromMillis > 0L || toMillis > 0L) {
                     Text(
                         SimpleDateFormat("d MMM", Locale.getDefault()).format(Date(fromMillis)),
@@ -583,6 +626,26 @@ fun ChatsScreen(
             }
         }
         if (visibleChats.isNotEmpty()) {
+            item {
+                Row(
+                    Modifier.fillMaxWidth().padding(start = 2.dp, top = 5.dp, bottom = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        if (filter == ChatFilter.ARCHIVED) "ARCHIVED CHATS" else "RECENT CHATS",
+                        color = StudioPalette.Muted,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Spacer(Modifier.weight(1f))
+                    Text(
+                        visibleChats.size.toString(),
+                        color = StudioPalette.Muted,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+            }
             itemsIndexed(
                 items = visibleChats,
                 key = { _, chat -> chat.key.account.apiValue + ":" + chat.key.jid }
@@ -696,9 +759,8 @@ private fun ChatListRow(
     onLongClick: () -> Unit
 ) {
     val rowScale = LocalStudioRowScale.current
-    // WhatsApp-style inbox: show each contact or group picture in the chat list.
-    // Conversation message rows intentionally do not repeat the contact avatar.
-    val showProfileAvatar = true
+    // Respect the saved appearance preference and avoid loading hidden profile pictures.
+    val showProfileAvatar = showAvatar
     val profilePicture by produceState<ImageBitmap?>(
         initialValue = null, chat.key, connected, showProfileAvatar
     ) {
@@ -715,32 +777,56 @@ private fun ChatListRow(
                     BitmapFactory.decodeByteArray(data, 0, data.size)?.asImageBitmap()
                 }
             }
+        } else {
+            value = null
+        }
+    }
+    val previewText = chat.lastMessagePreview.ifBlank {
+        when (chat.lastMessageType) {
+            com.aharane.studio.core.model.MessageKind.IMAGE -> "Photo"
+            com.aharane.studio.core.model.MessageKind.VIDEO -> "Video"
+            com.aharane.studio.core.model.MessageKind.AUDIO -> "Audio message"
+            com.aharane.studio.core.model.MessageKind.STICKER -> "Sticker"
+            com.aharane.studio.core.model.MessageKind.DOCUMENT -> "Document"
+            com.aharane.studio.core.model.MessageKind.CONTACT -> "Contact"
+            com.aharane.studio.core.model.MessageKind.LOCATION -> "Location"
+            com.aharane.studio.core.model.MessageKind.POLL -> "Poll"
+            com.aharane.studio.core.model.MessageKind.REACTION -> "Reaction"
+            com.aharane.studio.core.model.MessageKind.RESPONSE -> "Message"
+            com.aharane.studio.core.model.MessageKind.UNSUPPORTED -> "Unsupported message"
+            com.aharane.studio.core.model.MessageKind.TEXT -> "No messages yet"
         }
     }
 
     Row(
-        Modifier.fillMaxWidth().heightIn(min = 66.dp * rowScale)
+        Modifier.fillMaxWidth()
+            .heightIn(min = 76.dp * rowScale)
             .background(if (selected) StudioPalette.Accent.copy(alpha = 0.09f) else StudioPalette.Surface)
             .combinedClickable(
                 onClick = onClick,
                 onLongClick = onLongClick
             )
-            .padding(horizontal = 13.dp, vertical = 10.dp * rowScale),
+            .padding(horizontal = 12.dp, vertical = 9.dp * rowScale),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(11.dp)
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         if (selectionMode) {
             Box(
-                Modifier.size(40.dp).clip(CircleShape)
+                Modifier.size(44.dp).clip(CircleShape)
                     .background(if (selected) StudioPalette.Accent else StudioPalette.Soft)
                     .border(1.dp, if (selected) StudioPalette.Accent else StudioPalette.Line, CircleShape),
                 contentAlignment = Alignment.Center
             ) {
-                if (selected) Text("✓", color = Color.White, fontSize = 19.sp, fontWeight = FontWeight.Bold)
+                if (selected) {
+                    Text("✓", color = Color.White, fontSize = 19.sp, fontWeight = FontWeight.Bold)
+                }
             }
         } else if (showProfileAvatar) {
             Box(
-                Modifier.size(40.dp).clip(CircleShape).background(StudioPalette.Soft),
+                Modifier.size(48.dp).clip(CircleShape)
+                    .background(StudioPalette.Soft)
+                    .border(1.dp, StudioPalette.Line, CircleShape)
+                    .testTag("chat-avatar"),
                 contentAlignment = Alignment.Center
             ) {
                 if (profilePicture != null) {
@@ -751,23 +837,28 @@ private fun ChatListRow(
                         modifier = Modifier.fillMaxSize().clip(CircleShape)
                     )
                 } else {
-                    Text(chat.title.trim().take(1).uppercase().ifBlank { "?" }, color = StudioPalette.Accent, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                    Text(
+                        chat.title.trim().take(1).uppercase().ifBlank { "?" },
+                        color = StudioPalette.Accent,
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.Bold
+                    )
                 }
             }
         }
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(
                 chat.title,
                 color = StudioPalette.Ink,
-                fontSize = 14.sp,
-                lineHeight = 18.sp,
-                fontWeight = FontWeight.SemiBold,
+                fontSize = 14.5.sp,
+                lineHeight = 19.sp,
+                fontWeight = if (chat.unreadCount > 0) FontWeight.Bold else FontWeight.SemiBold,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
             if (showPreview) {
                 Text(
-                    chat.lastMessagePreview,
+                    if (chat.lastMessageFromMe) "You: $previewText" else previewText,
                     color = StudioPalette.Muted,
                     fontSize = 12.5.sp,
                     lineHeight = 17.sp,
@@ -776,34 +867,50 @@ private fun ChatListRow(
                 )
             }
         }
-        Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                if (chat.isPinned) Text("Pinned", color = StudioPalette.Muted, fontSize = 9.sp, fontWeight = FontWeight.SemiBold)
-                if (chat.isMuted) Text("Muted", color = StudioPalette.Muted, fontSize = 9.sp, fontWeight = FontWeight.SemiBold)
-                if (showTimestamp) {
+        Column(
+            horizontalAlignment = Alignment.End,
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            if (showTimestamp) {
+                Text(
+                    relativeTime(chat.lastMessageAtMillis),
+                    color = if (chat.unreadCount > 0) StudioPalette.Accent else StudioPalette.Muted,
+                    fontSize = 10.5.sp,
+                    fontWeight = if (chat.unreadCount > 0) FontWeight.SemiBold else FontWeight.Normal,
+                    maxLines = 1
+                )
+            }
+            if (chat.unreadCount > 0) {
+                Box(
+                    Modifier.defaultMinSize(minWidth = 20.dp, minHeight = 20.dp)
+                        .clip(CircleShape)
+                        .background(StudioPalette.Accent)
+                        .padding(horizontal = 6.dp, vertical = 3.dp),
+                    contentAlignment = Alignment.Center
+                ) {
                     Text(
-                        relativeTime(chat.lastMessageAtMillis),
-                        color = StudioPalette.Muted,
-                        fontSize = 10.5.sp,
-                        maxLines = 1
+                        chat.unreadCount.coerceAtMost(99).toString(),
+                        color = Color.White,
+                        fontSize = 10.sp,
+                        lineHeight = 12.sp,
+                        fontWeight = FontWeight.Bold
                     )
                 }
             }
-            if (chat.unreadCount > 0) {
+            if (chat.isPinned || chat.isMuted) {
                 Text(
-                    chat.unreadCount.coerceAtMost(99).toString(),
-                    color = Color.White,
-                    fontSize = 10.sp,
-                    lineHeight = 13.sp,
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier.clip(RoundedCornerShape(20.dp))
-                        .background(StudioPalette.Accent)
-                        .padding(horizontal = 6.dp, vertical = 2.dp)
+                    listOfNotNull(
+                        if (chat.isPinned) "PIN" else null,
+                        if (chat.isMuted) "MUTED" else null
+                    ).joinToString(" · "),
+                    color = StudioPalette.Muted,
+                    fontSize = 8.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1
                 )
             }
         }
     }
-
 }
 
 private fun relativeTime(timestamp: Long): String {

@@ -39,7 +39,7 @@ jobs:
           node-version: "24"
       - name: Install Aharane dependencies
         working-directory: aharane
-        run: npm install --no-package-lock
+        run: npm ci --no-audit --no-fund
       - name: Validate source and run project tests
         working-directory: aharane
         run: npm run check

@@ -280,6 +280,27 @@ def main():
         tap_label("Visual command builder")
         capture("01f-home-visual-command-builder.png", 2)
         assert_visible_texts(["Command builder", "WORKSPACE", "NODE LIBRARY", "Search nodes", "Save", "Command trigger", "Reply to message"])
+
+        # Capture the redesigned native Chats experience in the same debug-only
+        # preview run. This avoids stopping after the builder and gives real
+        # emulator evidence for the inbox and an individual conversation.
+        if os.environ.get("AHARANE_CHAT_PREVIEW") == "1":
+            back()  # Return from the full-screen builder to Home.
+            tap_label("Chats")
+            assert_visible_texts(["Chats", "Mira"])
+            capture("02-chats.png")
+            tap_label("Mira")
+            assert_visible_texts(["Mira"])
+            capture("02a-conversation.png", 2)
+            if tap_label("Browse conversation media", content_desc=True, required=False):
+                capture("02b-conversation-media-gallery.png", 1)
+                tap_label("Close media gallery", content_desc=True, required=False)
+            if tap_label("Search in conversation", content_desc=True, required=False):
+                capture("02c-conversation-search.png", 1)
+                back()  # Close the in-conversation search field.
+            back()  # Return to the Chats inbox.
+            capture("02d-chats-return.png", 0.5)
+
         index = {
             "file": "index.json",
             "device": DEVICE_INFO.get("model", "Android emulator"),
@@ -289,7 +310,7 @@ def main():
             "screens": SCREEN_INDEX.copy(),
         }
         (OUT / "index.json").write_text(json.dumps(index, indent=2), encoding="utf-8")
-        print("Captured the native Aharane command builder screen.")
+        print("Captured native Aharane preview screens, including Chats and conversation UI.")
         return
     # The header's Preview status badge is not interactive. Open the Private
     # account's Preview action (the second visible Preview label).

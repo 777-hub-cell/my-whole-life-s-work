@@ -4,6 +4,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onAllNodesWithText
@@ -229,9 +230,17 @@ class VisualCommandBuilderScreenTest {
         assertEquals("Category chips must share a horizontal row", allCategory.center.y, starterCategory.center.y, 2f)
         assertTrue("Category chips must advance horizontally", starterCategory.left > allCategory.left)
 
-        val firstNode = compose.onNodeWithTag("add-node-trigger.command").fetchSemanticsNode().boundsInRoot
-        val secondNode = compose.onNodeWithTag("add-node-message.replyText").fetchSemanticsNode().boundsInRoot
+        // Bounds clipped to a short viewport can make two offscreen items share
+        // the same edge. Compare layout bounds, then prove both rows are reachable.
+        val firstNode = compose.onNodeWithTag("add-node-trigger.command").getUnclippedBoundsInRoot()
+        val secondNode = compose.onNodeWithTag("add-node-message.replyText").getUnclippedBoundsInRoot()
         assertTrue("Nodes within a category must be listed vertically", secondNode.top > firstNode.top)
+        compose.onNodeWithTag("visual-command-node-library")
+            .performScrollToNode(hasTestTag("add-node-trigger.command"))
+        compose.onNodeWithTag("add-node-trigger.command").assertIsDisplayed()
+        compose.onNodeWithTag("visual-command-node-library")
+            .performScrollToNode(hasTestTag("add-node-message.replyText"))
+        compose.onNodeWithTag("add-node-message.replyText").assertIsDisplayed()
     }
 
     @Test

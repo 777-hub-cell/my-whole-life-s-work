@@ -563,3 +563,10 @@ body.aharane-workspace-open .app{height:100dvh;min-height:100dvh;overflow:hidden
 @media(prefers-reduced-motion:reduce){
  .wb-command-screen .wb-node-card,.wb-command-screen .wb-action,.wb-command-screen .wb-lib-node{transition:none!important}
 }
+
+.wb-command-screen .wb-native-back{
+ display:grid;place-items:center;flex:0 0 36px;width:36px;height:36px;padding:0;
+ border:1px solid var(--line);border-radius:11px;background:var(--surf);color:var(--ink);
+ font:400 24px/1 var(--body)
+}
+.wb-command-screen .wb-native-back:active{transform:scale(.96)}

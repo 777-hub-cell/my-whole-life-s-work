@@ -545,50 +545,6 @@ fun ConversationScreen(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
-                Row(
-                    Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp)
-                ) {
-                    Box(
-                        Modifier.clip(RoundedCornerShape(999.dp))
-                            .background(StudioPalette.Soft)
-                            .padding(horizontal = 7.dp, vertical = 3.dp)
-                    ) {
-                        Text(
-                            conversation.key.account.label.uppercase(),
-                            color = StudioPalette.Accent,
-                            fontSize = 9.sp,
-                            fontWeight = FontWeight.Bold,
-                            letterSpacing = 0.55.sp,
-                            modifier = Modifier.testTag("conversation-account-badge")
-                        )
-                    }
-                    Text("·", color = StudioPalette.Muted, fontSize = 11.sp)
-                    Text(
-                        if (conversation.isGroup) "Group" else "Direct",
-                        color = StudioPalette.Muted,
-                        fontSize = 10.5.sp,
-                        lineHeight = 14.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f)
-                    )
-                    Text("·", color = StudioPalette.Muted, fontSize = 11.sp)
-                    Box(
-                        Modifier.size(6.dp).clip(CircleShape)
-                            .background(if (connected) StudioPalette.Accent else StudioPalette.Muted)
-                    )
-                    Text(
-                        if (connected) "Connected" else "Offline",
-                        color = if (connected) StudioPalette.Accent else StudioPalette.Muted,
-                        fontSize = 10.sp,
-                        lineHeight = 14.sp,
-                        maxLines = 1,
-                        softWrap = false,
-                        modifier = Modifier.testTag("conversation-session-status")
-                    )
-                }
             }
             ConversationTool(
                 Icons.Outlined.Image,

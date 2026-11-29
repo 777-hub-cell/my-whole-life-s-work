@@ -14,6 +14,11 @@ const trustedTypes = new Set(manifest.trustedNodeTypes)
 if (manifest.schemaVersion !== 1 || trustedTypes.size !== manifest.trustedNodeTypes.length ||
     manifest.trustedNodeTypes.some(type => !builtins.some(node => node.type === type))) throw new Error('Invalid reviewed Library publication.')
 const trustedHandlers = new Set(manifest.trustedNodeTypes.map(type => (CONVERSION_OPERATIONS.includes(type) ? 'conversion:' : 'workflow:') + type))
+const trustedPorts = new Map(builtins.map(node => [node.type, {
+  inputs: node.ports.inputs.map(port => ({ id: port.id, label: port.label, type: port.type, required: port.required === true })),
+  outputs: node.ports.outputs.map(port => ({ id: port.id, label: port.label, type: port.type, required: port.required === true })),
+}]))
+const samePorts = (left, right) => JSON.stringify(left.map(port => ({ id: port.id, label: port.label, type: port.type, required: port.required }))) === JSON.stringify(right)
 const BASE = ['id', 'kind', 'name', 'description', 'category', 'version', 'schemaVersion', 'minimumAppVersion', 'accountScopes', 'capabilities', 'deprecated']
 const ID = /^[A-Za-z][A-Za-z0-9._:-]{0,119}$/
 const SEMVER = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/
@@ -63,7 +68,7 @@ export function validateCatalogueAssets(assets) {
         new Set(asset.accountScopes).size !== asset.accountScopes.length || asset.accountScopes.some(scope => !['public', 'private'].includes(scope))) fail('invalid account scope')
     if (!Array.isArray(asset.capabilities) || asset.capabilities.length > 32 || asset.capabilities.some(capability => typeof capability !== 'string' || !ID.test(capability))) fail('invalid capabilities')
     if (asset.kind === 'engine') {
-      if (!Array.isArray(asset.operations) || !asset.operations.length || asset.operations.length > 100) fail('invalid Engine operations')
+      if (!['aharane.conversion', 'aharane.workflow'].includes(asset.id) || !Array.isArray(asset.operations) || !asset.operations.length || asset.operations.length > 100) fail('invalid Engine operations')
       const operations = new Map()
       for (const operation of asset.operations) {
         exact(operation, ['id', 'handlerId', 'inputs', 'outputs'])
@@ -71,6 +76,9 @@ export function validateCatalogueAssets(assets) {
         if (operations.has(operation.id) || !trustedHandlers.has(operation.handlerId) ||
             operation.handlerId !== (CONVERSION_OPERATIONS.includes(operation.id) ? 'conversion:' : 'workflow:') + operation.id) fail('unknown trusted handler')
         ports(operation.inputs); ports(operation.outputs)
+        const contract = trustedPorts.get(operation.id)
+        const expectedEngine = CONVERSION_OPERATIONS.includes(operation.id) ? 'aharane.conversion' : 'aharane.workflow'
+        if (asset.id !== expectedEngine || !contract || !samePorts(operation.inputs, contract.inputs) || !samePorts(operation.outputs, contract.outputs)) fail('operation does not match its trusted port contract')
         operations.set(operation.id, operation)
       }
       engines.set(asset.id, { asset, operations })
@@ -83,8 +91,8 @@ export function validateCatalogueAssets(assets) {
   }
   for (const asset of assets.filter(asset => asset.kind === 'node')) {
     const engine = engines.get(asset.engineId), operation = engine?.operations.get(asset.operationId)
-    if (!operation || JSON.stringify(operation.inputs) !== JSON.stringify(asset.ports.inputs) ||
-        JSON.stringify(operation.outputs) !== JSON.stringify(asset.ports.outputs) ||
+    if (!operation || !samePorts(asset.ports.inputs, trustedPorts.get(asset.operationId).inputs) ||
+        !samePorts(asset.ports.outputs, trustedPorts.get(asset.operationId).outputs) ||
         asset.accountScopes.some(scope => !engine.asset.accountScopes.includes(scope))) fail('missing/incompatible Engine operation')
   }
   return assets
@@ -156,7 +164,7 @@ function makeAssets(account) {
   }).filter(node => !account || node.accountScopes.includes(account))
   // Keep Engine operations visible only where at least one included node uses them.
   for (const engine of engines) engine.operations = engine.operations.filter(operation => nodes.some(node => node.engineId === engine.id && node.operationId === operation.id))
-  return validateCatalogueAssets([...engines.filter(engine => engine.operations.length), ...nodes].sort((a, b) => a.id.localeCompare(b.id)))
+  return validateCatalogueAssets([...engines.filter(engine => engine.operations.length), ...nodes].sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
 }
 const snapshots = new Map()
 export function getLibraryCatalogue(account) {
@@ -170,6 +178,7 @@ export function getLibraryCatalogue(account) {
   return snapshots.get(key)
 }
 export function libraryCatalogueResponse({ account, ifNoneMatch, session, library = WHATSAPP_LIBRARY } = {}) {
+  if (account != null && account !== '' && !['private', 'public'].includes(account)) return { status: 400, headers: { 'Cache-Control': 'no-store' }, body: { ok: false, error: 'Account must be private or public.' } }
   try {
     const catalogue = getLibraryCatalogue(account)
     const availability = getLibraryAvailability({ account: account || 'public', session, library })
@@ -178,6 +187,6 @@ export function libraryCatalogueResponse({ account, ifNoneMatch, session, librar
     if (typeof ifNoneMatch === 'string' && ifNoneMatch.split(',').map(value => value.trim()).includes(etag)) return { status: 304, headers, body: null }
     return { status: 200, headers, body: { ok: true, catalogue, availability } }
   } catch {
-    return { status: 400, headers: { 'Cache-Control': 'no-store' }, body: { ok: false, error: 'Account must be private or public.' } }
+    return { status: 500, headers: { 'Cache-Control': 'no-store' }, body: { ok: false, error: 'The reviewed Library catalogue is unavailable.' } }
   }
 }

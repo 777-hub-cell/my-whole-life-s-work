@@ -112,3 +112,12 @@ test('conditional response ETag changes when capability state changes', () => {
   assert.notEqual(fresh.headers.ETag, old.headers.ETag)
   assert.equal(fresh.body.catalogue.sha256, old.body.catalogue.sha256)
 })
+
+test('matching a forged node and operation cannot change a trusted handler contract', () => {
+  const assets = clone(), node = assets.find(asset => asset.id === 'node:value.toNumber')
+  const engine = assets.find(asset => asset.id === node.engineId)
+  const operation = engine.operations.find(operation => operation.id === node.operationId)
+  node.ports.inputs[0].type = 'number'
+  operation.inputs[0].type = 'number'
+  assert.throws(() => validateCatalogueAssets(assets), /trusted port contract/)
+})

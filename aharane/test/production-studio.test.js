@@ -619,6 +619,7 @@ test('web Command Builder nodes match native Studio cards, sockets and dark pale
  
 test('native-style Builder retains web Home navigation and labels the node library clearly', async () => {
   const workspace = await read('../control-centre/web-workspace.js')
+  const css = await read('../control-centre/styles.css')
   assert.ok(workspace.includes('class="wb-native-back" data-wb-back'))
   assert.ok(workspace.includes('<small>NODE LIBRARY</small><h2>Available nodes</h2>'))
   assert.ok(css.includes('.wb-command-screen .wb-native-back'))

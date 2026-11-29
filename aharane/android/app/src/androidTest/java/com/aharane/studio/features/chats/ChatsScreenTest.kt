@@ -53,6 +53,8 @@ class ChatsScreenTest {
 
         compose.onNodeWithText("Private contact").assertIsDisplayed()
         compose.onAllNodesWithText("Public contact").assertCountEquals(0)
+        compose.onAllNodesWithText("Linked").assertCountEquals(0)
+        compose.onAllNodesWithText("Not linked").assertCountEquals(0)
         compose.onNodeWithContentDescription("Switch to Public WhatsApp").performClick()
         compose.waitForIdle()
         compose.onNodeWithText("Public contact").assertIsDisplayed()

@@ -440,15 +440,15 @@ fun ConversationScreen(
         Modifier.fillMaxSize().background(StudioPalette.Background).navigationBarsPadding().imePadding()
     ) {
         Row(
-            Modifier.fillMaxWidth().height(72.dp)
+            Modifier.fillMaxWidth().heightIn(min = 68.dp)
                 .background(StudioPalette.Surface)
                 .border(width = 0.5.dp, color = StudioPalette.Line)
-                .padding(horizontal = 3.dp),
+                .padding(horizontal = 7.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             ConversationTool(Icons.Outlined.ArrowBack, "Back to chats", onClick = onBack)
             Box(
-                Modifier.padding(start = 2.dp, end = 10.dp).size(46.dp)
+                Modifier.padding(start = 2.dp, end = 9.dp).size(44.dp)
                     .clip(CircleShape)
                     .background(StudioPalette.Soft)
                     .border(1.25.dp, StudioPalette.Accent.copy(alpha = 0.34f), CircleShape),
@@ -506,6 +506,19 @@ fun ConversationScreen(
                         lineHeight = 14.sp,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
+                    )
+                    Text("·", color = StudioPalette.Muted, fontSize = 11.sp)
+                    Box(
+                        Modifier.size(6.dp).clip(CircleShape)
+                            .background(if (connected) StudioPalette.Accent else StudioPalette.Muted)
+                    )
+                    Text(
+                        if (connected) "Connected" else "Offline",
+                        color = if (connected) StudioPalette.Accent else StudioPalette.Muted,
+                        fontSize = 10.sp,
+                        lineHeight = 14.sp,
+                        maxLines = 1,
+                        modifier = Modifier.testTag("conversation-session-status")
                     )
                 }
             }

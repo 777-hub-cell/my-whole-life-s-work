@@ -308,7 +308,7 @@ fun VisualCommandBuilderScreen(
     var pendingSocket by remember { mutableStateOf<ActiveSocket?>(null) }
     var category by remember { mutableStateOf("All") }
     var search by remember { mutableStateOf("") }
-    var workspaceFraction by remember { mutableFloatStateOf(0.46f) }
+    var workspaceFraction by remember { mutableFloatStateOf(0.62f) }
     var zoom by remember(previewMode) { mutableFloatStateOf(if (previewMode) 0.58f else 1f) }
     var workspaceViewportSize by remember { mutableStateOf(IntSize.Zero) }
     var pendingZoomScroll by remember { mutableStateOf<Offset?>(null) }
@@ -1155,7 +1155,7 @@ fun VisualCommandBuilderScreen(
             Modifier.fillMaxWidth().height(10.dp).pointerInput(Unit) {
                 detectDragGestures { change, drag ->
                     change.consume()
-                    workspaceFraction = (workspaceFraction + drag.y / 700f).coerceIn(0.28f, 0.72f)
+                    workspaceFraction = (workspaceFraction + drag.y / 700f).coerceIn(0.40f, 0.82f)
                 }
             },
             contentAlignment = Alignment.Center

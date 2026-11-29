@@ -593,7 +593,7 @@ fun ConversationScreen(
                             modifier = Modifier.fillMaxWidth().heightIn(min = 44.dp)
                                 .testTag("poll-add-option")
                         ) {
-                            Text("+ Add option", color = StudioPalette.Accent, fontWeight = FontWeight.SemiBold)
+                            Text("Add option", color = StudioPalette.Accent, fontWeight = FontWeight.SemiBold)
                         }
                     }
                 }

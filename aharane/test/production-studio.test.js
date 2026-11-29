@@ -577,6 +577,7 @@ test('the web API proxy exposes the authenticated Builder, Engine, chat and upda
   const proxy = await read('../control-centre/api/aharane/[...path].js')
   assert.ok(proxy.includes("const UPSTREAM_SESSION_COOKIE = 'aharane_admin_session'"))
   assert.ok(proxy.includes("headers.Cookie = UPSTREAM_SESSION_COOKIE"))
+  assert.ok(proxy.includes("Origin: url.origin"), 'Mutating upstream requests must satisfy the Aharane same-origin check after Vercel validation.')
   assert.ok(proxy.includes("route === 'auth/status'"))
   assert.ok(proxy.includes("route === 'auth/change-password'"))
   assert.ok(proxy.includes("parts[0] === 'visual-commands'"))

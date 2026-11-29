@@ -186,6 +186,7 @@ async function upstreamRequest(path, session, body, method = 'GET', search = '')
   const { url, clientId, clientSecret } = getUpstream()
   const headers = {
     Accept: 'application/json',
+    Origin: url.origin,
     'ngrok-skip-browser-warning': '1',
   }
   if (session?.kind === 'password') {

@@ -950,10 +950,15 @@ fun ConversationScreen(
                 Box(Modifier.width(3.dp).height(34.dp).clip(RoundedCornerShape(2.dp)).background(StudioPalette.Accent))
                 Column(Modifier.weight(1f).padding(start = 9.dp)) {
                     Text(
-                        if (replyTo!!.direction == MessageDirection.OUTGOING) "You" else conversation.title,
+                        when {
+                            replyTo!!.direction == MessageDirection.OUTGOING -> "You"
+                            conversation.isGroup -> replyTo!!.senderName?.takeIf { it.isNotBlank() } ?: conversation.title
+                            else -> conversation.title
+                        },
                         color = StudioPalette.Accent,
                         fontSize = 11.5.sp,
-                        fontWeight = FontWeight.SemiBold
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.testTag("reply-preview-author")
                     )
                     Text(
                         replyTo!!.text.ifBlank { messageAttachmentLabel(replyTo!!.kind) },

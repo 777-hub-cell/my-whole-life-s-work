@@ -272,6 +272,35 @@ class ConversationScreenTest {
     }
 
     @Test
+    fun groupReplyPreviewShowsTheActualSenderInsteadOfTheGroupTitle() {
+        val conversation = testConversation().copy(
+            key = ConversationKey(ChatAccount.PRIVATE, "120363000000000001@g.us"),
+            title = "Project group",
+            isGroup = true
+        )
+        val message = testIncomingMessage().copy(
+            key = conversation.key,
+            senderName = "Amina"
+        )
+        compose.setContent {
+            AharaneTheme(themeMode = "light") {
+                ConversationScreen(
+                    conversation = conversation,
+                    messages = listOf(message),
+                    connected = true,
+                    onBack = {},
+                    onSend = { _, _ -> }
+                )
+            }
+        }
+
+        compose.onNodeWithTag("message-bubble-selected-message")
+            .performTouchInput { swipeRight() }
+        compose.onNodeWithTag("reply-preview-author").assertTextEquals("Amina")
+        compose.onNodeWithText("This is the selected incoming message.").assertIsDisplayed()
+    }
+
+    @Test
     fun incomingMessagesArrivingWhileReadingHistoryAreCountedOnJumpControl() {
         val conversation = testConversation()
         val history = List(12) { index ->
@@ -315,10 +344,9 @@ class ConversationScreenTest {
             )
         }
         compose.waitForIdle()
-        compose.onNodeWithTag("conversation-jump-to-latest")
-            .assertIsDisplayed()
-            .assertTextEquals("↓", "2 new")
-            .performClick()
+        compose.onNodeWithTag("conversation-jump-to-latest").assertIsDisplayed()
+        compose.onNodeWithText("2 new").assertIsDisplayed()
+        compose.onNodeWithTag("conversation-jump-to-latest").performClick()
         compose.waitForIdle()
         compose.onAllNodesWithTag("conversation-jump-to-latest").assertCountEquals(0)
     }

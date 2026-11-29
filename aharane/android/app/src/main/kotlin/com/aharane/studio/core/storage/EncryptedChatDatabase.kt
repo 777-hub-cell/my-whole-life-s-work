@@ -4,6 +4,7 @@ import android.content.Context
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import androidx.room.*
+import kotlinx.coroutines.flow.Flow
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 import net.zetetic.database.sqlcipher.SupportOpenHelperFactory
@@ -128,6 +129,18 @@ data class ChatOutgoingMediaRow(
 
 @Dao
 interface ChatDao {
+    @Query("SELECT * FROM chat_conversations WHERE account = :account ORDER BY isPinned DESC, lastMessageAtMillis DESC")
+    fun observeConversations(account: String): Flow<List<ChatConversationRow>>
+
+    @Query("SELECT * FROM chat_messages WHERE account = :account AND jid = :jid ORDER BY timestampMillis ASC")
+    fun observeMessages(account: String, jid: String): Flow<List<ChatMessageRow>>
+
+    @Query("SELECT * FROM chat_outgoing_messages WHERE account = :account AND jid = :jid ORDER BY queuedAtMillis ASC")
+    fun observeOutgoingMessages(account: String, jid: String): Flow<List<ChatOutgoingMessageRow>>
+
+    @Query("SELECT * FROM chat_outgoing_media WHERE account = :account AND jid = :jid ORDER BY queuedAtMillis ASC")
+    fun observeOutgoingMedia(account: String, jid: String): Flow<List<ChatOutgoingMediaRow>>
+
     @Query("SELECT * FROM chat_conversations WHERE account = :account ORDER BY isPinned DESC, lastMessageAtMillis DESC")
     suspend fun conversations(account: String): List<ChatConversationRow>
 

@@ -129,18 +129,24 @@ import java.util.Locale
  * Full-screen native conversation surface. The screen consumes only server-backed
  * summaries/messages supplied by its caller; it never creates sample chat content.
  *
- * The composer remains editable so the user can prepare a draft; sending and
- * server-dependent attachment actions require an available connection.
+ * The composer remains editable so the user can prepare a draft. The caller
+ * enables offline text/media actions only when the protected outbox is available;
+ * live-only operations still require the authenticated connection.
  */
 @Composable
 fun ConversationScreen(
     conversation: ChatSummary,
     messages: List<ChatMessage>,
     connected: Boolean,
+    localHistoryLoaded: Boolean = true,
+    localHistoryError: String = "",
+    syncing: Boolean = false,
+    syncError: String = "",
     onLoadAvatar: suspend (ChatSummary) -> ByteArray? = { null },
     aiReplyAvailable: Boolean = false,
     onGenerateAiReply: suspend (String, String, String, String) -> String = { _, _, _, _ -> "" },
     mediaRequestsAvailable: Boolean = connected,
+    canQueueText: Boolean = connected,
     appearance: ChatAppearance = ChatAppearance(),
     hasOlderMessages: Boolean = false,
     loadingOlderMessages: Boolean = false,
@@ -190,6 +196,7 @@ fun ConversationScreen(
     onDownloadMedia: (ChatMessage) -> Unit = {},
     onOpenLocation: (ChatMessage) -> Unit = {}
 ) {
+    key(conversation.key) {
     var draft by rememberSaveable(conversation.key.jid) { mutableStateOf("") }
     var replyTo by remember { mutableStateOf<ChatMessage?>(null) }
     var searchOpen by rememberSaveable { mutableStateOf(false) }
@@ -423,6 +430,30 @@ fun ConversationScreen(
             }
         }
 
+        val historyNotice = when {
+            localHistoryError.isNotBlank() && visible.isNotEmpty() -> "Saved messages remain available. " + localHistoryError
+            syncError.isNotBlank() -> "Could not sync. " + syncError
+            syncing -> "Syncing messages…"
+            else -> ""
+        }
+        if (historyNotice.isNotBlank()) {
+            Row(
+                Modifier.fillMaxWidth().background(StudioPalette.Surface)
+                    .padding(horizontal = 12.dp, vertical = 6.dp).testTag("conversation-sync-status"),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    historyNotice, color = StudioPalette.Muted, fontSize = 11.sp,
+                    modifier = Modifier.weight(1f)
+                )
+                if (syncError.isNotBlank() && !syncing) {
+                    androidx.compose.material3.TextButton(onClick = onSyncConversation) {
+                        Text("Retry sync", color = StudioPalette.Accent, fontSize = 11.sp)
+                    }
+                }
+            }
+        }
+
         AnimatedVisibility(
             visible = searchOpen,
             enter = fadeIn(tween(if (LocalStudioMotionEnabled.current) 130 else 0)) +
@@ -625,7 +656,12 @@ fun ConversationScreen(
                         .background(StudioPalette.Surface.copy(alpha = 0.94f))
                         .border(1.dp, StudioPalette.Line, RoundedCornerShape(20.dp))
                         .padding(horizontal = 22.dp, vertical = 24.dp)
-                        .testTag("conversation-empty-state"),
+                        .testTag(when {
+                            localHistoryError.isNotBlank() -> "conversation-local-error-state"
+                            !localHistoryLoaded -> "conversation-local-loading-state"
+                            syncing -> "conversation-syncing-state"
+                            else -> "conversation-empty-state"
+                        }),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(9.dp)
                 ) {
@@ -641,14 +677,25 @@ fun ConversationScreen(
                         )
                     }
                     Text(
-                        if (search.isBlank()) "No messages yet" else "No matching messages",
+                        when {
+                            localHistoryError.isNotBlank() -> "Saved messages unavailable"
+                            !localHistoryLoaded -> "Opening saved messages…"
+                            syncing -> "Checking this conversation…"
+                            search.isNotBlank() || selectedSearchDay != null -> "No matching messages"
+                            else -> "No messages yet"
+                        },
                         color = StudioPalette.Ink,
                         fontSize = 16.sp,
                         fontWeight = FontWeight.SemiBold
                     )
                     Text(
-                        if (search.isBlank()) "Messages from this conversation will appear here."
-                        else "Try another word or clear the search.",
+                        when {
+                            localHistoryError.isNotBlank() -> localHistoryError
+                            !localHistoryLoaded -> "Reading this conversation from encrypted storage."
+                            syncing -> "Saved messages are loaded. New messages will appear as they arrive."
+                            search.isNotBlank() || selectedSearchDay != null -> "Try another word or clear the search."
+                            else -> "Messages from this conversation will appear here."
+                        },
                         color = StudioPalette.Muted,
                         fontSize = 13.sp,
                         lineHeight = 19.sp,
@@ -857,18 +904,19 @@ fun ConversationScreen(
                 }
             }
             val hasDraft = draft.isNotBlank()
+            val composerActionAvailable = if (hasDraft) canQueueText else canQueueMedia
             Box(
                 Modifier.size(44.dp).clip(CircleShape)
                     .background(
-                        if ((hasDraft || voiceRecording) && connected) StudioPalette.Accent
+                        if ((hasDraft || voiceRecording) && composerActionAvailable) StudioPalette.Accent
                         else StudioPalette.Background
                     )
                     .border(
                         1.dp,
-                        if ((hasDraft || voiceRecording) && connected) StudioPalette.Accent else StudioPalette.Line,
+                        if ((hasDraft || voiceRecording) && composerActionAvailable) StudioPalette.Accent else StudioPalette.Line,
                         CircleShape
                     )
-                    .clickable(enabled = if (hasDraft) connected else canQueueMedia) {
+                    .clickable(enabled = composerActionAvailable) {
                         if (hasDraft) {
                             val messageText = draft.trim()
                             if (messageText.isNotEmpty()) {
@@ -893,7 +941,7 @@ fun ConversationScreen(
                         voiceRecording -> "Stop and send voice note"
                         else -> "Start voice note"
                     },
-                    tint = if ((hasDraft || voiceRecording) && connected) Color.White else StudioPalette.Muted,
+                    tint = if ((hasDraft || voiceRecording) && composerActionAvailable) Color.White else StudioPalette.Muted,
                     modifier = Modifier.size(19.dp)
                 )
             }
@@ -1357,8 +1405,13 @@ fun ConversationScreen(
                             }
                         )
                         if (pollOptionsDraft.size > 2) {
-                            StudioPaletteAction("Remove") {
-                                pollOptionsDraft = pollOptionsDraft.filterIndexed { optionIndex, _ -> optionIndex != index }
+                            androidx.compose.material3.TextButton(
+                                onClick = {
+                                    pollOptionsDraft = pollOptionsDraft.filterIndexed { optionIndex, _ -> optionIndex != index }
+                                },
+                                modifier = Modifier.heightIn(min = 48.dp).testTag("poll-option-remove-$index")
+                            ) {
+                                Text("Remove", color = StudioPalette.Accent)
                             }
                         }
                     }
@@ -1377,8 +1430,19 @@ fun ConversationScreen(
                 val validOptions = normalizedOptions.size in 2..12 &&
                     normalizedOptions.all(String::isNotBlank) &&
                     normalizedOptions.map { it.lowercase(Locale.ROOT) }.distinct().size == normalizedOptions.size
-                Row(Modifier.fillMaxWidth().testTag("poll-create-actions"), horizontalArrangement = Arrangement.End) {
-                    StudioPaletteAction("Cancel") { pollCreateOpen = false }
+                // Actions in a Row must share its bounded width. The menu-only
+                // StudioPaletteAction fills the entire row and leaves the next
+                // child (Create poll) at zero width, regardless of dialog height.
+                Row(
+                    Modifier.fillMaxWidth().testTag("poll-create-actions"),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    androidx.compose.material3.TextButton(
+                        onClick = { pollCreateOpen = false },
+                        modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("poll-create-cancel")
+                    ) {
+                        Text("Cancel", color = StudioPalette.Accent)
+                    }
                     val canSubmitPoll = connected && pollQuestionDraft.isNotBlank() && validOptions
                     androidx.compose.material3.Button(
                         onClick = {
@@ -1392,7 +1456,7 @@ fun ConversationScreen(
                             pollCreateOpen = false
                         },
                         enabled = canSubmitPoll,
-                        modifier = Modifier.testTag("poll-create-submit"),
+                        modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("poll-create-submit"),
                         shape = RoundedCornerShape(10.dp),
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 9.dp),
                         colors = androidx.compose.material3.ButtonDefaults.buttonColors(
@@ -1441,6 +1505,7 @@ fun ConversationScreen(
                 StudioPaletteAction("Close", onClick = { moreOpen = false })
             }
         }
+    }
     }
 }
 

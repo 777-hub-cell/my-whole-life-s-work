@@ -5,7 +5,7 @@ on:
     branches: [aharane/source-import-20261125, mscc-azure, feat/aharane-kotlin-native-foundation-20261119, audit/aharane-complete-quality-20261123]
     paths: ['aharane/android/**', 'aharane/src/**', 'aharane/test/**', 'aharane/package.json', '.github/workflows/aharane-android.yml']
   push:
-    branches: [mscc-azure, aharane/source-import-20261125, agent/aharane-integrated-release-20261129]
+    branches: [mscc-azure, aharane/source-import-20261125, agent/aharane-integrated-release-20261129, agent/aharane-integrated-candidate-20261129]
     paths: ['aharane/android/**', 'aharane/src/**', 'aharane/test/**', 'aharane/package.json', '.github/workflows/aharane-android.yml']
   workflow_dispatch:
     inputs:
@@ -25,6 +25,26 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  signing-availability:
+    name: Check whether release signing is configured
+    runs-on: ubuntu-24.04
+    outputs:
+      configured: ${{ steps.check.outputs.configured }}
+    steps:
+      - id: check
+        env:
+          KEYSTORE_DATA: ${{ secrets.AHARANE_RELEASE_KEYSTORE_BASE64 }}
+          STORE_PASS: ${{ secrets.AHARANE_RELEASE_STORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.AHARANE_RELEASE_KEY_ALIAS }}
+          KEY_PASS: ${{ secrets.AHARANE_RELEASE_KEY_PASSWORD }}
+        run: |
+          if [ -n "$KEYSTORE_DATA" ] && [ -n "$STORE_PASS" ] && [ -n "$KEY_ALIAS" ] && [ -n "$KEY_PASS" ]; then
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+            echo "Production signing is not configured; the installable debug artifact remains available." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
   server-workflow-tests:
     name: Aharane server logic and workflow tests
     runs-on: ubuntu-24.04
@@ -42,6 +62,16 @@ jobs:
       - name: Install server dependencies
         working-directory: aharane
         run: npm install --no-audit --no-fund
+      - name: Validate reviewed dependency lockfile
+        working-directory: aharane
+        run: node scripts/validate-dependency-lock.mjs
+      - name: Preserve resolved dependency lockfile for review
+        uses: actions/upload-artifact@v4
+        with:
+          name: aharane-resolved-package-lock
+          path: aharane/package-lock.json
+          if-no-files-found: error
+          retention-days: 14
       - name: Validate server source and run all tests
         working-directory: aharane
         run: npm run check
@@ -62,13 +92,13 @@ jobs:
         with:
           packages: ''
       - name: Install stable Android 16 SDK platform and tools
-        run: sdkmanager --install "platforms;android-36" "platform-tools"
+        run: sdkmanager --install "platforms;android-36" "platform-tools" "build-tools;36.0.0"
       - uses: gradle/actions/setup-gradle@v5
         with:
           cache-read-only: false
       - name: Unit tests
         working-directory: aharane/android
-        run: sh ./ci-gradle-retry.sh testDebugUnitTest
+        run: sh ./ci-gradle-retry.sh testDebugUnitTest -PaharaneVersionCode=${GITHUB_RUN_NUMBER}
       - name: Enable KVM for Android instrumentation tests
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -96,7 +126,7 @@ jobs:
           retention-days: 14
       - name: Assemble debug APK
         working-directory: aharane/android
-        run: sh ./ci-gradle-retry.sh assembleDebug
+        run: sh ./ci-gradle-retry.sh assembleDebug -PaharaneVersionCode=${GITHUB_RUN_NUMBER}
       - name: Upload debug APK
         uses: actions/upload-artifact@v4
         with:
@@ -121,13 +151,34 @@ jobs:
         with:
           packages: ''
       - name: Install Android 16 SDK platform and tools
-        run: sdkmanager --install "platforms;android-36" "platform-tools"
+        run: sdkmanager --install "platforms;android-36" "platform-tools" "build-tools;36.0.0"
       - uses: gradle/actions/setup-gradle@v5
         with:
           cache-read-only: false
       - name: Assemble installable debug APK
         working-directory: aharane/android
-        run: sh ./ci-gradle-retry.sh assembleDebug
+        run: sh ./ci-gradle-retry.sh assembleDebug -PaharaneVersionCode=${GITHUB_RUN_NUMBER}
+      - name: Verify exact debug deliverable
+        working-directory: aharane/android
+        run: |
+          set -euo pipefail
+          APK="app/build/outputs/apk/debug/app-debug.apk"
+          test -s "$APK"
+          mkdir -p release-evidence
+          "$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging "$APK" | tee release-evidence/debug-package.txt
+          grep -q "package: name='com.aharane.studio'" release-evidence/debug-package.txt
+          grep -q application-debuggable release-evidence/debug-package.txt
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose --print-certs "$APK" | tee release-evidence/debug-signature.txt
+          unzip -t "$APK" > release-evidence/debug-zip.txt
+          sha256sum "$APK" | tee release-evidence/debug-sha256.txt
+          echo "$GITHUB_SHA" > release-evidence/source-commit.txt
+      - name: Upload debug verification evidence
+        uses: actions/upload-artifact@v4
+        with:
+          name: aharane-debug-verification
+          path: aharane/android/release-evidence/**
+          if-no-files-found: error
+          retention-days: 14
       - name: Upload installable debug APK
         uses: actions/upload-artifact@v4
         with:
@@ -159,7 +210,7 @@ jobs:
       - name: Build production release APK without any signing key
         working-directory: aharane/android
         run: sh ./ci-gradle-retry.sh clean assembleRelease -PaharaneVersionCode=${GITHUB_RUN_NUMBER}
-      - name: Verify release build is installable and not debuggable
+      - name: Verify unsigned release package and non-debuggable status
         working-directory: aharane/android
         run: |
           set -euo pipefail
@@ -197,8 +248,8 @@ jobs:
 
   signed-release:
     name: Sign and verify production Android APK
-    if: github.event_name == 'workflow_dispatch' && inputs.build_signed_release
-    needs: [build]
+    if: needs.signing-availability.outputs.configured == 'true'
+    needs: [signing-availability, build, server-workflow-tests, api26-compatibility, preview-screenshots]
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     env:
@@ -252,6 +303,28 @@ jobs:
           "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose --print-certs "$APK" | tee "$RUNNER_TEMP/aharane-signature.txt"
           unzip -t "$APK" >/dev/null
           sha256sum "$APK"
+      - name: Enable KVM for exact signed APK smoke test
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Install and launch exact signed release
+        uses: reactivecircus/android-emulator-runner@v2.38.0
+        with:
+          api-level: 36
+          target: google_apis
+          arch: x86_64
+          profile: pixel_7
+          disable-animations: true
+          script: bash aharane/android/scripts/smoke_signed_release.sh
+      - name: Upload signed release evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: aharane-signed-release-verification
+          path: signed-release-evidence/**
+          if-no-files-found: warn
+          retention-days: 14
       - name: Upload signed production APK
         uses: actions/upload-artifact@v4
         with:
@@ -296,7 +369,7 @@ jobs:
             mkdir -p screenshots
             python3 aharane/android/scripts/capture_design_preview.py
         env:
-          AHARANE_COMMAND_BUILDER_ONLY: "1"
+          AHARANE_INTEGRATED_PREVIEW: "1"
 
       - name: Upload real app screenshots
         if: always()
@@ -326,7 +399,7 @@ jobs:
         with:
           packages: ''
       - name: Install compile SDK and platform tools
-        run: sdkmanager --install "platforms;android-36" "platform-tools"
+        run: sdkmanager --install "platforms;android-36" "platform-tools" "build-tools;36.0.0"
       - uses: gradle/actions/setup-gradle@v5
         with:
           cache-read-only: false
@@ -344,6 +417,18 @@ jobs:
           profile: pixel_2
           disable-animations: true
           script: bash aharane/android/scripts/run_instrumentation_with_evidence.sh
+
+      - name: Upload API 26 test evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: aharane-instrumentation-evidence-api26
+          path: |
+            aharane/android/poll-diagnostics/**
+            aharane/android/app/build/reports/androidTests/**
+            aharane/android/app/build/outputs/androidTest-results/**
+          if-no-files-found: warn
+          retention-days: 14
 
   web-reference-screenshots:
     name: Capture actual web Studio reference at mobile size

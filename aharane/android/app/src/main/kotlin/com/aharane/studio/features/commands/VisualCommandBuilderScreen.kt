@@ -299,6 +299,7 @@ fun VisualCommandBuilderScreen(
     var library by remember(previewMode) {
         mutableStateOf(if (previewMode) commandBuilderPreviewLibrary() else emptyList())
     }
+    var catalogueVersion by remember(account) { mutableStateOf("") }
     var savedWorkflows by remember { mutableStateOf<List<VisualWorkflow>>(emptyList()) }
     var savedValidation by remember { mutableStateOf<Map<String, VisualWorkflowValidation>>(emptyMap()) }
     var validation by remember { mutableStateOf(VisualWorkflowValidation()) }
@@ -474,16 +475,30 @@ fun VisualCommandBuilderScreen(
         }
         loading = true
         try {
+            val catalogue = try { repository.syncLibrary(account) } catch (failure: Exception) {
+                notice = "Library refresh failed; saved definitions retained. " + failure.message.orEmpty()
+                null
+            }
+            if (catalogue != null) {
+                catalogueVersion = catalogue.version
+                val categories = catalogue.builderCategories()
+                library = (0 until categories.length()).map { VisualNodeCategory.fromJson(categories.getJSONObject(it)) }
+            }
             val response = repository.visualCommands(account)
             val warning = response.optString("storageWarning")
             if (warning.isNotBlank() && warning != "null") notice = warning
             val customRows = response.optJSONArray("customNodes") ?: JSONArray()
             customNodes = (0 until customRows.length()).mapNotNull { customRows.optJSONObject(it) }
             val categories = response.optJSONArray("library") ?: JSONArray()
-            library = buildList {
+            val legacyCategories = buildList {
                 for (index in 0 until categories.length()) {
                     categories.optJSONObject(index)?.let { add(VisualNodeCategory.fromJson(it)) }
                 }
+            }
+            if (catalogueVersion.isBlank()) library = legacyCategories
+            else {
+                val published = library.flatMap { it.nodes }.map { it.type }.toSet()
+                library = library + legacyCategories.map { it.copy(nodes = it.nodes.filter { node -> node.type !in published }) }.filter { it.nodes.isNotEmpty() }
             }
             val rows = response.optJSONArray("workflows") ?: JSONArray()
             val parsed = buildList {
@@ -518,10 +533,18 @@ fun VisualCommandBuilderScreen(
     }
 
     LaunchedEffect(connected, account, previewMode) {
+        if (!previewMode) {
+            library = emptyList()
+            repository.cachedLibrary(account)?.let { cached ->
+                catalogueVersion = cached.version
+                val categories = cached.builderCategories()
+                library = (0 until categories.length()).map { VisualNodeCategory.fromJson(categories.getJSONObject(it)) }
+                notice = "Saved Library " + cached.version.take(12) + " · checking for updates"
+            }
+        }
         if (connected) refresh()
         else if (!previewMode) {
-            library = emptyList()
-            savedWorkflows = emptyList()
+            notice = if (library.isNotEmpty()) "Offline · using saved Library " + catalogueVersion.take(12) else "No saved Library. Connect to sync definitions."
         } else {
             library = commandBuilderPreviewLibrary()
             savedWorkflows = emptyList()
@@ -1057,7 +1080,11 @@ fun VisualCommandBuilderScreen(
                             }
                         }
                         workflow.nodes.forEach { node ->
-                            val definition = definitions.firstOrNull { it.type == node.type } ?: return@forEach
+                            val definition = definitions.firstOrNull { it.type == node.type } ?: VisualNodeDefinition(
+                                type = node.type, name = "Unavailable node",
+                                description = "This saved node is not in the current Library. Its configuration and connections are preserved. Reconnect or update the Library.",
+                                category = "Needs update", inputs = emptyList(), outputs = emptyList()
+                            )
                             NodeCard(
                                 node = node,
                                 definition = definition,
@@ -1210,7 +1237,7 @@ fun VisualCommandBuilderScreen(
                 ) {
                     items(visibleNodes, key = { it.type }) { definition ->
                         Box(Modifier.animateItem()) {
-                            LibraryNodeRow(definition, connected) { addNode(definition) }
+                            LibraryNodeRow(definition, definition.available) { addNode(definition) }
                         }
                     }
                 }
@@ -1221,7 +1248,7 @@ fun VisualCommandBuilderScreen(
                     contentPadding = PaddingValues(bottom = 8.dp)
                 ) {
                     items(visibleNodes.take(4), key = { it.type }) { definition ->
-                        LibraryNodeRow(definition, connected) { addNode(definition) }
+                        LibraryNodeRow(definition, definition.available) { addNode(definition) }
                     }
                 }
             }
@@ -1526,7 +1553,7 @@ private fun LibraryNodeChip(node: VisualNodeDefinition, enabled: Boolean, onAdd:
                 overflow = TextOverflow.Ellipsis
             )
             Text(
-                node.description,
+                node.description + if (node.unavailableReason.isNotBlank()) "\n" + node.unavailableReason else "",
                 color = CommandStudioPalette.Muted,
                 fontSize = 10.5.sp,
                 maxLines = 2,
@@ -1570,7 +1597,7 @@ private fun LibraryNodeRow(node: VisualNodeDefinition, enabled: Boolean, onAdd: 
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
             Text(node.name, color = CommandStudioPalette.Ink, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
             Text(
-                node.description,
+                node.description + if (node.unavailableReason.isNotBlank()) "\n" + node.unavailableReason else "",
                 color = CommandStudioPalette.Muted,
                 fontSize = 11.sp,
                 maxLines = 2,
@@ -1834,6 +1861,9 @@ private fun NodeConfigurationDialog(
             ?.filter { it.type != "exec" }?.map { it.id to (it.label + " (" + it.type + ")") }.orEmpty()
         else emptyList()
     }
+    val schemaFields = definition?.configurationFields.orEmpty()
+    val displayedFields = fields + schemaFields.filter { schema -> fields.none { it.first == schema.id } }.map { it.id to it.label }
+    var configurationError by remember(node.id) { mutableStateOf("") }
     Dialog(onDismissRequest = onDismiss) {
         Column(
             Modifier.fillMaxWidth().heightIn(max = 650.dp).clip(RoundedCornerShape(18.dp))
@@ -1845,19 +1875,38 @@ private fun NodeConfigurationDialog(
             Spacer(Modifier.height(5.dp))
             Text(definition?.description.orEmpty(), color = CommandStudioPalette.Muted, fontSize = 13.5.sp, lineHeight = 19.sp)
             Spacer(Modifier.height(8.dp))
-            fields.forEach { (key, label) ->
+            displayedFields.forEach { (key, label) ->
+                val schema = schemaFields.firstOrNull { it.id == key }
                 Text(label, color = CommandStudioPalette.Ink, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+                if (schema?.control == "boolean") {
+                    androidx.compose.material3.Checkbox(checked = config[key] == "true", onCheckedChange = { config = config + (key to it.toString()) })
+                } else if (schema?.control == "select") {
+                    var expanded by remember(key) { mutableStateOf(false) }
+                    Box {
+                        CommandActionButton(config[key].orEmpty().ifBlank { "Choose" }, onClick = { expanded = true })
+                        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+                            schema.options.forEach { option ->
+                                DropdownMenuItem(text = { Text(option) }, onClick = { config = config + (key to option); expanded = false })
+                            }
+                        }
+                    }
+                } else if (schema != null && schema.control !in setOf("text", "multiline", "number", "list", "json", "media", "secret-reference")) {
+                    Text("Unsupported control: " + schema.control + ". Update Aharane to edit this field.", color = CommandStudioPalette.Bad)
+                } else {
+                if (schema?.control == "secret-reference") Text("Enter the saved secret reference name. Secret values stay on the server.", color = CommandStudioPalette.Muted, fontSize = 11.sp)
                 BasicTextField(
                     value = config[key].orEmpty(),
                     onValueChange = { config = config + (key to it) },
-                    singleLine = key !in setOf("text", "options", "buttons", "participants", "description"),
+                    singleLine = schema?.control !in setOf("multiline", "list", "json") && key !in setOf("text", "options", "buttons", "participants", "description"),
                     textStyle = TextStyle(color = CommandStudioPalette.Ink, fontSize = 14.5.sp),
                     modifier = Modifier.fillMaxWidth().padding(top = 5.dp, bottom = 10.dp)
                         .clip(RoundedCornerShape(9.dp)).background(CommandStudioPalette.Background)
                         .border(1.dp, CommandStudioPalette.Line, RoundedCornerShape(9.dp)).padding(horizontal = 12.dp, vertical = 12.dp)
                         .testTag("node-config-field-" + key)
                 )
+                }
             }
+            if (configurationError.isNotBlank()) Text(configurationError, color = CommandStudioPalette.Bad)
             if (node.type == "trigger.command" || node.type == "trigger.message") {
                 Text("Chat scope", color = CommandStudioPalette.Ink, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
                 val selectedScope = config["chatScope"] ?: "direct"
@@ -1915,7 +1964,16 @@ private fun NodeConfigurationDialog(
                 CommandActionButton("Disconnect", compact = true, onClick = onDisconnect)
                 Spacer(Modifier.weight(1f))
                 CommandActionButton("Cancel", compact = true, onClick = onDismiss)
-                CommandActionButton("Apply", compact = true, primary = true, onClick = { onApply(config) })
+                CommandActionButton("Apply", compact = true, primary = true, onClick = {
+                    configurationError = ""
+                    schemaFields.forEach { field ->
+                        val value = config[field.id].orEmpty()
+                        if (value.isNotBlank() && field.control == "number" && value.toDoubleOrNull()?.isFinite() != true) configurationError = field.label + " must be a finite number."
+                        if (value.isNotBlank() && field.control == "select" && value !in field.options) configurationError = "Choose a supported " + field.label + "."
+                        if (value.isNotBlank() && field.control == "json" && runCatching { org.json.JSONTokener(value).nextValue() }.isFailure) configurationError = field.label + " must be valid JSON."
+                    }
+                    if (configurationError.isBlank()) onApply(config)
+                })
             }
         }
     }

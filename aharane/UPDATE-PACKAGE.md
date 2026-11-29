@@ -46,8 +46,8 @@ The root `package.json` must:
 - have `name: "aharane-whatsapp-bot"` and `private: true`;
 - use `version` matching `bot_version`;
 - require Node.js 24 or newer;
-- include the official `@whiskeysockets/baileys` package in runtime dependencies;
-- not depend on the unverified `@itsliaaa/baileys` fork.
+- pin `@itsliaaa/baileys` exactly to the version in `src/whatsapp-contract.js` (currently `0.5.6`) in runtime dependencies;
+- reject `@whiskeysockets/baileys` in every dependency group; the reviewed fork must not be substituted or overridden.
 
 ## Protected content
 

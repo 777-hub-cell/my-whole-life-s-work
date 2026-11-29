@@ -14,6 +14,7 @@ on:
     branches:
       - aharane/source-import-20261125
       - agent/aharane-web-first-20261128
+      - agent/aharane-integrated-candidate-20261129
     paths:
       - "aharane/control-centre/**"
       - "aharane/src/**"

@@ -9,7 +9,7 @@ import org.json.JSONObject
  * is held separately in Android Keystore-encrypted storage.
  */
 class AharaneConnectionManager(context: Context) {
-    private val appContext = context.applicationContext
+    internal val appContext = context.applicationContext
     private val preferences = appContext.getSharedPreferences(
         "aharane-server-connection",
         Context.MODE_PRIVATE

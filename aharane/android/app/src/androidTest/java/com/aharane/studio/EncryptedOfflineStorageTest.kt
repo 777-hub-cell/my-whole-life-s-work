@@ -19,6 +19,10 @@ import com.aharane.studio.core.storage.EncryptedMediaCache
 import com.aharane.studio.core.storage.LocalChatRepository
 import com.aharane.studio.features.chats.ChatAppearanceStore
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.async
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.flow.first
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -28,6 +32,57 @@ import java.io.File
 class EncryptedOfflineStorageTest {
     private val context: Context
         get() = InstrumentationRegistry.getInstrumentation().targetContext
+
+    @Test
+    fun observableCacheOpensBeforeDelayedNetworkAndIsolatesConversations() = runBlocking {
+        val token = java.util.UUID.randomUUID().toString().take(8)
+        val firstKey = ConversationKey(ChatAccount.PRIVATE, "cached-a-$token@s.whatsapp.net")
+        val secondKey = ConversationKey(ChatAccount.PRIVATE, "cached-b-$token@s.whatsapp.net")
+        val publicKey = ConversationKey(ChatAccount.PUBLIC, firstKey.jid)
+        fun summary(key: ConversationKey) = com.aharane.studio.core.model.ChatSummary(
+            key = key, title = key.jid, lastMessagePreview = "", lastMessageAtMillis = 1L
+        )
+        fun message(key: ConversationKey, id: String) = ChatMessage(
+            key = key, messageId = id, direction = MessageDirection.INCOMING,
+            kind = MessageKind.TEXT, text = id, timestampMillis = 1L
+        )
+        val local = LocalChatRepository(context)
+        val remote = CompletableDeferred<Unit>()
+        try {
+            local.saveMessages(summary(firstKey), listOf(message(firstKey, "cached-a")))
+            local.saveMessages(summary(secondKey), listOf(message(secondKey, "cached-b")))
+            local.saveMessages(summary(publicKey), listOf(message(publicKey, "public-only")))
+            val delayedResponse = async {
+                remote.await()
+                local.saveMessages(summary(firstKey), listOf(message(firstKey, "late-a")))
+            }
+            val start = System.nanoTime()
+            assertEquals(listOf("cached-a"), withTimeout(5_000) { local.observeMessages(firstKey).first() }.map { it.messageId })
+            android.util.Log.i("AharaneCacheTiming", "Local query ms=" + (System.nanoTime() - start) / 1_000_000)
+            assertFalse("Local history must not wait for network.", remote.isCompleted)
+            assertEquals(listOf("cached-b"), withTimeout(5_000) { local.observeMessages(secondKey).first() }.map { it.messageId })
+            remote.complete(Unit)
+            delayedResponse.await()
+            assertEquals(listOf("cached-b"), withTimeout(5_000) { local.observeMessages(secondKey).first() }.map { it.messageId })
+            assertEquals(listOf("public-only"), withTimeout(5_000) { local.observeMessages(publicKey).first() }.map { it.messageId })
+            assertTrue(withTimeout(5_000) { local.observeMessages(firstKey).first() }.any { it.messageId == "late-a" })
+            val queuedId = local.enqueueTextMessage(summary(secondKey), "offline pending", null)
+            assertTrue(withTimeout(5_000) { local.observeMessages(secondKey).first { rows -> rows.any { it.messageId == "local-$queuedId" } } }.any { it.status == MessageStatus.PENDING })
+            local.updateOutgoingMessage(secondKey, queuedId, "SENT", null, "remote-id")
+            local.saveMessages(summary(secondKey), listOf(message(secondKey, "remote-id")))
+            val reconciled = withTimeout(5_000) { local.observeMessages(secondKey).first() }
+            assertEquals(1, reconciled.count { it.messageId == "remote-id" })
+            assertTrue(reconciled.none { it.messageId == "local-$queuedId" })
+            try {
+                local.recordOlderPage(secondKey, listOf(message(firstKey, "wrong-history")), true)
+                fail("Cross-conversation older-page writes must fail closed.")
+            } catch (_: IllegalArgumentException) { }
+        } finally {
+            remote.complete(Unit)
+            listOf(firstKey, secondKey, publicKey).forEach { local.clearLocalConversation(it) }
+            local.close()
+        }
+    }
 
     @Test
     fun encryptedRoomDatabasePersistsAcrossCloseAndReopen() = runBlocking {

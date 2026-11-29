@@ -3,6 +3,7 @@ package com.aharane.studio.features.connection
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -42,12 +43,12 @@ class WhatsAppPairingScreenTest {
 
         compose.onNodeWithTag("pair-method-pin").assertIsDisplayed()
         compose.onNodeWithTag("pair-method-qr").performClick()
-        compose.onNodeWithText("Get QR code").assertIsDisplayed()
+        compose.onNodeWithText("Get QR code").performScrollTo().assertIsDisplayed()
         compose.onNodeWithTag("pairing-request-qr").performClick()
         assertEquals(1, qrRequests)
 
-        compose.onNodeWithTag("pair-method-pin").performClick()
-        compose.onNodeWithText("Get pairing code").assertIsDisplayed()
+        compose.onNodeWithTag("pair-method-pin").performScrollTo().assertIsDisplayed().performClick()
+        compose.onNodeWithText("Get pairing code").performScrollTo().assertIsDisplayed()
         compose.onNodeWithTag("pairing-request-pin").performClick()
         assertEquals(1, pinRequests)
     }
@@ -80,7 +81,7 @@ class WhatsAppPairingScreenTest {
         ).assertIsDisplayed()
         compose.onNodeWithTag("pair-method-pin").assertIsDisplayed()
         compose.onNodeWithTag("pair-method-qr").performClick()
-        compose.onNodeWithTag("pairing-request-qr").assertIsDisplayed().performClick()
+        compose.onNodeWithTag("pairing-request-qr").performScrollTo().assertIsDisplayed().performClick()
         assertEquals(1, replacementRequests)
     }
 

@@ -14,6 +14,7 @@ on:
     branches:
       - aharane/source-import-20261125
       - agent/aharane-web-first-20261128
+      - agent/aharane-integrated-candidate-20261129
     paths:
       - "aharane/control-centre/**"
       - "aharane/src/**"
@@ -38,7 +39,7 @@ jobs:
           node-version: "24"
       - name: Install Aharane dependencies
         working-directory: aharane
-        run: npm install --no-package-lock
+        run: npm ci --no-audit --no-fund
       - name: Validate source and run project tests
         working-directory: aharane
         run: npm run check

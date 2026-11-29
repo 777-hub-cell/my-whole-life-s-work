@@ -10,6 +10,8 @@ import express from 'express'
 import { WebSocket, WebSocketServer } from 'ws'
 import pino from 'pino'
 import makeWASocket, { Browsers, DisconnectReason, useMultiFileAuthState, WAMessageStubType, downloadMediaMessage, getKeyAuthor, jidNormalizedUser } from '@itsliaaa/baileys'
+import { getLibraryCatalogue, libraryCatalogueResponse, invokeLibraryConversion } from './library-catalogue.js'
+import { createUpdateCoordinator, registerUpdateRoutes } from './update-coordinator.js'
 import { createPollVoteEnvelope, decryptIncomingPollVote } from './chat-polls.js'
 import {
   isPrivateVisibleChatJid,
@@ -79,7 +81,7 @@ const UPDATE_STATE_FILE = join(UPDATE_DIR, 'state.json')
 const MANUAL_EDIT_STATE_FILE = join(UPDATE_DIR, 'manual-edit-state.json')
 const UPDATE_CHUNK_BYTES = 1024 * 1024
 const MAX_SOURCE_FILE_BYTES = 512 * 1024
-const SOURCE_DIRS = new Set(['src', 'public', 'scripts', 'test', 'examples', 'commands', 'private-commands', 'plugins', 'lib', 'control-centre'])
+const SOURCE_DIRS = new Set(['src', 'public', 'scripts', 'test', 'examples', 'commands', 'private-commands', 'plugins', 'lib', 'library', 'releases', 'control-centre'])
 const SOURCE_ROOT_FILES = new Set(['README.md', 'UPDATE-PACKAGE.md', 'LICENSE', 'AGENTS.md', 'package.json'])
 const SOURCE_EXTENSIONS = new Set(['.js', '.mjs', '.cjs', '.json', '.md', '.html', '.css', '.txt', '.yml', '.yaml', '.svg', '.webmanifest'])
 const execFileAsync = promisify(execFile)
@@ -1247,7 +1249,7 @@ async function handleMessages(sessionId, currentSocket, event) {
         await chatStore.recordMessage({ sessionId, message: welcome, socket: currentSocket })
       }
       allowedForAutomation = true
-      if (allowedToUseCommands) registry = publicCommandRegistry
+      registry = publicCommandRegistry
       isPublicOwner = privileges.isPublicOwner
     } else {
       continue
@@ -1363,6 +1365,7 @@ async function handleMessages(sessionId, currentSocket, event) {
           event: 'command.denied', sessionId, command, reason: denied.reason, policyVersion: denied.policyVersion,
         }),
         context: {
+          socket: visualWorkflowSocket,
           reply: async value => {
             if (studioSettings[sessionId].showTyping) await currentSocket.sendPresenceUpdate('composing', remoteJid).catch(() => {})
             try {
@@ -1525,6 +1528,25 @@ app.use('/api', (req, res, next) => {
 app.get('/healthz', (_req, res) => {
   res.json({ ok: true, service: 'aharane' })
 })
+const updateCoordinator = await createUpdateCoordinator({
+  dataDir: DATA_DIR,
+  currentVersion: JSON.parse(await readFile(join(SOURCE_ROOT, 'package.json'), 'utf8')).version,
+  libraryVersion: () => getLibraryCatalogue().catalogueVersion,
+})
+registerUpdateRoutes(app, { requireAdmin, coordinator: updateCoordinator })
+
+app.get('/api/library', requireAdmin, (req, res) => {
+  const result = libraryCatalogueResponse({ account: req.query.account, ifNoneMatch: req.headers['if-none-match'],
+    session: accountRuntime.get(req.query.account === 'private' ? 'private' : 'public') })
+  res.set(result.headers)
+  if (result.status === 304) return res.status(304).end()
+  res.status(result.status).json(result.body)
+})
+app.post('/api/library/conversion/:operationId', requireAdmin, (req, res) => {
+  try { res.json({ ok: true, outputs: invokeLibraryConversion(req.params.operationId, req.body) }) }
+  catch (error) { res.status(400).json({ ok: false, error: error.message }) }
+})
+
 app.get('/api/auth/status', async (_req, res) => {
   const auth = await readJsonFile(ADMIN_AUTH_FILE)
   res.json({ ok: true, setupRequired: !auth?.passwordHash })
@@ -1800,7 +1822,7 @@ app.get('/api/visual-commands', requireAdmin, (req, res) => {
     return res.status(400).json({ ok: false, error: 'Account must be private or public.' })
   }
   const workflows = visualCommandStore.list(account || undefined).map(visualWorkflowPayload)
-  res.json({ ok: true, workflows, library: currentVisualNodeLibrary(), customNodes: visualCommandStore.listCustomNodes(), storageWarning: visualCommandStore.storageWarning() })
+  res.json({ ok: true, catalogue: getLibraryCatalogue(account), workflows, library: currentVisualNodeLibrary(), customNodes: visualCommandStore.listCustomNodes(), storageWarning: visualCommandStore.storageWarning() })
 })
 
 app.get('/api/custom-nodes', requireAdmin, (_req, res) => {

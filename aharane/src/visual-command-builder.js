@@ -3,6 +3,8 @@ import { dirname } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { validateCustomNodeDefinition, runCustomNode } from './custom-node-engine.js'
 import { validateEngineManifest } from './engine-contract.js'
+import { convertTextToNumber, convertTextToBoolean, convertTextToList, invokeLibraryConversion } from './library-conversion.js'
+export { convertTextToNumber, convertTextToBoolean, convertTextToList } from './library-conversion.js'
 
 const MAX_NODES = 100
 const MAX_EDGES = 300
@@ -625,29 +627,6 @@ function resolveTemplate(value, context) {
     return ''
   })
 }
-export function convertTextToNumber(value) {
-  const source = String(value ?? '').trim()
-  if (!source) throw new Error('Cannot convert empty text to a number.')
-  const number = Number(source)
-  if (!Number.isFinite(number)) throw new Error('Text is not a finite number.')
-  return number
-}
-
-export function convertTextToBoolean(value) {
-  const source = String(value ?? '').trim().toLowerCase()
-  if (['true', 't', 'yes', 'y', '1', 'on'].includes(source)) return true
-  if (['false', 'f', 'no', 'n', '0', 'off'].includes(source)) return false
-  throw new Error('Text must be true/false, yes/no, on/off or 1/0.')
-}
-
-export function convertTextToList(value, separator = ',') {
-  const source = String(value ?? '')
-  const delimiter = String(separator ?? '').trim() || ','
-  const items = source.split(delimiter).map(item => item.trim()).filter(Boolean)
-  if (items.length > 100) throw new Error('Text-to-list conversion is limited to 100 items.')
-  return items
-}
-
 function resolveSource(workflow, edge, context) {
   const sourceNode = context.nodes.get(edge.from)
   if (!sourceNode) return undefined
@@ -664,14 +643,12 @@ function resolveSource(workflow, edge, context) {
     const valueEdge = inputEdge(workflow, sourceNode.id, 'value')
     const value = valueEdge ? resolveSource(workflow, valueEdge, context) : undefined
     if (value === undefined || value === null) return ''
-    if (sourceNode.type === 'value.toText') return String(value)
-    if (sourceNode.type === 'value.toNumber') return convertTextToNumber(value)
-    if (sourceNode.type === 'value.toBoolean') return convertTextToBoolean(value)
+    if (sourceNode.type !== 'value.toList') return invokeLibraryConversion(sourceNode.type, { value }).value
     const separatorEdge = inputEdge(workflow, sourceNode.id, 'separator')
     const separatorValue = separatorEdge
       ? resolveSource(workflow, separatorEdge, context)
       : sourceNode.config.separator
-    return convertTextToList(value, separatorValue)
+    return invokeLibraryConversion(sourceNode.type, { value, separator: separatorValue }).value
   }
   return undefined
 }

@@ -719,7 +719,7 @@ test('Live web chat animates new sent and received messages once', async () => {
  const css = await read('../control-centre/styles.css')
  assert.ok(bridge.includes('chatAnimationSeen'))
  assert.ok(bridge.includes('chatAnimationBaseline'))
- assert.ok(bridge.includes('chat-message-'+direction))
+ assert.ok(bridge.includes("unit.classList.add('chat-message-enter','chat-message-'+direction)"))
  assert.ok(bridge.includes("message.d==='o'?'sending':'receiving'"))
  assert.ok(bridge.includes("if(before&&P.chatAnimationKey===account+'|'+jid)"))
  assert.ok(bridge.includes("if(el&&!wasNearBottom){el.scrollTop=top"))

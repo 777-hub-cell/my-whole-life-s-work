@@ -145,6 +145,30 @@ def tap_label(
         )
     return False
 
+
+def long_press_label(label: str, *, content_desc: bool = False, occurrence: int = 0):
+    """Long-press a visible accessibility label, preserving its on-screen anchor."""
+    deadline = time.time() + 8
+    while time.time() < deadline:
+        matches = []
+        for node in nodes():
+            value = node.attrib.get("content-desc" if content_desc else "text", "")
+            if value == label or (not content_desc and label in value):
+                bounds = re.fullmatch(r"\\[(\\d+),(\\d+)\\]\\[(\\d+),(\\d+)\\]", node.attrib.get("bounds", ""))
+                if bounds:
+                    x1, y1, x2, y2 = tuple(map(int, bounds.groups()))
+                    matches.append((len(value), (x2 - x1) * (y2 - y1), (x1, y1, x2, y2)))
+        matches.sort(key=lambda item: (item[0], item[1]))
+        if len(matches) > occurrence:
+            _, _, (x1, y1, x2, y2) = matches[occurrence]
+            x, y = (x1 + x2) // 2, (y1 + y2) // 2
+            run("adb", "shell", "input", "swipe", str(x), str(y), str(x), str(y), "850")
+            time.sleep(0.8)
+            return True
+        time.sleep(0.35)
+    raise RuntimeError(f"Could not locate message to long-press: {label!r}")
+
+
 def assert_visible_texts(labels, timeout_seconds: float = 8):
     """Wait for expected native UI text, failing with the missing labels."""
     deadline = time.time() + timeout_seconds
@@ -242,6 +266,16 @@ def main():
             tap_label("Mira")
             assert_visible_texts(["Mira"])
             capture("02a-conversation.png", 2)
+            # Capture the contextual reaction strip anchored to a real message,
+            # then the WhatsApp-style reply/quote preview above the composer.
+            long_press_label("Got it. I’ll check the file and reply shortly.")
+            assert_visible_texts(["Reply", "More actions"])
+            capture("02aa-message-reaction-tray.png", 1)
+            tap_label("Reply")
+            capture("02ab-reply-preview-keyboard.png", 1)
+            back()  # Hide the keyboard while keeping the selected quote preview.
+            capture("02ac-reply-preview.png", 0.6)
+            back()  # Clear the reply target before continuing other chat screens.
             if tap_label("Browse conversation media", content_desc=True, required=False):
                 capture("02b-conversation-media-gallery.png", 1)
                 tap_label("Close media gallery", content_desc=True, required=False)

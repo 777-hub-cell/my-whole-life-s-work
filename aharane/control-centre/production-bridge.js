@@ -7,7 +7,7 @@ const pack=JSON.stringify;
 // Shared preview callbacks replaced by the live production bridge. Keep these
 // bindings declared inside this strict-mode closure before installBridgeP assigns them.
 let filesBase, openFileBase, actBase, moreBase, homeBase, bubBase, openChatBase, bindBase, openPairBaseP, drawMsgsBaseP;
-const P={runtime:null,snapshot:null,owners:{},env:[],metrics:{},activity:[],packages:[],packageError:'',filesError:'',fileMeta:new Map(),fileData:new Map(),pending:false,stale:false,changedCount:0,uploadProgress:null,chatTimer:null,chatRefreshBusy:false,chatSearchTimer:null,chatSearchQuery:'',chatSearchResults:[],chatSearchLoading:false,chatSearchError:'',messageFingerprints:new Map(),qrTimer:null,statusTimer:null,chatJid:'',chatLoaded:false,visibility:null,visibilityChats:[],selectedMessageIds:new Set(),bulkMode:false,chatAppearance:null,chatAppearanceVersion:1};
+const P={runtime:null,snapshot:null,owners:{},env:[],metrics:{},activity:[],packages:[],packageError:'',filesError:'',fileMeta:new Map(),fileData:new Map(),pending:false,stale:false,changedCount:0,uploadProgress:null,chatTimer:null,chatRefreshBusy:false,chatSearchTimer:null,chatSearchQuery:'',chatSearchResults:[],chatSearchLoading:false,chatSearchError:'',messageFingerprints:new Map(),qrTimer:null,statusTimer:null,chatJid:'',chatLoaded:false,visibility:null,visibilityChats:[],selectedMessageIds:new Set(),bulkMode:false,chatAppearance:null,chatAppearanceVersion:1,chatAnimationKey:'',chatAnimationSeen:new Set(),chatAnimationBaseline:true};
 const fileAutosaveTimersP=new Map(),fileAutosaveBusyP=new Set(),fileAutosaveQueuedP=new Map();
 const fileLocalDraftsP=new Map(),fileAutosaveConflictsP=new Set();
 const FILE_LOCAL_DRAFTS_KEY='aharane-files-local-drafts-v1';
@@ -1059,10 +1059,10 @@ async function loadMessagesP(index=S.chat,before=0){
  const url='chats/'+account+'/'+encodeURIComponent(jid)+'/messages?limit=500'+(before?'&before='+encodeURIComponent(before):''),r=await apiP(url);
  if(S.cacc!==account||CH[index]?.jid!==jid)return;
  const messages=Array.isArray(r.messages)?r.messages:[],fingerprint=JSON.stringify(messages.map(m=>[m.id,m.timestamp,m.type,m.text,m.status,m.mediaUrl,m.viewOnceViewed,m.reactions,m.mediaAvailable,m.ptt,m.quotedMessageId,m.quotedMessageText]));
- if(P.messageFingerprints.get(key)===fingerprint)return;
- P.messageFingerprints.set(key,fingerprint);c=CH[index];c.m=mapMessageBatchP(messages,c);
+ if(P.messageFingerprints.get(key)===fingerprint){if(!before&&S.chat===index&&P.chatAnimationKey===account+'|'+jid)P.chatAnimationBaseline=false;return;}
+ P.messageFingerprints.set(key,fingerprint);c=CH[index];c.m=mapMessageBatchP(messages,c);if(before&&P.chatAnimationKey===account+'|'+jid)for(const message of c.m)if(message?.id)P.chatAnimationSeen.add(String(message.id));
  if(!before){const safe=messages.map(cacheableChatMessageP);await writeChatCacheP(account,'messages',jid,{messages:safe,cachedAt:Date.now(),hasMore:Boolean(r.hasMore),nextBefore:r.nextBefore||null})}
- if(S.chat===index)drawMsgs();
+ if(S.chat===index){drawMsgs();if(!before)P.chatAnimationBaseline=false}
 }
 async function sendChatP(msg){
  const c=CH[S.chat];if(!c?.jid)throw new Error('Open a conversation first.');
@@ -1234,7 +1234,35 @@ function bindConversationSearchP(){
 }
 function preserveChatScrollDrawP(){
  const el=Q('#msgs'),top=el?.scrollTop||0,wasNearBottom=el?el.scrollHeight-el.scrollTop-el.clientHeight<120:true;
+ const chat=S.chat==null?null:CH[S.chat];
+ const chatKey=chat?(S.cacc+'|'+String(chat.jid||chat.n||S.chat)):'';
+ if(chatKey!==P.chatAnimationKey){
+  P.chatAnimationKey=chatKey;
+  P.chatAnimationSeen=new Set();
+  P.chatAnimationBaseline=true;
+ }
  drawMsgsBaseP();
+ if(chat&&el){
+  const messages=Array.isArray(chat.m)?chat.m:[];
+  if(P.chatAnimationBaseline){
+   for(const message of messages)if(message?.id)P.chatAnimationSeen.add(String(message.id));
+   if(messages.length)P.chatAnimationBaseline=false;
+  }else{
+   const added=messages.filter(message=>message?.id&&!P.chatAnimationSeen.has(String(message.id)));
+   for(const message of messages)if(message?.id)P.chatAnimationSeen.add(String(message.id));
+   for(const message of added){
+    const id=String(message.id);
+    const bubble=[...el.querySelectorAll('.b[data-message-id]')].find(node=>node.dataset.messageId===id);
+    const unit=bubble?.closest('.message-unit');
+    if(!unit)continue;
+    const direction=message.d==='o'?'sending':'receiving';
+    unit.classList.add('chat-message-enter','chat-message-'+direction);
+    unit.addEventListener('animationend',event=>{
+     if(event.target===unit)unit.classList.remove('chat-message-enter','chat-message-'+direction);
+    },{once:true});
+   }
+  }
+ }
  if(el&&!wasNearBottom){el.scrollTop=top;Q('#jump')?.classList.add('on')}
 }
 function renderKeepingChatSearchP(){
@@ -1800,7 +1828,7 @@ function installBridgeP(){
  unlink=function(i){accountActionP(accts[i]?.slot,'stop')};
  pinPane=pairViewP;qrPane=pairViewP;newQr=startQrP;
  svc=async action=>{try{await Promise.all(['private','public'].map(id=>apiP('accounts/'+id+'/'+(action==='start'?'reconnect':action),{method:'POST',body:pack({})})));await refreshRuntimeP();render()}catch(e){notifyP(e.message)}};
- openChatBase=openChat;openChat=function(i){P.bulkMode=false;P.selectedMessageIds.clear();openChatBase(i);ensureChatToolsP();updateBulkBarP();if(P.chatAppearance)applyChatAppearanceP(P.chatAppearance);else void loadChatAppearanceP();P.openChatSearchResults=[];P.openChatQuery='';if(Q('#chat-searchbar'))Q('#chat-searchbar').hidden=true;if(Q('#chat-search-input'))Q('#chat-search-input').value='';bindConversationSearchP();loadMessagesP(i).catch(e=>notifyP(e.message))};
+ openChatBase=openChat;openChat=function(i){const target=CH[i],animationAccount=S.cacc==='private'?'private':'public';P.chatAnimationKey=animationAccount+'|'+String(target?.jid||target?.n||i);P.chatAnimationSeen=new Set((target?.m||[]).filter(message=>message?.id).map(message=>String(message.id)));P.chatAnimationBaseline=true;P.bulkMode=false;P.selectedMessageIds.clear();openChatBase(i);ensureChatToolsP();updateBulkBarP();if(P.chatAppearance)applyChatAppearanceP(P.chatAppearance);else void loadChatAppearanceP();P.openChatSearchResults=[];P.openChatQuery='';if(Q('#chat-searchbar'))Q('#chat-searchbar').hidden=true;if(Q('#chat-search-input'))Q('#chat-search-input').value='';bindConversationSearchP();loadMessagesP(i).catch(e=>notifyP(e.message))};
  switchChats=switchChatsP;sendMsg=msg=>sendChatP(msg).catch(e=>{notifyP(e.message);throw e});attach=attachLiveP;
  bub=function(msg,first,last,index){
   const starred=msg.starred?'<span class="star-indicator" aria-label="Starred">★</span>':'';

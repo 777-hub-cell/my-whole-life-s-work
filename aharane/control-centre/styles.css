@@ -634,3 +634,47 @@ body.aharane-workspace-open .app{height:100dvh;min-height:100dvh;overflow:hidden
 }
 
 .wb-command-screen .wb-native-more-menu{position:absolute;top:calc(100% + 6px);right:0;z-index:30;min-width:160px;padding:5px;border:1px solid var(--line);border-radius:12px;background:var(--surf);box-shadow:0 10px 30px #0008}
+
+
+/* WhatsApp-style chat message rows, reactions and replies */
+.message-unit{display:flex;flex-direction:column;align-self:flex-start;width:fit-content;max-width:80%;min-width:0;gap:0}
+.message-unit.incoming{align-self:flex-start}
+.message-unit.outgoing{align-self:flex-end}
+.message-unit .b{position:relative;align-self:stretch;width:fit-content;max-width:100%;min-width:0}
+.message-unit.outgoing .b{align-self:flex-end}
+.message-unit .reaction-chips{display:flex;align-items:center;gap:4px;flex-wrap:wrap;max-width:100%;min-height:20px;margin-top:-11px;padding:0 8px;position:relative;z-index:2;pointer-events:none}
+.message-unit.outgoing .reaction-chips{align-self:flex-end}
+.message-unit .reaction-chip{display:inline-flex;align-items:center;justify-content:center;gap:3px;min-width:25px;height:24px;box-sizing:border-box;padding:1px 6px;border:1px solid #dce5df;border-radius:999px;background:var(--surf);color:var(--ink);font-size:15px;line-height:1;box-shadow:0 1px 2px #00000012;pointer-events:auto}
+.message-unit .reaction-chip small{font-size:10px;font-weight:700;line-height:1;color:var(--mut)}
+.message-unit .reaction-chip.mine{border-color:var(--acc);box-shadow:0 0 0 1px color-mix(in srgb,var(--acc) 45%,transparent),0 1px 2px #00000012}
+.message-quick-actions{display:none;position:absolute;top:-15px;right:8px;z-index:3;width:29px;height:29px;padding:0;border:1px solid var(--line);border-radius:50%;background:var(--surf);color:var(--mut);font-size:20px;line-height:1;box-shadow:var(--sh);cursor:pointer}
+@media(hover:hover) and (pointer:fine){
+ .message-unit .b:hover .message-quick-actions,.message-unit .b:focus-within .message-quick-actions{display:grid;place-items:center}
+}
+.chat-message-pop{width:min(248px,calc(100vw - 16px));max-width:calc(100vw - 16px);padding:7px 6px;border:1px solid var(--line);border-radius:14px;box-shadow:0 8px 28px #0002}
+.message-emoji-row{display:flex;align-items:center;justify-content:space-between;gap:2px;padding:1px 1px 7px;margin:0 0 4px;border-bottom:1px solid var(--line)}
+.message-emoji-row button,.message-emoji-more button{display:grid;place-items:center;min-width:28px;width:28px;height:32px;padding:0;border:0;border-radius:9px;background:transparent;color:var(--ink);font-size:20px;line-height:1;cursor:pointer}
+.message-emoji-row button:hover,.message-emoji-more button:hover{background:var(--soft)}
+.message-emoji-row button.selected,.message-emoji-more button.selected{background:var(--soft);box-shadow:inset 0 0 0 1px var(--acc)}
+.message-emoji-more{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:4px;padding:7px 1px;border-bottom:1px solid var(--line);margin-bottom:4px}
+.message-emoji-more[hidden]{display:none!important}
+.chat-message-pop button[data-message-action]{display:block;width:100%;padding:9px 11px;border:0;border-radius:7px;background:transparent;color:var(--ink);text-align:left;font:inherit;font-size:13px;cursor:pointer}
+.chat-message-pop button[data-message-action]:hover{background:var(--soft)}
+.chat-message-pop button[data-message-action].del{color:var(--bad)}
+.rpb{align-items:stretch;padding:7px 8px 7px 12px;gap:8px}
+.rpi{display:flex;flex-direction:column;justify-content:center;gap:2px;min-height:42px;padding:5px 10px}
+.rp-label{font-size:11px;font-weight:700;line-height:1.2;color:var(--acc)}
+.rpi .qt{font-size:12px;line-height:1.3;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.rpb>.ib{align-self:center;flex:none}
+.qb{border-left-width:4px!important;border-radius:9px;padding:7px 10px;margin:0 0 7px;background:color-mix(in srgb,var(--ink) 5%,var(--bg));max-width:100%;min-width:0}
+.qb .qn{font-size:11.5px;line-height:1.3;margin-bottom:2px}
+.qb .qt{font-size:12px;line-height:1.3;white-space:normal;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow-wrap:anywhere}
+.b.o .qb{background:#00000012}
+.b.o .qb .qt{color:inherit}
+@media(max-width:600px){
+ .message-unit{max-width:86%}
+ .message-quick-actions{display:none!important}
+ .message-unit .reaction-chips{margin-top:-10px}
+ .chat-message-pop{width:min(248px,calc(100vw - 16px))}
+ .message-emoji-row button,.message-emoji-more button{width:28px;min-width:28px;height:32px;font-size:19px}
+}

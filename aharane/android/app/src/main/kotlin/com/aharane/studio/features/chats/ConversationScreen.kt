@@ -446,7 +446,9 @@ fun ConversationScreen(
                     modifier = Modifier.weight(1f)
                 )
                 if (syncError.isNotBlank() && !syncing) {
-                    StudioPaletteAction("Retry sync", onClick = onSyncConversation)
+                    androidx.compose.material3.TextButton(onClick = onSyncConversation) {
+                        Text("Retry sync", color = StudioPalette.Accent, fontSize = 11.sp)
+                    }
                 }
             }
         }

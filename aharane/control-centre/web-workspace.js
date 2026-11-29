@@ -12,14 +12,14 @@ const W={
  returnTab:'home',engineReturn:'files',account:'private',
  workflows:[],groups:[],customNodes:[],draft:null,isNew:true,dirty:false,
  loading:false,busy:false,builderReady:false,message:'',messageKind:'info',
- validation:null,testResult:null,search:'',category:'All',selectedNodeId:null,
+ validation:null,testResult:null,search:'',category:'All',selectedNodeId:null,moreOpen:false,
  pendingSocket:null,configNodeId:null,configDraft:null,zoom:.78,drag:null,
  engines:[],enginesReady:false,engine:null,caps:null,engineMode:'list',
  engineMessage:'',engineBusy:false,engineSearch:'',editingId:null,
  editorName:'',editorId:'',editorVersion:'1',editorInputs:'query:string',
  editorOutputs:'results:list',editorHosts:'',
  editorCode:'export async function run(inputs) {\n  return { results: [inputs.query] }\n}',
- engineTestInputs:'{}',engineResult:null,workspaceFraction:.46,resizing:null
+ engineTestInputs:'{}',engineResult:null,workspaceFraction:.56,resizing:null
 };
 const esc=v=>String(v==null?'':v).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const clone=v=>JSON.parse(JSON.stringify(v));
@@ -181,7 +181,7 @@ function addNode(type){
  if(needsExec&&previous){
   W.draft.edges.push({id:uid(),from:previous.id,fromSocket:'next',to:node.id,toSocket:'in'});
  }
- W.draft.nodes.push(node);W.selectedNodeId=node.id;W.pendingSocket=null;markDirty();renderWorkspace();
+ W.draft.nodes.push(node);if(type==='trigger.command')W.draft.name=String(node.config.command||'hello');W.selectedNodeId=node.id;W.pendingSocket=null;markDirty();renderWorkspace();
 }
 function portMarkup(node,definition,direction){
  const ports=definition?.ports?.[direction]||[];if(!ports.length)return'';
@@ -350,37 +350,16 @@ function renderBuilderPage(){
  const workflow=W.draft||newDraft(),nodes=workflow.nodes||[],edges=workflow.edges||[];
  const saved=W.workflows.map(item=>'<option value="'+esc(item.id)+'" '+(!W.isNew&&item.id===workflow.id?'selected':'')+'>'+esc(item.name||item.id)+(item.enabled?' · Active':' · Draft')+'</option>').join('');
  const status=W.message?'<div class="wb-inline-message '+(W.messageKind==='error'?'error':W.messageKind==='success'?'success':'')+'">'+esc(W.message)+'</div>':W.validation?'<div class="wb-inline-message '+(W.validation.valid?'success':'error')+'">'+(W.validation.valid?'Validation passed':'Validation needs attention')+' · '+(W.validation.summary?.errors||0)+' errors · '+(W.validation.summary?.warnings||0)+' warnings</div>':'';
- const issues=[...(W.validation?.errors||[]),...(W.validation?.warnings||[])];
- const stateText=W.dirty?'Unsaved changes':workflow.enabled?'Active':'Saved draft';
- const accountIcon=W.account==='private'
-  ?'<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="10" width="16" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg>'
-  :'<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/></svg>';
+ const issues=[...(W.validation?.errors||[]),...(W.validation?.warnings||[])],stateText=W.dirty?'Unsaved changes':workflow.enabled?'Active':'Saved draft';
+ const accountIcon=W.account==='private'?'<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="10" width="16" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg>':'<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/></svg>';
+ const enabledIcon=workflow.enabled?'<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 5v14M17 5v14"/></svg>':'<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m8 5 12 7-12 7z"/></svg>';
  return '<main class="wb-workspace wb-command-screen">'+
- '<header class="wb-native-topbar"><div class="wb-native-left"><button type="button" class="wb-native-back" data-wb-back aria-label="Back to Home" title="Back to Home">‹</button><div class="wb-native-heading"><h1>Command builder</h1><div class="wb-native-status"><span class="wb-native-status-dot '+(W.dirty?'dirty':workflow.enabled?'active':'')+'"></span><span>'+esc(stateText)+'</span></div></div></div><div class="wb-native-top-actions">'+
- '<button type="button" class="wb-action secondary" data-wb-test '+(W.isNew||W.busy?'disabled':'')+'>▶ Test</button>'+
- '<button type="button" class="wb-action primary" data-wb-save '+(W.busy?'disabled':'')+'>'+(W.busy?'Saving…':'Save')+'</button>'+
- '<button type="button" class="wb-native-new" data-wb-new aria-label="New command" title="New command">＋</button></div></header>'+
- '<section class="wb-native-account-row"><div class="wb-account-person"><span class="wb-account-icon">'+accountIcon+'</span><div class="wb-account-copy"><b>'+(W.account==='private'?'Private WhatsApp':'Public WhatsApp')+'</b><small>Switch account</small></div><label class="wb-account-switch"><select id="wb-account" aria-label="Switch WhatsApp account"><option value="private" '+(W.account==='private'?'selected':'')+'>Private</option><option value="public" '+(W.account==='public'?'selected':'')+'>Public</option></select></label></div>'+
- '<div class="wb-native-enabled"><label class="wb-enabled"><input id="wb-enabled" type="checkbox" '+(workflow.enabled?'checked':'')+'><span>Enabled</span></label><span class="wb-account-state '+(workflow.enabled?'active':'')+'">'+(workflow.enabled?'Active':'Paused')+'</span></div></section>'+
- '<section class="wb-native-project-row"><select id="wb-saved" class="wb-saved-select" aria-label="Saved commands"><option value="">Saved commands…</option>'+saved+'</select>'+
- '<label class="wb-workflow-name"><span>COMMAND NAME</span><input id="wb-name" value="'+esc(workflow.name)+'" maxlength="80" placeholder="Name this command"></label>'+
- '<div class="wb-top-actions wb-native-engine-actions"><button type="button" class="wb-action secondary wb-engine-button" data-wb-manage-engines>Engine library</button></div></section>'+
- status+
- '<div class="wb-builder-layout"><section class="wb-canvas-section"><div class="wb-section-toolbar"><div><small>WORKSPACE</small><b>'+nodes.length+' nodes · '+edges.length+' wires</b></div><span class="wb-hint">Drag nodes · tap matching sockets to connect · tap a node to configure</span><div class="wb-canvas-tools"><button type="button" data-wb-fit title="Fit workspace">Fit</button><button type="button" data-wb-zoom="-" title="Zoom out">−</button><span id="wb-zoom-label">'+Math.round(W.zoom*100)+'%</span><button type="button" data-wb-zoom="+" title="Zoom in">＋</button></div></div>'+
- '<div class="wb-viewport" id="wb-viewport"><div class="wb-world-frame" id="wb-world-frame"><div class="wb-world" id="wb-world"><svg class="wb-wires" id="wb-wires" viewBox="0 0 2400 1800" preserveAspectRatio="none"></svg>'+
- (nodes.length?nodes.map(renderNode).join(''):'<div class="wb-canvas-empty"><span>⌘</span><b>Your command starts here</b><p>Add a trigger from the Node Library, then connect it to actions. Select a node to configure it.</p></div>')+
- '</div></div><div class="wb-canvas-help">Pan the workspace · drag a node to arrange your flow</div></div>'+
- (W.pendingSocket?'<div class="wb-connect-banner">Choose a compatible '+(W.pendingSocket.direction==='out'?'input':'output')+' socket to finish this connection. <button type="button" data-wb-cancel-connect>Cancel</button></div>':'')+'</section><div class="wb-pane-splitter" data-wb-resize role="separator" aria-orientation="horizontal" aria-label="Resize workspace and node library" tabindex="0"><span></span></div>'+libraryMarkup()+'</div>'+
- (issues.length?'<section class="wb-validation-panel"><b>Validation</b>'+issues.map(item=>'<div class="wb-validation-row"><span class="'+(item.severity==='warning'?'warn':'error')+'">'+esc(item.severity||'error')+'</span><div>'+esc(item.message||'')+'<small>'+esc(item.fix||'')+'</small></div></div>').join('')+'</section>':'')+
- (W.testResult?'<section class="wb-test-result"><b>Latest safe test</b><pre>'+esc(JSON.stringify(W.testResult,null,2))+'</pre></section>':'')+(W.configNodeId?configDialogMarkup():'')+'</main>';
-}function applyPaneSplit(){
- const canvas=document.querySelector('.wb-canvas-section'),library=document.querySelector('.wb-library-panel');
- if(!canvas||!library)return;
- const fraction=Math.min(.72,Math.max(.28,Number(W.workspaceFraction)||.46));
- canvas.style.flex=fraction+' 1 0px';
- library.style.flex=(1-fraction)+' 1 0px';
-}
-function updateZoom(){
+ '<header class="wb-native-topbar"><div class="wb-native-left"><button type="button" class="wb-native-back" data-wb-back aria-label="Back to Home">‹</button><div class="wb-native-heading"><h1>Command builder</h1><div class="wb-native-status"><span class="wb-native-status-dot '+(W.dirty?'dirty':workflow.enabled?'active':'')+'"></span><span>'+esc(stateText)+'</span></div></div></div><div class="wb-native-top-actions"><button type="button" class="wb-action secondary" data-wb-test '+(W.isNew||W.busy?'disabled':'')+'>▶ Test</button><button type="button" class="wb-action primary" data-wb-save '+(W.busy?'disabled':'')+'>'+(W.busy?'Saving…':'Save')+'</button><div class="wb-native-more-wrap"><button type="button" class="wb-native-more" data-wb-more-toggle aria-label="More command actions" aria-expanded="'+(W.moreOpen?'true':'false')+'">⋯</button>'+(W.moreOpen?'<div class="wb-native-more-menu"><button type="button" data-wb-new>＋ New command</button>'+(W.isNew?'':'<button type="button" class="danger" data-wb-delete-workflow>Delete command</button>')+'</div>':'')+'</div></div></header>'+
+ '<section class="wb-native-account-row"><div class="wb-account-person"><button type="button" class="wb-account-icon wb-account-switch-icon" data-wb-account-toggle aria-label="Switch to '+(W.account==='private'?'Public':'Private')+' WhatsApp">'+accountIcon+'</button><div class="wb-account-copy"><b>'+(W.account==='private'?'Private WhatsApp':'Public WhatsApp')+'</b><small>Switch account</small></div></div><div class="wb-native-enabled"><button type="button" class="wb-enabled-toggle" data-wb-enabled-toggle aria-label="'+(workflow.enabled?'Pause command':'Activate command')+'">'+enabledIcon+'</button><span class="wb-account-state '+(workflow.enabled?'active':'')+'">'+(workflow.enabled?'Active':'Paused')+'</span><input id="wb-enabled" type="checkbox" '+(workflow.enabled?'checked':'')+' hidden></div><select id="wb-account" aria-label="WhatsApp account" hidden><option value="private" '+(W.account==='private'?'selected':'')+'>Private</option><option value="public" '+(W.account==='public'?'selected':'')+'>Public</option></select></section>'+
+ '<section class="wb-native-project-row"><select id="wb-saved" class="wb-saved-select" aria-label="Saved commands"><option value="">Saved commands…</option>'+saved+'</select><div class="wb-top-actions wb-native-engine-actions"><button type="button" class="wb-action secondary wb-engine-button" data-wb-manage-engines>Engine library</button></div></section>'+
+ status+(issues.length?'<div class="wb-native-validation" role="status"><b>'+(issues[0].severity==='warning'?'Warning':'Needs attention')+'</b><span>'+esc(issues[0].message||'Check this command')+'</span></div>':'')+
+ '<div class="wb-builder-layout"><section class="wb-canvas-section"><div class="wb-section-toolbar"><div><small>WORKSPACE</small><b>'+nodes.length+' nodes · '+edges.length+' wires</b></div><span class="wb-hint">Drag nodes · tap matching sockets to connect · tap a node to configure</span><div class="wb-canvas-tools"><button type="button" data-wb-fit title="Fit workspace">Fit</button><button type="button" data-wb-zoom="-" title="Zoom out">−</button><span id="wb-zoom-label">'+Math.round(W.zoom*100)+'%</span><button type="button" data-wb-zoom="+" title="Zoom in">＋</button></div></div><div class="wb-viewport" id="wb-viewport"><div class="wb-world-frame" id="wb-world-frame"><div class="wb-world" id="wb-world"><svg class="wb-wires" id="wb-wires" viewBox="0 0 2400 1800" preserveAspectRatio="none"></svg>'+(nodes.length?nodes.map(renderNode).join(''):'<div class="wb-canvas-empty"><span>⌘</span><b>Your command starts here</b><p>Add a trigger from the Node Library, then connect it to actions. Select a node to configure it.</p></div>')+'</div></div><div class="wb-canvas-help">Pan the workspace · drag a node to arrange your flow</div></div>'+(W.pendingSocket?'<div class="wb-connect-banner">Choose a compatible '+(W.pendingSocket.direction==='out'?'input':'output')+' socket to finish this connection. <button type="button" data-wb-cancel-connect>Cancel</button></div>':'')+'</section><div class="wb-pane-splitter" data-wb-resize role="separator" aria-orientation="horizontal" aria-label="Resize workspace and node library" tabindex="0"><span></span></div>'+libraryMarkup()+'</div>'+(W.testResult?'<section class="wb-test-result"><b>Latest safe test</b><pre>'+esc(JSON.stringify(W.testResult,null,2))+'</pre></section>':'')+(W.configNodeId?configDialogMarkup():'')+'</main>';
+}function updateZoom(){
  const frame=document.getElementById('wb-world-frame'),world=document.getElementById('wb-world'),label=document.getElementById('wb-zoom-label');
  if(frame){frame.style.width=(2400*W.zoom)+'px';frame.style.height=(1800*W.zoom)+'px'}
  if(world)world.style.transform='scale('+W.zoom+')';
@@ -470,9 +449,13 @@ function deleteConfiguredNode(){
 function bindBuilder(){
  const view=document.getElementById('view');if(!view)return;
  view.onclick=async event=>{
-  const button=event.target.closest('[data-wb-back],[data-wb-save],[data-wb-test],[data-wb-add],[data-wb-category],[data-wb-manage-engines],[data-wb-config],[data-wb-open-config],[data-wb-apply-config],[data-wb-cancel-config],[data-wb-delete-node],[data-wb-disconnect],[data-wb-remove-edge],[data-wb-modal-close],[data-wb-socket],[data-wb-new],[data-wb-fit],[data-wb-zoom],[data-wb-cancel-connect],[data-wb-scope]');
+  const button=event.target.closest('[data-wb-back],[data-wb-save],[data-wb-test],[data-wb-add],[data-wb-category],[data-wb-manage-engines],[data-wb-more-toggle],[data-wb-account-toggle],[data-wb-enabled-toggle],[data-wb-delete-workflow],[data-wb-config],[data-wb-open-config],[data-wb-apply-config],[data-wb-cancel-config],[data-wb-delete-node],[data-wb-disconnect],[data-wb-remove-edge],[data-wb-modal-close],[data-wb-socket],[data-wb-new],[data-wb-fit],[data-wb-zoom],[data-wb-cancel-connect],[data-wb-scope]');
   if(!button)return;
   if(button.hasAttribute('data-wb-back')){backFromWorkspace();return}
+  if(button.hasAttribute('data-wb-more-toggle')){W.moreOpen=!W.moreOpen;renderWorkspace();return}
+  if(button.hasAttribute('data-wb-account-toggle')){switchBuilderAccount(W.account==='private'?'public':'private');return}
+  if(button.hasAttribute('data-wb-enabled-toggle')){W.draft.enabled=!W.draft.enabled;markDirty();renderWorkspace();return}
+  if(button.hasAttribute('data-wb-delete-workflow')){await deleteWorkflow();return}
   if(button.hasAttribute('data-wb-save')){await saveWorkflow();return}
   if(button.hasAttribute('data-wb-test')){await testWorkflow();return}
   if(button.dataset.wbAdd){addNode(button.dataset.wbAdd);return}
@@ -487,7 +470,7 @@ function bindBuilder(){
   if(button.hasAttribute('data-wb-disconnect')){const id=W.configNodeId;W.draft.edges=W.draft.edges.filter(edge=>edge.from!==id&&edge.to!==id);W.configNodeId=null;W.configDraft=null;W.pendingSocket=null;markDirty();renderWorkspace();return}
   if(button.dataset.wbRemoveEdge){W.draft.edges=W.draft.edges.filter(edge=>edge.id!==button.dataset.wbRemoveEdge);markDirty();renderWorkspace();return}
   if(button.hasAttribute('data-wb-socket')){connectSockets(button);return}
-  if(button.hasAttribute('data-wb-new')){if(W.dirty&&!confirm('Discard unsaved command changes and create a new command?'))return;W.draft=newDraft(W.account);W.isNew=true;W.dirty=false;W.validation=null;W.testResult=null;W.selectedNodeId=null;W.message='';renderWorkspace();return}
+  if(button.hasAttribute('data-wb-new')){if(W.dirty&&!confirm('Discard unsaved command changes and create a new command?'))return;W.moreOpen=false;W.draft=newDraft(W.account);W.isNew=true;W.dirty=false;W.validation=null;W.testResult=null;W.selectedNodeId=null;W.message='';renderWorkspace();return}
   if(button.hasAttribute('data-wb-fit')){fitCanvas();return}
   if(button.dataset.wbZoom){W.zoom=Math.min(1.5,Math.max(.28,W.zoom+(button.dataset.wbZoom==='+'?.1:-.1)));updateZoom();requestAnimationFrame(drawWires);return}
   if(button.hasAttribute('data-wb-cancel-connect')){W.pendingSocket=null;renderWorkspace();return}
@@ -544,6 +527,14 @@ async function testWorkflow(){
  if(W.isNew){note('Save this command before testing it.','error');return}
  W.busy=true;W.message='Running safe test…';renderWorkspace();
  try{W.testResult=await api('visual-commands/'+encodeURIComponent(W.draft.id)+'/test',{method:'POST',body:{}});W.message='Safe test completed. Live WhatsApp actions are suppressed.';W.messageKind='success'}
+ catch(error){W.message=error.message;W.messageKind='error'}
+ finally{W.busy=false;renderWorkspace()}
+}
+async function deleteWorkflow(){
+ if(W.busy||W.isNew||!W.draft)return;
+ if(!confirm('Delete this saved command? This cannot be undone.'))return;
+ const id=W.draft.id;W.busy=true;renderWorkspace();
+ try{await api('visual-commands/'+encodeURIComponent(id),{method:'DELETE'});W.workflows=W.workflows.filter(item=>item.id!==id);W.draft=newDraft(W.account);W.isNew=true;W.dirty=false;W.validation=null;W.testResult=null;W.selectedNodeId=null;W.configNodeId=null;W.configDraft=null;W.moreOpen=false;W.message='Command deleted.';W.messageKind='success'}
  catch(error){W.message=error.message;W.messageKind='error'}
  finally{W.busy=false;renderWorkspace()}
 }

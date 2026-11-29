@@ -1239,20 +1239,22 @@ fun ConversationScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     quickReactions.forEachIndexed { index, emoji ->
-                        androidx.compose.material3.TextButton(
-                            onClick = { chooseReaction(emoji) },
-                            modifier = Modifier.weight(1f)
+                        Box(
+                            Modifier.weight(1f).height(40.dp).clip(CircleShape)
+                                .clickable { chooseReaction(emoji) }
                                 .testTag("message-reaction-choice-$index")
-                                .semantics { contentDescription = "React with $emoji" }
+                                .semantics { contentDescription = "React with $emoji" },
+                            contentAlignment = Alignment.Center
                         ) {
                             Text(emoji, fontSize = 21.sp)
                         }
                     }
-                    androidx.compose.material3.TextButton(
-                        onClick = { showMoreReactions = !showMoreReactions },
-                        modifier = Modifier.size(40.dp)
+                    Box(
+                        Modifier.size(40.dp).clip(CircleShape)
+                            .clickable { showMoreReactions = !showMoreReactions }
                             .testTag("message-more-reactions")
-                            .semantics { contentDescription = "More reactions" }
+                            .semantics { contentDescription = "More reactions" },
+                        contentAlignment = Alignment.Center
                     ) {
                         Text(if (showMoreReactions) "−" else "+", fontSize = 22.sp, fontWeight = FontWeight.Medium)
                     }
@@ -1266,11 +1268,12 @@ fun ConversationScreen(
                         extraReactions.chunked(6).forEachIndexed { rowIndex, row ->
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
                                 row.forEachIndexed { columnIndex, emoji ->
-                                    androidx.compose.material3.TextButton(
-                                        onClick = { chooseReaction(emoji) },
-                                        modifier = Modifier.weight(1f)
+                                    Box(
+                                        Modifier.weight(1f).height(40.dp)
+                                            .clickable { chooseReaction(emoji) }
                                             .testTag("message-extra-reaction-$rowIndex-$columnIndex")
-                                            .semantics { contentDescription = "React with $emoji" }
+                                            .semantics { contentDescription = "React with $emoji" },
+                                        contentAlignment = Alignment.Center
                                     ) {
                                         Text(emoji, fontSize = 21.sp)
                                     }

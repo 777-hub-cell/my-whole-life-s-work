@@ -1,5 +1,7 @@
 package com.aharane.studio.features.chats
 
+import androidx.compose.ui.test.printToString
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
@@ -375,10 +377,26 @@ class ConversationScreenTest {
         compose.waitForIdle()
         // The question must survive option edits and IME dismissal.
         compose.onNodeWithTag("poll-question").assertTextEquals("Lunch?")
-        compose.onNodeWithTag("poll-create-submit")
-            .assertIsEnabled()
-            .assertIsDisplayed()
-            .performClick()
+        val submit = compose.onNodeWithTag("poll-create-submit")
+        try {
+            submit.assertIsEnabled().assertIsDisplayed().performClick()
+        } catch (failure: AssertionError) {
+            val instrumentation = InstrumentationRegistry.getInstrumentation()
+            val bounds = runCatching { submit.fetchSemanticsNode().boundsInWindow.toString() }.getOrDefault("unavailable")
+            android.util.Log.e("AharanePoll", "Submit bounds in window: $bounds")
+            android.util.Log.e("AharanePoll", compose.onRoot(useUnmergedTree = true).printToString())
+            val screenshot = instrumentation.uiAutomation.takeScreenshot()
+            if (screenshot != null) {
+                val directory = instrumentation.targetContext.getExternalFilesDir(null)
+                if (directory != null) {
+                    java.io.File(directory, "poll-failure.png").outputStream().use {
+                        screenshot.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it)
+                    }
+                }
+                screenshot.recycle()
+            }
+            throw failure
+        }
         compose.waitForIdle()
         val created = createdPoll.get()
             ?: throw AssertionError("The Create poll button did not invoke its callback.")

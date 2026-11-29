@@ -80,7 +80,18 @@ jobs:
           arch: x86_64
           profile: pixel_7
           disable-animations: true
-          script: cd aharane/android && sh ./ci-gradle-retry.sh connectedDebugAndroidTest
+          script: |
+            cd aharane/android && sh -c 'status=0; sh ./ci-gradle-retry.sh connectedDebugAndroidTest || status=$?; mkdir -p build/poll-diagnostics; adb logcat -d -s AharanePoll:E > build/poll-diagnostics/poll-log.txt; adb pull /sdcard/Android/data/com.aharane.studio/files/poll-failure.png build/poll-diagnostics/poll-failure.png || true; exit "$status"'
+      - name: Upload instrumentation failure diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: aharane-instrumentation-diagnostics
+          path: |
+            aharane/android/build/poll-diagnostics/
+            aharane/android/app/build/reports/androidTests/
+          if-no-files-found: warn
+          retention-days: 14
       - name: Assemble debug APK
         working-directory: aharane/android
         run: sh ./ci-gradle-retry.sh assembleDebug

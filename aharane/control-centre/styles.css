@@ -644,7 +644,8 @@ body.aharane-workspace-open .app{height:100dvh;min-height:100dvh;overflow:hidden
 .message-unit.outgoing .b{align-self:flex-end}
 .message-unit .reaction-chips{display:flex;align-items:center;gap:4px;flex-wrap:wrap;max-width:100%;min-height:20px;margin-top:-11px;padding:0 8px;position:relative;z-index:2;pointer-events:none}
 .message-unit.outgoing .reaction-chips{align-self:flex-end}
-.message-unit .reaction-chip{display:inline-flex;align-items:center;justify-content:center;gap:3px;min-width:25px;height:24px;box-sizing:border-box;padding:1px 6px;border:1px solid #dce5df;border-radius:999px;background:var(--surf);color:var(--ink);font-size:15px;line-height:1;box-shadow:0 1px 2px #00000012;pointer-events:auto}
+.message-unit .reaction-chip{display:inline-flex;align-items:center;justify-content:center;gap:3px;min-width:25px;height:24px;box-sizing:border-box;padding:1px 6px;border:1px solid #dce5df;border-radius:999px;background:var(--surf);color:var(--ink);font:inherit;font-size:15px;line-height:1;box-shadow:0 1px 2px #00000012;pointer-events:auto;appearance:none;cursor:pointer}
+.message-unit .reaction-chip:focus-visible{outline:2px solid var(--acc);outline-offset:2px}.message-unit .reaction-chip:hover{background:var(--soft)}
 .message-unit .reaction-chip small{font-size:10px;font-weight:700;line-height:1;color:var(--mut)}
 .message-unit .reaction-chip.mine{border-color:var(--acc);box-shadow:0 0 0 1px color-mix(in srgb,var(--acc) 45%,transparent),0 1px 2px #00000012}
 .message-quick-actions{display:none;position:absolute;top:-15px;right:8px;z-index:3;width:29px;height:29px;padding:0;border:1px solid var(--line);border-radius:50%;background:var(--surf);color:var(--mut);font-size:20px;line-height:1;box-shadow:var(--sh);cursor:pointer}

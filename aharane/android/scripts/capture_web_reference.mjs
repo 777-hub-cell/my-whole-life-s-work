@@ -280,8 +280,9 @@ try {
   await delay(200);
   await shot("19-chat-conversation-desktop");
   const desktopTarget = page.locator('#msgs .b[data-i="5"]');
-  await desktopTarget.hover();
-  await page.locator('#msgs .b[data-i="5"] .message-quick-actions').click();
+  const desktopTargetBox = await desktopTarget.boundingBox();
+  if (!desktopTargetBox) throw new Error("The desktop sample reply is not visible.");
+  await page.mouse.click(desktopTargetBox.x + desktopTargetBox.width / 2, desktopTargetBox.y + desktopTargetBox.height / 2, { button: "right" });
   await page.waitForSelector("#chat-message-pop [data-message-action='reply']", { timeout: 5000 });
   await shot("22-chat-reaction-picker-desktop");
   console.log("Captured mobile and desktop Studio, Builder, Engine, Chat, reaction and quoted-reply screens using isolated sample chat data.");

@@ -907,7 +907,7 @@ function mapMessageP(row){
 function mapMessageBatchP(rows,chat){
  const previous=new Map((chat?.m||[]).filter(message=>message?.id).map(message=>[String(message.id),message]));
  const mapped=(Array.isArray(rows)?rows:[]).map(mapMessageP);
- const byId=new Map([...previous,...mapped].filter(message=>message?.id).map(message=>[String(message.id),message]));
+ const byId=new Map(previous);for(const message of mapped)if(message?.id)byId.set(String(message.id),message);
  for(const message of mapped){
   const id=message.quotedMessageId;if(!id)continue;
   const original=byId.get(id);

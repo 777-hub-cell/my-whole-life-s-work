@@ -255,6 +255,7 @@ class ConversationScreenTest {
                     conversation = conversation,
                     messages = history,
                     connected = true,
+                    hasOlderMessages = true,
                     onBack = {},
                     onSend = { _, _ -> }
                 )
@@ -262,6 +263,7 @@ class ConversationScreenTest {
         }
 
         compose.waitForIdle()
+        compose.onAllNodesWithTag("conversation-jump-to-latest").assertCountEquals(0)
         compose.onNodeWithTag("conversation-messages").performScrollToIndex(0)
         compose.waitForIdle()
         compose.onNodeWithTag("conversation-jump-to-latest").assertIsDisplayed().performClick()

@@ -318,8 +318,9 @@ fun ConversationScreen(
             val lastPreviouslyVisible = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index
             val atBottom = lastPreviouslyVisible == null ||
                 lastPreviouslyVisible >= listState.layoutInfo.totalItemsCount - 2
+            val latestMessageListIndex = visible.lastIndex + (if (hasOlderMessages) 1 else 0)
             if (!initialPositionApplied || atBottom || search.isNotBlank() || selectedSearchDay != null) {
-                listState.animateScrollToItem(visible.lastIndex)
+                listState.animateScrollToItem(latestMessageListIndex)
             }
             initialPositionApplied = true
         }
@@ -884,9 +885,7 @@ fun ConversationScreen(
                         .border(1.dp, StudioPalette.Line, RoundedCornerShape(22.dp))
                         .clickable {
                             conversationScope.launch {
-                                listState.animateScrollToItem(
-                                    visible.lastIndex + (if (hasOlderMessages) 1 else 0)
-                                )
+                                listState.animateScrollToItem(latestMessageListIndex)
                             }
                         }
                         .semantics { contentDescription = "Jump to latest messages" }

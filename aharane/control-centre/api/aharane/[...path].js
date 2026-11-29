@@ -182,8 +182,38 @@ function getUpstream() {
   return { url, clientId, clientSecret }
 }
 
-async function upstreamRequest(path, session, body, method = 'GET', search = '') {
+async function readRequestBody(req) {
+  const contentType = String(req.headers['content-type'] || '').toLowerCase()
+  const isJson = contentType.includes('application/json') || contentType.includes('+json')
+  const limit = isJson ? 2 * 1024 * 1024 : 24 * 1024 * 1024
+  const chunks = []
+  let total = 0
+  for await (const chunk of req) {
+    const bytes = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)
+    total += bytes.length
+    if (total > limit) {
+      const error = new Error('The request body exceeds the allowed upload size.')
+      error.statusCode = 413
+      throw error
+    }
+    chunks.push(bytes)
+  }
+  if (!total) return undefined
+  const body = Buffer.concat(chunks)
+  if (isJson) {
+    try { return JSON.parse(body.toString('utf8')) }
+    catch {
+      const error = new Error('The request contains invalid JSON.')
+      error.statusCode = 400
+      throw error
+    }
+  }
+  return body
+}
+
+async function upstreamRequest(path, session, body, method = 'GET', search = '', requestHeaders = {}) {
   const { url, clientId, clientSecret } = getUpstream()
+  const binaryBody = Buffer.isBuffer(body) || body instanceof Uint8Array
   const headers = {
     Accept: 'application/json',
     Origin: url.origin,
@@ -194,7 +224,15 @@ async function upstreamRequest(path, session, body, method = 'GET', search = '')
   } else if (session?.token) {
     headers.Authorization = 'Bearer ' + session.token
   }
-  if (body !== undefined) headers['Content-Type'] = 'application/json'
+  if (body !== undefined) {
+    headers['Content-Type'] = binaryBody
+      ? String(requestHeaders['content-type'] || 'application/octet-stream')
+      : 'application/json'
+  }
+  for (const name of ['x-media-type', 'x-file-name', 'x-voice-note', 'x-duration-seconds']) {
+    const value = requestHeaders[name]
+    if (value !== undefined) headers[name] = String(value)
+  }
   if (clientId && clientSecret) {
     headers['CF-Access-Client-Id'] = clientId
     headers['CF-Access-Client-Secret'] = clientSecret
@@ -203,7 +241,7 @@ async function upstreamRequest(path, session, body, method = 'GET', search = '')
   const response = await fetch(target, {
     method,
     headers,
-    body: body === undefined ? undefined : JSON.stringify(body),
+    body: body === undefined ? undefined : binaryBody ? body : JSON.stringify(body),
     cache: 'no-store',
     signal: AbortSignal.timeout(30000),
   })
@@ -215,10 +253,9 @@ async function upstreamRequest(path, session, body, method = 'GET', search = '')
     passwordSession: sessionFromSetCookie(response.headers),
   }
 }
-
 export const config = {
   api: {
-    bodyParser: { sizeLimit: '2mb' },
+    bodyParser: false,
     responseLimit: false,
   },
   maxDuration: 60,
@@ -242,8 +279,15 @@ export default async function handler(req, res) {
     return sendJson(res, 403, { ok: false, error: 'Cross-origin requests are not allowed.' })
   }
 
+  let requestBody
+  if (method !== 'GET') {
+    try { requestBody = await readRequestBody(req) }
+    catch (error) { return sendJson(res, error.statusCode || 400, { ok: false, error: error.message || 'Could not read the request body.' }) }
+    if (requestBody === undefined) return sendJson(res, 400, { ok: false, error: 'A request body is required.' })
+  }
+
   if (route === 'login' && method === 'POST') {
-    const token = String(req.body?.token || '')
+    const token = String(requestBody?.token || '')
     if (token.length < 32 || token.length > 512) return sendJson(res, 400, { ok: false, error: 'Enter a valid Aharane admin token.' })
     try {
       const verified = await upstreamRequest('/api/status', { kind: 'bootstrap', token })
@@ -268,13 +312,9 @@ export default async function handler(req, res) {
   if (!publicRoute && route !== 'auth/logout' && (!session?.token || session.token.length < 32 || session.token.length > 512)) {
     return sendJson(res, 401, { ok: false, error: 'Sign in to Aharane again.' })
   }
-  if (method !== 'GET' && method !== 'HEAD' && req.body === undefined) {
-    return sendJson(res, 400, { ok: false, error: 'A JSON request body is required.' })
-  }
-
   try {
     const requestUrl = new URL(req.url || '/', 'https://aharane-control-centre.invalid')
-    const result = await upstreamRequest(upstreamPath, publicRoute ? null : session, method === 'GET' ? undefined : req.body, method, requestUrl.search)
+    const result = await upstreamRequest(upstreamPath, publicRoute ? null : session, requestBody, method, requestUrl.search, req.headers)
 
     if (route === 'auth/logout') {
       clearSessionCookie(res)

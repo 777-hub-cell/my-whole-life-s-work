@@ -946,12 +946,14 @@ test('Web chat restores offline conversations and uses an encrypted idempotent o
 
 
 
-test('WhatsApp pairing opens as a native-style page from any tab and returns to its origin', async () => {
+test('WhatsApp pairing opens only from Home and returns to Home like the native app', async () => {
  const bridge=await read('../control-centre/production-bridge.js')
  const css=await read('../control-centre/styles.css')
  const pair=bridge.slice(bridge.indexOf('function pairViewP(){'),bridge.indexOf('async function getPairCodeP(){'))
  const openPair=bridge.slice(bridge.indexOf('openPairBaseP=openPair;'),bridge.indexOf('const chatsBaseP=chatsV;'))
  const leave=bridge.slice(bridge.indexOf('async function leavePairingP(){'),bridge.indexOf('async function saveOwnersP(){'))
+ const home=bridge.slice(bridge.indexOf('function homeViewP(){'),bridge.indexOf('function installFileSaveLifecycleP(){'))
+ const chats=bridge.slice(bridge.indexOf('const chatsBaseP=chatsV;'),bridge.indexOf('filesV=filesScreenP'))
  assert.ok(pair.includes('class="wa-pair-page"'))
  assert.ok(pair.includes('wa-pair-method-switch'))
  assert.ok(pair.includes('wa-pair-steps'))
@@ -960,14 +962,14 @@ test('WhatsApp pairing opens as a native-style page from any tab and returns to 
  assert.ok(pair.includes('wa-pair-code-display'))
  assert.ok(pair.includes('Keep this QR code private'))
  assert.ok(pair.includes('Never share a QR code or pairing code'))
- assert.ok(openPair.includes("S.tab='home';S.sub='pair'"), 'Pairing must open even when started from Chats or another tab.')
- assert.ok(openPair.includes('P.pairReturn={tab:returnTab,sub:returnSub}'), 'The previous destination must be remembered.')
- assert.ok(leave.includes('S.tab=target.tab'), 'Back must restore the tab used to open pairing.')
- assert.ok(leave.includes('P.pairReturn=null'))
+ assert.ok(home.includes('data-pair-account='))
+ assert.ok(openPair.includes("S.tab='home';S.sub='pair'"), 'Opening an account from Home must display its dedicated pairing page.')
+ assert.ok(!openPair.includes('pairReturn'), 'Pairing navigation must not depend on a shortcut from another tab.')
+ assert.ok(!chats.includes('data-pair-account='), 'Chats must not expose pairing shortcuts.')
+ assert.ok(leave.includes("S.tab='home';S.sub=null"), 'Back from pairing must return to Home.')
  assert.ok(css.includes('body.aharane-pairing-open .nav{display:none}'))
  assert.ok(css.includes('@media(max-width:600px)'))
 })
-
 test('Pairing cancellation and QR polling preserve a truthful connection state', async () => {
  const bridge=await read('../control-centre/production-bridge.js')
  const cancel=bridge.slice(bridge.indexOf('async function cancelPairingP(options={}){'),bridge.indexOf('async function selectPairMethodP(method){'))

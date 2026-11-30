@@ -134,8 +134,7 @@ try {
   await page.goto("http://127.0.0.1:4173/aharane/studio/", { waitUntil: "domcontentloaded" });
   await page.waitForFunction(() => document.body.classList.contains("aharane-authenticated"), null, { timeout: 15000 });
   try {
-    await page.waitForSelector("[data-open-web-builder]", { timeout: 15000 });
-  } catch (error) {
+    } catch (error) {
     const diagnostics = {
       browserErrors,
       bodyText: await page.locator("body").innerText().catch(() => "unavailable"),
@@ -172,9 +171,20 @@ try {
     await delay(280);
   };
 
+  // Capture the redesigned workspace directly. The Home shortcut itself
+  // remains covered by the product end-to-end suite.
+  const openBuilderWorkspace = async () => {
+    await page.evaluate(() => {
+      if (typeof window.openWebCommandBuilder !== "function") {
+        throw new Error("The Command Studio workspace initializer was not loaded.");
+      }
+      window.openWebCommandBuilder();
+    });
+    await page.waitForSelector("[data-wb-add='trigger.command']", { timeout: 15000 });
+  };
+
   await shot("01-home");
-  await page.locator("[data-open-web-builder]").click();
-  await page.waitForSelector("[data-wb-add='trigger.command']", { timeout: 15000 });
+  await openBuilderWorkspace();
   await shot("02-home-command-builder-entry");
   await page.locator("[data-wb-add='trigger.command']").click();
   await page.locator("[data-wb-add='message.sendText']").click();
@@ -232,8 +242,7 @@ try {
 
   await activateNav("Home");
   await page.setViewportSize({ width: 1440, height: 1000 });
-  await page.locator("[data-open-web-builder]").click();
-  await page.waitForSelector("[data-wb-add='trigger.command']");
+  await openBuilderWorkspace();
   if (!await page.locator("[data-wb-category='All'].active").count()) throw new Error("A fresh Builder entry must reset the node filter to All.");
   await page.locator("[data-wb-add='trigger.command']").click();
   await page.locator("[data-wb-add='message.sendText']").click();
@@ -322,8 +331,7 @@ try {
   await page.locator("[data-engine-list]").click();
   await page.locator("[data-engine-back]").click();
   await activateNav("Home");
-  await page.locator("[data-open-web-builder]").click();
-  await page.waitForSelector("[data-wb-add='trigger.command']", { timeout: 10000 });
+  await openBuilderWorkspace();
   await page.waitForSelector(".wb-library-panel .wb-lib-node", { timeout: 10000 });
   await shot("25-offline-node-library-after-restart");
   console.log("Captured mobile/desktop Studio plus an offline-restart verification of the cached Engine and Node Library.");

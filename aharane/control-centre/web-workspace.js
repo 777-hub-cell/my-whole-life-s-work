@@ -519,7 +519,7 @@ function connectSockets(button){
  if(!output||!input||output.type!==input.type||output.nodeId===input.nodeId){note('Connect an output to a matching input on a different node.','error');W.pendingSocket=null;return}
  if(W.draft.edges.some(edge=>edge.from===output.nodeId&&edge.fromSocket===output.socketId&&edge.to===input.nodeId&&edge.toSocket===input.socketId)){note('That connection already exists.','error');W.pendingSocket=null;return}
  W.draft.edges.push({id:uid(),from:output.nodeId,fromSocket:output.socketId,to:input.nodeId,toSocket:input.socketId});
- W.pendingSocket=null;markDirty();W.message='Connected '+portLabel(output.nodeId,output.socketId,'out')+' → '+portLabel(input.nodeId,input.socketId,'in')+'.';renderWorkspace();
+ W.pendingSocket=null;markDirty();W.message='Connection added.';renderWorkspace();
 }
 function updateConfigField(target){
  if(!W.configDraft)return;

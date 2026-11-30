@@ -1089,22 +1089,21 @@ function chatDomSignatureP(chat){
  ]));
 }
 async function restoreLocalChatMediaP(account,jid,chat){
- const messages=Array.isArray(chat?.m)?chat.m:[];
- for(const message of messages){
-  if(!message?.id||(!['sticker','vn','img','vid'].includes(message.k)&&!message.dl))continue;
+ const messages=(Array.isArray(chat?.m)?chat.m:[]).filter(message=>message?.id&&(['sticker','vn','img','vid'].includes(message.k)||message.dl));
+ await Promise.all(messages.map(async message=>{
   const key=account+'|'+jid+'|'+String(message.id);
   let url=P.chatMediaUrls.get(key);
   if(!url){
    try{
     const saved=await chatStoreP().readMedia(account,chatIdentityP(account),message.id);
-    if(!saved?.blob?.size)continue;
+    if(!saved?.blob?.size)return;
     url=URL.createObjectURL(saved.blob);P.chatMediaUrls.set(key,url);
     if(message.k==='vn'&&Array.isArray(saved.waveform)&&saved.waveform.length)message.wf=saved.waveform;
-   }catch(error){P.chatCacheError=String(error?.message||error);continue}
+   }catch(error){P.chatCacheError=String(error?.message||error);return}
   }
   if(['sticker','vn','img','vid'].includes(message.k))message.u=url;
   else message.dl=url;
- }
+ }));
 }
 async function writeChatCacheP(account,type,identity,value){
  try{
@@ -1622,7 +1621,7 @@ async function downloadChatMediaP(index,automatic=false){
  message.loading=true;drawMsgs();
  const endpoint='chats/'+account+'/'+encodeURIComponent(chat.jid)+'/media/'+encodeURIComponent(message.id)+'/download';
  try{
-  if(!message.u)await apiP(endpoint,{method:'POST',body:pack({})});
+  if(!message.u&&!message.dl)await apiP(endpoint,{method:'POST',body:pack({})});
   try{
    const response=await fetch(API+'/chats/'+account+'/media/'+encodeURIComponent(message.id),{credentials:'same-origin',cache:'no-store'});
    if(!response.ok)throw new Error('Downloaded media could not be read from Aharane storage.');
@@ -1702,7 +1701,10 @@ function observeVisibleAutoChatMediaP(){
  if(!root||S.chat===null||S.tab!=='chats'||!navigator.onLine||P.chatOffline||typeof IntersectionObserver==='undefined')return;
  const account=S.cacc==='private'?'private':'public';
  const eligible=message=>{
-  if(!message||message.mediaAvailable!==true||message.mediaUnavailable||message.loading||!message.id||!['sticker','vn'].includes(message.k))return false;
+  if(!message||message.mediaAvailable!==true||message.mediaUnavailable||message.loading||!message.id)return false;
+  const automaticKind=message.k==='sticker'||message.k==='vn';
+  const alreadyDownloaded=Boolean(message.u||message.dl);
+  if(!automaticKind&&!alreadyDownloaded)return false;
   const key=account+'|'+CH[S.chat]?.jid+'|'+String(message.id);
   return !P.chatMediaUrls.has(key);
  };

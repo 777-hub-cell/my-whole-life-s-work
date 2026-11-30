@@ -32,7 +32,6 @@ try {
   // screens are still the real app; API fixtures are isolated to this screenshot run.
   let savedWorkflow = null;
   let offlineNetwork = false;
-  let forceEmptyChats = false;
   let pairingRequested = false;
   const sampleLibrary = [
     { category: "Triggers and events", nodes: [
@@ -129,7 +128,7 @@ try {
       pairingRequested = false;
       body = { ok: true };
     }
-    else if (path === "chats/private") body = { ok: true, chats: forceEmptyChats ? [] : sampleChats, preferences: { pinned: [], muted: [], archived: [] } };
+    else if (path === "chats/private") body = { ok: true, chats: sampleChats, preferences: { pinned: [], muted: [], archived: [] } };
     else if (path.startsWith("chats/private/") && path.includes("/sync")) body = {
       ok: true, messages: sampleMessages, pollUpdates: [],
       deletedMessageIds: [], remoteDeletedMessages: [],
@@ -401,21 +400,24 @@ try {
   await shot("27-chat-appearance-page-mobile");
   await page.locator("#chat-appearance-page [data-app-action='back']").click();
 
-  // Verify the empty-chat CTA opens the same full-screen pairing page as Home,
-  // and that the page returns to the tab that launched it.
-  forceEmptyChats = true;
+  // Native flow: Home account row -> its dedicated pairing page -> Back to Home.
   pairingRequested = false;
   await page.reload({ waitUntil: "domcontentloaded" });
   await page.waitForFunction(() => document.body.classList.contains("aharane-authenticated"), null, { timeout: 15000 });
   await activateNav("Chats");
-  await page.waitForSelector(".chats-empty [data-pair-account='private']", { timeout: 15000 });
-  await page.locator(".chats-empty [data-pair-account='private']").click();
+  await page.waitForSelector(".chat-row-wrap", { timeout: 15000 });
+  if (await page.locator("#view [data-pair-account]").count() !== 0) {
+    throw new Error("Chats must not contain a WhatsApp pairing shortcut; pairing belongs to Home.");
+  }
+  await activateNav("Home");
+  await page.waitForSelector("#view [data-pair-account='private']", { timeout: 10000 });
+  await page.locator("#view [data-pair-account='private']").click();
   await page.waitForSelector(".wa-pair-page", { timeout: 10000 });
-  if (await page.locator("#nav").evaluate(el => getComputedStyle(el).display !== "none") === true) {
-    throw new Error("Pairing should open as a full-screen in-app flow without the bottom navigation.");
+  if (await page.locator("#nav").evaluate(el => getComputedStyle(el).display) !== "none") {
+    throw new Error("Home-launched pairing should open as a full-screen page without bottom navigation.");
   }
   if (await page.locator(".wa-pair-page #wa-pair-title").innerText() !== "Link Private account") {
-    throw new Error("The Private WhatsApp pairing page did not open from Chats.");
+    throw new Error("The Private pairing page did not open from its Home account row.");
   }
   await page.locator("#prod-pair-code").click();
   await page.waitForSelector(".wa-pair-code-display strong", { timeout: 10000 });
@@ -428,26 +430,21 @@ try {
   await page.waitForSelector("#prod-qr-panel svg", { timeout: 10000 });
   await shot("30-whatsapp-pairing-qr-mobile");
   await page.locator("#prod-pair-back").click();
-  await page.waitForSelector(".chats-empty [data-pair-account='private']", { timeout: 10000 });
-  if (await page.locator("#nav").evaluate(el => getComputedStyle(el).display === "none")) {
-    throw new Error("Returning from pairing should restore the Chats navigation.");
+  await page.waitForSelector("#view [data-pair-account='private']", { timeout: 10000 });
+  if (await page.locator("#nav").evaluate(el => getComputedStyle(el).display) === "none") {
+    throw new Error("Back from pairing should restore Home navigation.");
   }
-  await activateNav("Home");
-  await page.locator('[data-pair-account="public"]').click();
+  await page.locator("#view [data-pair-account='public']").click();
   await page.waitForSelector(".wa-pair-page", { timeout: 10000 });
   if (!(await page.locator(".wa-pair-number strong").innerText()).includes("2348000000002")) {
     throw new Error("The Public pairing page did not use its own saved WhatsApp number.");
   }
   await shot("31-whatsapp-public-pairing-mobile");
   await page.locator("#prod-pair-back").click();
-  if (await page.locator("#nav").evaluate(el => getComputedStyle(el).display === "none")) {
-    throw new Error("Returning from Public pairing should restore the Home navigation.");
+  if (await page.locator("#nav").evaluate(el => getComputedStyle(el).display) === "none") {
+    throw new Error("Returning from Public pairing should restore Home navigation.");
   }
-  forceEmptyChats = false;
   pairingRequested = false;
-  await page.reload({ waitUntil: "domcontentloaded" });
-  await page.waitForFunction(() => document.body.classList.contains("aharane-authenticated"), null, { timeout: 15000 });
-
   await page.setViewportSize({ width: 1440, height: 1000 });
   await activateNav("Chats");
   await page.locator(".chat-row-wrap .row").first().click();

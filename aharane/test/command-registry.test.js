@@ -114,6 +114,20 @@ test('command parser preserves argument text and rejects malformed names', () =>
   assert.equal(parseCommand('!bad/name'), null)
 })
 
+test('the real public !ping command replies to a verified direct Public message', async () => {
+  const registry = await loadCommandRegistry(new URL('../commands/', import.meta.url), { scope: 'public' })
+  const replies = []
+  const handled = await dispatchCommand({
+    registry,
+    rawText: '!ping',
+    prefix: '!',
+    auth: publicAuth(strangerJid),
+    context: { reply: async value => replies.push(String(value)) },
+  })
+  assert.equal(handled, true)
+  assert.deepEqual(replies, ['Aharane is online.'])
+})
+
 test('public wiki command provides usage without a query and fetches a short article summary', async () => {
   const originalFetch = globalThis.fetch
   const requests = []

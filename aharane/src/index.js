@@ -27,6 +27,7 @@ import {
 } from './whatsapp-contract.js'
 import { loadCommandRegistry, dispatchCommand, parseCommand } from './command-registry.js'
 import { resolveExecutionAuthorization } from './authorization.js'
+import { createCommandCooldown } from './command-cooldown.js'
 import { loadOwnerConfig, normalizeOwnerConfig, saveOwnerConfig } from './owner-config.js'
 import { createWhatsAppDiscovery } from './whatsapp-discovery.js'
 import { compareUpdateContents, extractUpdateArchive, inspectUpdateArchive, MAX_ARCHIVE_BYTES, normalizeUpdatePath } from './update-manager.js'
@@ -226,7 +227,9 @@ let shuttingDown = false
 let sourceMutationTail = Promise.resolve()
 
 const seenMessageIds = new Map()
-const commandTimes = new Map()
+const allowCommand = createCommandCooldown({
+  getCooldownSeconds: accountId => studioSettings?.[accountId]?.commandCooldown ?? 1.2,
+})
 const studioClients = new Set()
 let studioEventSequence = 0
 
@@ -400,19 +403,6 @@ async function requireAdmin(req, res, next) {
   } catch {
     res.status(500).json({ ok: false, error: 'Could not verify the admin session.' })
   }
-}
-
-function allowCommand(sender) {
-  const now = Date.now()
-  const previous = commandTimes.get(sender) || 0
-  const configuredCooldown = Number(studioSettings?.[sender.split(':')[0]]?.commandCooldown ?? 1.2)
-  const cooldownMs = Number.isFinite(configuredCooldown) ? Math.max(0, configuredCooldown * 1000) : 1200
-  if (cooldownMs > 0 && now - previous < cooldownMs) return false
-  commandTimes.set(sender, now)
-  if (commandTimes.size > 500) {
-    for (const [key, at] of commandTimes) if (now - at > 60_000) commandTimes.delete(key)
-  }
-  return true
 }
 
 async function readJsonFile(filePath) {
@@ -1308,7 +1298,7 @@ async function handleMessages(sessionId, currentSocket, event) {
     // Message Received workflows run only after the same account-specific
     // authorization gates used by the existing command dispatcher.
     if (allowedForAutomation && sessionId === 'public' &&
-        allowCommand('visual-message:' + (senderJid || remoteJid))) {
+        allowCommand(sessionId, senderJid || remoteJid, 'visual-message')) {
       for (const workflow of visualCommandStore.findMessageTriggers(sessionId)) {
         try {
           const result = await executeVisualWorkflow(workflow, { store: visualCommandStore, context: workflowContext, runEngine: runStoredEngine, deduplicate: true })
@@ -1332,7 +1322,7 @@ async function handleMessages(sessionId, currentSocket, event) {
     const commandIdentity = sessionId === 'private'
       ? ownerConfig.privateOwnerNumber
       : (senderNumberFromJid(senderJid) || senderJid || remoteJid)
-    if (!allowCommand(sessionId + ':' + commandIdentity)) {
+    if (!allowCommand(sessionId, commandIdentity, parsedCommand.name)) {
       if (sessionId === 'public') {
         logger.info({ event: 'whatsapp.command.ignored', sessionId, command, reason: 'rate-limited' })
         publishStudioEvent('whatsapp.command.ignored', { sessionId, command, reason: 'rate-limited' })

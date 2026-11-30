@@ -981,6 +981,7 @@ test('WhatsApp pairing opens only from Home and returns to Home like the native 
  assert.ok(!openPair.includes('pairReturn'), 'Pairing navigation must not depend on a shortcut from another tab.')
  assert.ok(!chats.includes('data-pair-account='), 'Chats must not expose pairing shortcuts.')
  assert.ok(leave.includes("S.tab='home';S.sub=null"), 'Back from pairing must return to Home.')
+ assert.ok(leave.indexOf("S.tab='home';S.sub=null;render()")<leave.indexOf('await refreshRuntimeP()'), 'Back navigation must restore Home immediately instead of waiting for the network refresh.')
  assert.ok(css.includes('body.aharane-pairing-open .nav{display:none}'))
  assert.ok(css.includes('@media(max-width:600px)'))
 })

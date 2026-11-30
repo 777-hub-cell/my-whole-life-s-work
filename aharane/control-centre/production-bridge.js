@@ -7,7 +7,7 @@ const pack=JSON.stringify;
 // Shared preview callbacks replaced by the live production bridge. Keep these
 // bindings declared inside this strict-mode closure before installBridgeP assigns them.
 let filesBase, openFileBase, actBase, moreBase, homeBase, bubBase, openChatBase, bindBase, openPairBaseP, drawMsgsBaseP;
-const P={runtime:null,snapshot:null,owners:{},env:[],metrics:{},activity:[],packages:[],packageError:'',filesError:'',fileMeta:new Map(),fileData:new Map(),pending:false,stale:false,changedCount:0,uploadProgress:null,chatTimer:null,chatRefreshBusy:false,chatSearchTimer:null,chatSearchQuery:'',chatSearchResults:[],chatSearchLoading:false,chatSearchError:'',messageFingerprints:new Map(),qrTimer:null,statusTimer:null,chatJid:'',chatLoaded:false,visibility:null,visibilityChats:[],selectedMessageIds:new Set(),bulkMode:false,chatAppearance:null,chatAppearanceVersion:1,chatAnimationKey:'',chatAnimationSeen:new Set(),chatAnimationBaseline:true};
+const P={runtime:null,snapshot:null,owners:{},env:[],metrics:{},activity:[],packages:[],packageError:'',filesError:'',fileMeta:new Map(),fileData:new Map(),pending:false,stale:false,changedCount:0,uploadProgress:null,chatTimer:null,chatRefreshBusy:false,chatSearchTimer:null,chatSearchQuery:'',chatSearchResults:[],chatSearchLoading:false,chatSearchError:'',messageFingerprints:new Map(),qrTimer:null,statusTimer:null,chatJid:'',chatLoaded:false,visibility:null,visibilityChats:[],selectedMessageIds:new Set(),bulkMode:false,chatAppearance:null,chatAppearanceVersion:1,chatAnimationKey:'',chatAnimationSeen:new Set(),chatAnimationBaseline:true,chatOffline:false,chatCacheError:'',chatLoadStates:new Map(),chatPagination:new Map(),chatOutboxUrls:new Map(),chatReconnectBusy:false,chatHistoryLoading:new Set()};
 const fileAutosaveTimersP=new Map(),fileAutosaveBusyP=new Set(),fileAutosaveQueuedP=new Map();
 const fileLocalDraftsP=new Map(),fileAutosaveConflictsP=new Set();
 const FILE_LOCAL_DRAFTS_KEY='aharane-files-local-drafts-v1';
@@ -82,9 +82,86 @@ async function submitLoginP(e){
  }catch(error){m.textContent=error.message;b.disabled=false}
 }
 async function showLoginP(){
+ await chatStoreP().setMeta('offline-enabled',false).catch(()=>{});
  document.body.classList.remove('aharane-authenticated');document.body.classList.add('aharane-booting');P.offline=false;stopTimersP();
  try{const a=await apiP('auth/status');loginPanelP();setLoginModeP(Boolean(a.setupRequired))}
  catch(error){loginPanelP();setLoginModeP(false);Q('#prod-auth-message').textContent=error.message}
+}
+async function restoreOfflineWorkspaceP(reason){
+ try{
+  const unlocked=await chatStoreP().meta('offline-enabled');
+  if(unlocked?.value!==true)return false;
+  const last=await chatStoreP().meta('active-account');
+  const preferred=last?.value==='public'?'public':'private';
+  for(const account of [preferred,preferred==='private'?'public':'private']){
+   const cached=await readChatCacheP(account,'chat-list','');
+   if(!cached)continue;
+   P.owners={};
+   P.runtime={accounts:{
+    private:{connected:false,registered:true,state:'offline'},
+    public:{connected:false,registered:true,state:'offline'},
+   }};
+   P.snapshot={uptimeSeconds:0};P.metrics={};P.activity=[];P.env=[];
+   P.offline=true;P.chatOffline=true;P.chatLoaded=true;P.chatCacheError='';
+   P.chatJid='';S.chat=null;S.cacc=account;S.tab='chats';S.sub=null;
+   applyChatListP(cached,'');
+   document.body.classList.remove('aharane-booting');
+   document.body.classList.add('aharane-authenticated');
+   render();
+   return true;
+  }
+ }catch(error){P.chatCacheError=String(error?.message||error)}
+ return false;
+}
+function installChatNetworkLifecycleP(){
+ if(window.__aharaneChatNetworkLifecycle)return;
+ window.__aharaneChatNetworkLifecycle=true;
+ window.addEventListener('offline',()=>{
+  P.chatOffline=true;
+  if(S.chat!==null)renderChatSyncStateP();
+  else if(S.tab==='chats')render();
+ });
+ window.addEventListener('online',async()=>{
+  if(P.chatReconnectBusy)return;
+  P.chatReconnectBusy=true;
+  try{
+   await connectLiveP();
+   if(!P.offline){
+    for(const account of ['private','public']){
+     if(P.runtime?.accounts?.[account]?.connected){
+      await recoverInterruptedOutboxP(account);
+      void flushChatOutboxP(account);
+     }
+    }
+   }
+  }catch(error){P.chatOffline=true;notifyP(error.message||'Chat reconnection is unavailable.')}
+  finally{P.chatReconnectBusy=false}
+ });
+}
+function installOutboxControlsP(){
+ if(window.__aharaneOutboxControls)return;
+ window.__aharaneOutboxControls=true;
+ document.addEventListener('click',event=>{
+  const retry=event.target?.closest?.('[data-outbox-retry]');
+  if(!retry)return;
+  event.preventDefault();event.stopPropagation();
+  const chat=CH[S.chat];
+  if(chat?.jid)void retryOutboxItemP(S.cacc==='private'?'private':'public',chat.jid,retry.dataset.outboxRetry);
+ },true);
+}
+async function loadOlderChatHistoryP(){
+ const chat=CH[S.chat];if(!chat?.jid||!navigator.onLine)return;
+ const account=S.cacc==='private'?'private':'public',key=chatStateKeyP(account,chat.jid);
+ const page=P.chatPagination.get(key);
+ if(!page?.hasOlder||P.chatHistoryLoading.has(key))return;
+ const before=Number(page.oldest?.timestamp)||0,beforeId=String(page.oldest?.id||'');
+ if(!before)return;
+ const el=Q('#msgs'),oldHeight=el?.scrollHeight||0,oldTop=el?.scrollTop||0;
+ P.chatHistoryLoading.add(key);
+ try{
+  await loadMessagesP(S.chat,before,beforeId);
+  if(el&&Q('#msgs')===el)el.scrollTop=oldTop+Math.max(0,el.scrollHeight-oldHeight);
+ }finally{P.chatHistoryLoading.delete(key)}
 }
 async function connectLiveP(){
  try{
@@ -106,17 +183,20 @@ async function connectLiveP(){
   else{P.packages=[];P.packageError=initial[7].reason?.message||'Saved packages could not be loaded.'}
   if(initial[8].status==='fulfilled')P.filesError=''
   else P.filesError=initial[8].reason?.message||'Source files could not be loaded.'
-  applyRuntimeP();applyEnvP();P.offline=false;
+  applyRuntimeP();applyEnvP();P.offline=false;P.chatOffline=false;P.chatCacheError='';
+  await chatStoreP().setMeta('offline-enabled',true).catch(()=>{});
   document.body.classList.remove('aharane-booting');document.body.classList.add('aharane-authenticated');
   render();
+  for(const account of ['private','public'])if(P.runtime?.accounts?.[account]?.connected){void recoverInterruptedOutboxP(account).then(()=>flushChatOutboxP(account)).catch(()=>{})}
   P.statusTimer=setInterval(()=>{if(!document.hidden)refreshRuntimeP().catch(()=>{})},20000);
   if(navigator.serviceWorker)navigator.serviceWorker.register('/aharane/studio/sw.js',{scope:'/aharane/studio/'}).catch(()=>{});
  }catch(error){
   if(error.status===401){await showLoginP();return}
   P.offline=true;
+  if(await restoreOfflineWorkspaceP(error))return;
   document.body.classList.remove('aharane-booting');document.body.classList.add('aharane-authenticated');
   Q('#view').innerHTML='<div class="card" style="padding:20px;margin-top:24px"><h1>Studio temporarily unavailable</h1><p class="sub" id="studio-connect-error"></p><button class="btn p" id="studio-retry">Retry connection</button></div>';
-  Q('#studio-connect-error').textContent=error.message||'Could not connect to the Aharane service.';
+  Q('#studio-connect-error').textContent=P.chatCacheError||error.message||'Could not connect to the Aharane service.';
   Q('#studio-retry').onclick=()=>connectLiveP();
  }
 }
@@ -889,7 +969,7 @@ function changePasswordP(){
  sheet('<h3>Change Studio password</h3><form id="prod-password-form"><label class="d" for="old-password">Current password</label><input class="field" id="old-password" type="password" required><label class="d" for="new-password" style="display:block;margin-top:12px">New password (12–128 characters)</label><input class="field" id="new-password" type="password" minlength="12" maxlength="128" required><div class="btns"><button class="btn" type="button" onclick="closeSheet()">Cancel</button><button class="btn p">Save password</button></div></form>');
  Q('#prod-password-form').onsubmit=async e=>{e.preventDefault();try{await apiP('auth/change-password',{method:'POST',body:pack({currentPassword:Q('#old-password').value,newPassword:Q('#new-password').value})});closeSheet();notifyP('Password changed')}catch(error){notifyP(error.message)}};
 }
-async function signOutP(){try{await apiP('auth/logout',{method:'POST',body:pack({})})}catch{}await showLoginP()}
+async function signOutP(){try{await apiP('auth/logout',{method:'POST',body:pack({})})}catch{}await chatStoreP().setMeta('offline-enabled',false).catch(()=>{});await showLoginP()}
 function mapMessageP(row){
  const m={id:row.id||'',d:row.fromMe?'o':'i',t:row.text||'',ts:Number(row.timestamp)||Date.now(),r:row.status==='read',
   mediaAvailable:row.mediaAvailable===true,mediaUnavailable:row.mediaUnavailable||'',ptt:row.ptt===true,dur:Number(row.duration)||0,
@@ -902,7 +982,9 @@ function mapMessageP(row){
  else if(row.type==='video'){m.k='vid';m.u=row.mediaUrl||'';m.f=row.fileName||'Video'}
  else if(row.type==='audio'){m.k='vn';m.u=row.mediaUrl||'';m.f=row.fileName||'Audio'}
  else if(row.type==='document'){m.f=row.fileName||'Attachment';m.z=fsz(row.size||0);m.dl=row.mediaUrl||''}
- if(row.pushName)m.s=row.pushName;return m;
+ if(row.pushName)m.s=row.pushName;
+ if(row.deletedByRemote===true){m.deletedByRemote=true;m.t='This message was deleted.';m.k='';m.u='';m.dl='';m.f='';m.mediaAvailable=false;m.mediaUnavailable=''}
+ return m;
 }
 function mapMessageBatchP(rows,chat){
  const previous=new Map((chat?.m||[]).filter(message=>message?.id).map(message=>[String(message.id),message]));
@@ -975,105 +1057,353 @@ function drawChatVisibilityP(account,search){
 }
 
 
-const CHAT_CACHE_DB_P='aharane-encrypted-chat-cache-v1';
-let chatCacheDbPromiseP=null;
-const chatCacheKeysP=new Map();
-function openChatCacheDbP(){
- if(chatCacheDbPromiseP)return chatCacheDbPromiseP;
- chatCacheDbPromiseP=new Promise((resolve,reject)=>{
-  if(!('indexedDB' in window)||!window.isSecureContext||!window.crypto?.subtle){reject(new Error('Encrypted browser storage is unavailable.'));return}
-  const request=indexedDB.open(CHAT_CACHE_DB_P,1);
-  request.onupgradeneeded=()=>{const db=request.result;if(!db.objectStoreNames.contains('keys'))db.createObjectStore('keys',{keyPath:'scope'});if(!db.objectStoreNames.contains('records'))db.createObjectStore('records',{keyPath:'id'})};
-  request.onsuccess=()=>resolve(request.result);request.onerror=()=>reject(request.error);request.onblocked=()=>reject(new Error('Encrypted chat storage is blocked by another tab.'));
- });
- return chatCacheDbPromiseP;
+function chatStoreP(){
+ if(!window.AharaneChatLocalStore)throw new Error('Encrypted chat storage is unavailable in this browser.');
+ return window.AharaneChatLocalStore;
 }
-function chatIdbGetP(store,key){return openChatCacheDbP().then(db=>new Promise((resolve,reject)=>{const tx=db.transaction(store,'readonly'),r=tx.objectStore(store).get(key);r.onsuccess=()=>resolve(r.result||null);r.onerror=()=>reject(r.error)}))}
-function chatIdbPutP(store,value){return openChatCacheDbP().then(db=>new Promise((resolve,reject)=>{const tx=db.transaction(store,'readwrite');tx.objectStore(store).put(value);tx.oncomplete=()=>resolve(true);tx.onerror=()=>reject(tx.error);tx.onabort=()=>reject(tx.error)}))}
-function chatIdbGetAllP(store){return openChatCacheDbP().then(db=>new Promise((resolve,reject)=>{const tx=db.transaction(store,'readonly'),r=tx.objectStore(store).getAll();r.onsuccess=()=>resolve(r.result||[]);r.onerror=()=>reject(r.error)}))}
-function chatIdbDeleteManyP(store,keys){if(!keys.length)return Promise.resolve(true);return openChatCacheDbP().then(db=>new Promise((resolve,reject)=>{const tx=db.transaction(store,'readwrite'),objectStore=tx.objectStore(store);keys.forEach(key=>objectStore.delete(key));tx.oncomplete=()=>resolve(true);tx.onerror=()=>reject(tx.error);tx.onabort=()=>reject(tx.error)}))}
-async function chatHashP(value){const data=new TextEncoder().encode(String(value));const hash=await crypto.subtle.digest('SHA-256',data);return Array.from(new Uint8Array(hash)).map(x=>x.toString(16).padStart(2,'0')).join('')}
-async function chatScopeP(account){
- if(!window.isSecureContext||!window.crypto?.subtle||!('indexedDB' in window))return null;
- const identity=account==='private'?String(P.owners?.privateOwnerNumber||P.owners?.ownerNumber||''):[P.owners?.publicBotNumber||'',P.owners?.publicOwnerNumber||''].join('|');
- if(!identity.replace(/\|/g,'').trim())return null;
- return'aharane-chat-v1:'+account+':'+await chatHashP(identity);
+function chatIdentityP(account){
+ if(account==='private')return String(P.owners?.privateOwnerNumber||P.owners?.ownerNumber||'');
+ return [P.owners?.publicBotNumber||'',P.owners?.publicOwnerNumber||''].join('|');
 }
-async function chatKeyP(scope){
- if(chatCacheKeysP.has(scope))return chatCacheKeysP.get(scope);
- const promise=(async()=>{const old=await chatIdbGetP('keys',scope);if(old?.key)return old.key;const key=await crypto.subtle.generateKey({name:'AES-GCM',length:256},false,['encrypt','decrypt']);await chatIdbPutP('keys',{scope,key,createdAt:Date.now()});return key})();
- chatCacheKeysP.set(scope,promise);try{return await promise}catch(error){chatCacheKeysP.delete(scope);throw error}
-}
-const CHAT_CACHE_MAX_MESSAGE_CHATS_P=150;
-const CHAT_CACHE_MAX_BYTES_P=20*1024*1024;
-async function pruneChatCacheP(scope){
- try{
-  const rows=(await chatIdbGetAllP('records')).filter(row=>row.scope===scope&&row.type==='messages').sort((a,b)=>(Number(b.updatedAt)||0)-(Number(a.updatedAt)||0));
-  let kept=0,bytes=0;const remove=[];
-  for(const row of rows){
-   const size=Number(row.sizeBytes)||Number(row.ciphertext?.byteLength)||0;
-   if(kept<CHAT_CACHE_MAX_MESSAGE_CHATS_P&&bytes+size<=CHAT_CACHE_MAX_BYTES_P){kept++;bytes+=size}
-   else remove.push(row.id);
-  }
-  await chatIdbDeleteManyP('records',remove);
- }catch(error){console.warn('[Aharane] Encrypted chat cache pruning unavailable:',String(error?.message||error))}
+function chatStateKeyP(account,jid){return account+'|'+jid}
+function setChatLoadStateP(account,jid,state){P.chatLoadStates.set(chatStateKeyP(account,jid),state)}
+function getChatLoadStateP(account,jid){return P.chatLoadStates.get(chatStateKeyP(account,jid))||''}
+function createClientMessageIdP(){
+ if(crypto.randomUUID)return crypto.randomUUID().replace(/-/g,'');
+ return Array.from(crypto.getRandomValues(new Uint8Array(16)),byte=>byte.toString(16).padStart(2,'0')).join('');
 }
 function cacheableChatMessageP(message){
  if(!message?.viewOnce)return message;
- // Keep only a neutral marker. View Once captions, text, file metadata and media
- // URLs must never be written to the persistent device cache.
  return{id:String(message.id||''),fromMe:message.fromMe===true,timestamp:Number(message.timestamp)||0,type:String(message.type||''),viewOnce:true,viewOnceViewed:message.viewOnceViewed===true,status:String(message.status||''),reactions:Array.isArray(message.reactions)?message.reactions.slice(0,10):[]};
 }
 async function writeChatCacheP(account,type,identity,value){
  try{
-  const scope=await chatScopeP(account);if(!scope)return false;
-  const clear=new TextEncoder().encode(JSON.stringify(value));
-  if(clear.byteLength>1024*1024)return false;
-  const key=await chatKeyP(scope),id=scope+':'+await chatHashP(type+'|'+String(identity||'')),iv=crypto.getRandomValues(new Uint8Array(12));
-  const cipher=await crypto.subtle.encrypt({name:'AES-GCM',iv},key,clear);
-  await chatIdbPutP('records',{id,scope,type,iv:iv.buffer,ciphertext:cipher,sizeBytes:clear.byteLength,updatedAt:Date.now()});
-  if(type==='messages')await pruneChatCacheP(scope);
-  return true;
- }catch(error){console.warn('[Aharane] Encrypted chat cache write unavailable:',String(error?.message||error));return false}
+  const result=await chatStoreP().writeRecord(account,chatIdentityP(account),type,identity,value);
+  if(result){P.chatCacheError='';await chatStoreP().setMeta('active-account',account)}
+  return result;
+ }catch(error){P.chatCacheError=String(error?.message||error);console.warn('[Aharane] Encrypted chat cache write unavailable:',P.chatCacheError);return false}
 }
 async function readChatCacheP(account,type,identity){
- try{const scope=await chatScopeP(account);if(!scope)return null;const id=scope+':'+await chatHashP(type+'|'+String(identity||'')),record=await chatIdbGetP('records',id);if(!record||record.scope!==scope||record.type!==type)return null;const key=await chatKeyP(scope),clear=await crypto.subtle.decrypt({name:'AES-GCM',iv:new Uint8Array(record.iv)},key,record.ciphertext);return JSON.parse(new TextDecoder().decode(clear))}
- catch(error){console.warn('[Aharane] Encrypted chat cache read unavailable:',String(error?.message||error));return null}
+ try{
+  const value=await chatStoreP().readRecord(account,chatIdentityP(account),type,identity);
+  if(value)P.chatCacheError='';
+  return value;
+ }catch(error){P.chatCacheError=String(error?.message||error);console.warn('[Aharane] Encrypted chat cache read unavailable:',P.chatCacheError);return null}
 }
-function applyChatListP(payload,current){
- const prefs=payload.preferences||{pinned:[],muted:[],archived:[]},pinned=new Set(prefs.pinned||[]),muted=new Set(prefs.muted||[]),archived=new Set(prefs.archived||[]);
- P.chatPreferences=prefs;CH.splice(0,CH.length,...(payload.chats||[]).map(c=>({jid:c.jid,n:c.name||String(c.jid||'').split('@')[0],g:c.group===true||String(c.jid).endsWith('@g.us'),mem:[],un:Number(c.unreadCount)||0,pinned:pinned.has(c.jid),muted:muted.has(c.jid),archived:archived.has(c.jid),m:[{d:c.fromMe?'o':'i',t:c.lastMessage||'',ts:Number(c.timestamp)||Date.now()}]})));
- if(current&&S.chat!==null){const i=CH.findIndex(c=>c.jid===current);if(i>=0)S.chat=i;else S.chat=null}
+function mergeChatRowsP(existing,incoming){
+ const rows=new Map();
+ for(const row of [...(Array.isArray(existing)?existing:[]),...(Array.isArray(incoming)?incoming:[])]){
+  const id=String(row?.id||'');if(!id)continue;
+  rows.set(id,row);
+ }
+ return [...rows.values()].sort((a,b)=>(Number(a.timestamp)||0)-(Number(b.timestamp)||0)||String(a.id).localeCompare(String(b.id)));
 }
-
+function outboxMessageP(item){
+ const media=item.kind==='media';
+ const message={
+  id:item.remoteMessageId||('local-'+item.clientMessageId),
+  d:'o',t:String(item.text||item.caption||''),ts:Number(item.createdAt)||Date.now(),r:false,
+  reactions:[],quotedMessageId:String(item.quotedMessageId||''),quotedMessageText:String(item.quotedMessageText||''),
+  localOutboxState:String(item.state||'PENDING'),localOutboxError:String(item.lastError||''),
+  localOutboxClientId:String(item.clientMessageId||''),localOutboxMedia:media
+ };
+ if(media){
+  const mime=String(item.mimeType||'application/octet-stream');
+  message.f=String(item.fileName||'Attachment');
+  message.sz=Number(item.blob?.size)||Number(item.sizeBytes)||0;
+  message.z=fsz(message.sz);
+  if(mime==='image/webp')message.k='img';
+  else if(mime.startsWith('image/'))message.k='img';
+  else if(mime.startsWith('video/'))message.k='vid';
+  else if(mime.startsWith('audio/'))message.k='vn';
+  if(item.blob instanceof Blob){
+   const key=String(item.clientMessageId);
+   let url=P.chatOutboxUrls.get(key);
+   if(!url){url=URL.createObjectURL(item.blob);P.chatOutboxUrls.set(key,url)}
+   message.u=url;message.b=item.blob;
+  }
+ }
+ if(message.quotedMessageId){
+  const original=CH[S.chat]?.m?.find(row=>String(row.id||'')===message.quotedMessageId);
+  message.q={id:message.quotedMessageId,ref:original||{id:message.quotedMessageId},n:'You',t:original?(original.t||original.f||'Message'):(message.quotedMessageText||'Message')};
+ }
+ return message;
+}
+async function applyOutboxToChatP(chat,account){
+ if(!chat?.jid)return;
+ try{
+  const items=await chatStoreP().listOutbox(account,chatIdentityP(account),chat.jid);
+  const byId=new Map((chat.m||[]).filter(row=>row?.id).map(row=>[String(row.id),row]));
+  for(const item of items){
+   const remoteId=String(item.remoteMessageId||'');
+   if(item.state==='SENT'&&remoteId&&byId.has(remoteId)){
+    await chatStoreP().deleteOutbox(account,chatIdentityP(account),item.clientMessageId);
+    const url=P.chatOutboxUrls.get(item.clientMessageId);if(url){URL.revokeObjectURL(url);P.chatOutboxUrls.delete(item.clientMessageId)}
+    continue;
+   }
+   const message=outboxMessageP(item);
+   byId.set(String(message.id),message);
+  }
+  chat.m=[...byId.values()].sort((a,b)=>(Number(a.ts)||0)-(Number(b.ts)||0)||String(a.id||'').localeCompare(String(b.id||'')));
+ }catch(error){P.chatCacheError=String(error?.message||error);console.warn('[Aharane] Encrypted outgoing queue could not be read:',P.chatCacheError)}
+}
+function renderChatSyncStateP(){
+ const chat=S.chat==null?null:CH[S.chat],msgs=Q('#msgs');
+ if(!chat||!msgs)return;
+ const account=S.cacc==='private'?'private':'public',state=getChatLoadStateP(account,chat.jid);
+ let bannerText='';
+ if(P.chatOffline&&chat.m.length)bannerText='Offline · showing messages saved on this device. Queued messages will send when the connection returns.';
+ else if(state==='cache-error')bannerText='Saved chat data could not be unlocked. Aharane kept the encrypted records and did not replace them.';
+ else if(state==='loading'&&!chat.m.length)bannerText='Opening saved conversation…';
+ else if(state==='offline-unavailable'&&!chat.m.length)bannerText='No saved message history is available on this device. Reconnect to load this conversation.';
+ else if(state==='unavailable'&&!chat.m.length)bannerText='This conversation is no longer available from the linked account.';
+ let banner=Q('#chat-sync-state');
+ if(bannerText){
+  if(!banner){banner=document.createElement('div');banner.id='chat-sync-state';banner.className='chat-sync-state';Q('#msgs')?.parentElement?.insertBefore(banner,msgs)}
+  banner.textContent=bannerText;
+ }else banner?.remove();
+ const empty=state==='empty'&&chat.m.length===0;
+ if(empty&&!msgs.querySelector('.chat-empty-state')){
+  msgs.innerHTML='<div class="chat-empty-state"><strong>No messages yet</strong><span>Messages from this conversation will appear here.</span></div>';
+ }else if(!empty)msgs.querySelector('.chat-empty-state')?.remove();
+}
+function applyRemoteDeletionMarkersP(rows,markers){
+ const byId=new Map((markers||[]).map(item=>[String(item.messageId||item.id||''),Number(item.deletedAtMillis)||0]));
+ return rows.map(row=>byId.has(String(row.id||''))?{...row,deletedByRemote:true,deletedAtMillis:byId.get(String(row.id||''))}:row);
+}
 async function refreshChatsP(){
- const account=S.cacc==='private'?'private':'public',current=P.chatJid,cached=await readChatCacheP(account,'chat-list','');
- if(cached&&S.cacc===account){applyChatListP(cached,current);P.chatLoaded=true;if(S.tab==='chats')render()}
- const r=await apiP('chats/'+account+'?limit=500');if(S.cacc!==account)return;
- const payload={chats:r.chats||[],preferences:r.preferences||{pinned:[],muted:[],archived:[]}};
- applyChatListP(payload,current);P.messageFingerprints.clear();await writeChatCacheP(account,'chat-list','',payload);
+ const account=S.cacc==='private'?'private':'public',current=P.chatJid;
+ const cached=await readChatCacheP(account,'chat-list','');
+ if(cached&&S.cacc===account){
+  applyChatListP(cached,current);P.chatLoaded=true;
+  if(S.tab==='chats')render();
+ }
+ try{
+  const r=await apiP('chats/'+account+'?limit=500');
+  if(S.cacc!==account)return;
+  const payload={chats:r.chats||[],preferences:r.preferences||{pinned:[],muted:[],archived:[]}};
+  applyChatListP(payload,current);P.messageFingerprints.clear();
+  await writeChatCacheP(account,'chat-list','',payload);
+  P.chatOffline=false;P.chatLoaded=true;
+  await chatStoreP().setMeta('active-account',account);
+  return payload;
+ }catch(error){
+  if(error.status===401)throw error;
+  P.chatOffline=true;
+  P.chatLoaded=Boolean(cached);
+  if(cached){if(S.tab==='chats')render();return cached}
+  throw error;
+ }
 }
-async function loadMessagesP(index=S.chat,before=0){
- let c=CH[index];if(!c?.jid)return;const jid=c.jid,account=S.cacc==='private'?'private':'public',key=account+'|'+jid+'|'+(before||'latest');P.chatJid=jid;
- if(!before){const cached=await readChatCacheP(account,'messages',jid);if(cached&&Array.isArray(cached.messages)&&S.cacc===account&&CH[index]?.jid===jid){c=CH[index];c.m=mapMessageBatchP(cached.messages,c);const fp=JSON.stringify(cached.messages.map(m=>[m.id,m.timestamp,m.type,m.text,m.status,m.mediaUrl,m.viewOnceViewed,m.reactions,m.mediaAvailable,m.ptt,m.quotedMessageId,m.quotedMessageText]));P.messageFingerprints.set(key,fp);if(S.chat===index)drawMsgs()}}
- const url='chats/'+account+'/'+encodeURIComponent(jid)+'/messages?limit=500'+(before?'&before='+encodeURIComponent(before):''),r=await apiP(url);
- if(S.cacc!==account||CH[index]?.jid!==jid)return;
- const messages=Array.isArray(r.messages)?r.messages:[],fingerprint=JSON.stringify(messages.map(m=>[m.id,m.timestamp,m.type,m.text,m.status,m.mediaUrl,m.viewOnceViewed,m.reactions,m.mediaAvailable,m.ptt,m.quotedMessageId,m.quotedMessageText]));
- if(P.messageFingerprints.get(key)===fingerprint){if(!before&&S.chat===index&&P.chatAnimationKey===account+'|'+jid)P.chatAnimationBaseline=false;return;}
- P.messageFingerprints.set(key,fingerprint);c=CH[index];c.m=mapMessageBatchP(messages,c);if(before&&P.chatAnimationKey===account+'|'+jid)for(const message of c.m)if(message?.id)P.chatAnimationSeen.add(String(message.id));
- if(!before){const safe=messages.map(cacheableChatMessageP);await writeChatCacheP(account,'messages',jid,{messages:safe,cachedAt:Date.now(),hasMore:Boolean(r.hasMore),nextBefore:r.nextBefore||null})}
- if(S.chat===index){drawMsgs();if(!before)P.chatAnimationBaseline=false}
+async function loadMessagesP(index=S.chat,before=0,beforeId=''){
+ let c=CH[index];if(!c?.jid)return;
+ const jid=c.jid,account=S.cacc==='private'?'private':'public',fingerprintKey=account+'|'+jid+'|'+(before||'latest');
+ P.chatJid=jid;
+ const cached=await readChatCacheP(account,'messages',jid);
+ let rows=Array.isArray(cached?.messages)?cached.messages.slice():[];
+ if(!before){
+  if(cached&&Array.isArray(cached.messages)){
+   c.m=mapMessageBatchP(rows,c);
+   const oldest=cached.oldest||rows.reduce((best,row)=>!best||Number(row.timestamp)<Number(best.timestamp)||(Number(row.timestamp)===Number(best.timestamp)&&String(row.id)<String(best.id))?row:best,null);
+   P.chatPagination.set(chatStateKeyP(account,jid),{
+    hasOlder:Boolean(cached.hasOlder||cached.hasMore),
+    oldest:{timestamp:Number(oldest?.timestamp)||0,id:String(oldest?.id||'')},
+    cursor:cached.cursor||{},
+   });
+   await applyOutboxToChatP(c,account);
+   setChatLoadStateP(account,jid,rows.length?'cached':'empty');
+   if(S.chat===index)drawMsgs();
+  }else{
+   // A chat-list preview is not a saved message. Never render it as a
+   // conversation bubble when no local history record exists.
+   c.m=[];
+   await applyOutboxToChatP(c,account);
+   setChatLoadStateP(account,jid,P.chatCacheError?'cache-error':'loading');
+   if(S.chat===index)drawMsgs();
+  }
+ }
+ try{
+  const base='chats/'+account+'/'+encodeURIComponent(jid);
+  let payload,initialFetch=false;
+  if(before){
+   let query='?before='+encodeURIComponent(before)+'&limit=200';
+   if(beforeId)query+='&beforeId='+encodeURIComponent(beforeId);
+   payload=await apiP(base+'/sync'+query);
+  }else if(cached){
+   let cursor=cached.cursor||{};
+   if(!Number(cursor.timestamp)&&rows.length){
+    const newest=rows.reduce((best,row)=>!best||Number(row.timestamp)>Number(best.timestamp)||(Number(row.timestamp)===Number(best.timestamp)&&String(row.id)>String(best.id))?row:best,null);
+    cursor={timestamp:Number(newest?.timestamp)||0,id:String(newest?.id||'')};
+   }
+   let query='?limit=200';
+   if(Number(cursor.timestamp)>0)query+='&after='+encodeURIComponent(cursor.timestamp)+'&afterId='+encodeURIComponent(cursor.id||'');
+   payload=await apiP(base+'/sync'+query);
+  }else{
+   payload=await apiP(base+'/sync?limit=500');
+   initialFetch=true;
+   void apiP(base+'/messages?limit=1').catch(()=>{});
+  }
+  if(S.cacc!==account||CH[index]?.jid!==jid)return;
+  let incoming=[...(payload.messages||[]),...(!before?(payload.pollUpdates||[]):[])];
+  let deleted=[...(payload.deletedMessageIds||[])],remoteDeleted=[...(payload.remoteDeletedMessages||[])];
+  let page=payload,rounds=0;
+  if(!before){
+   while(page.hasNewer&&page.messages?.length&&rounds<4){
+    const last=(page.messages||[]).reduce((best,row)=>!best||Number(row.timestamp)>Number(best.timestamp)||(Number(row.timestamp)===Number(best.timestamp)&&String(row.id)>String(best.id))?row:best,null);
+    if(!last)break;
+    page=await apiP(base+'/sync?after='+encodeURIComponent(Number(last.timestamp)||0)+'&afterId='+encodeURIComponent(String(last.id||''))+'&limit=200');
+    incoming.push(...(page.messages||[]),...(page.pollUpdates||[]));
+    deleted.push(...(page.deletedMessageIds||[]));remoteDeleted.push(...(page.remoteDeletedMessages||[]));
+    rounds++;
+   }
+  }
+  rows=mergeChatRowsP(rows,incoming);
+  const deletedSet=new Set(deleted.map(String));
+  if(deletedSet.size)rows=rows.filter(row=>!deletedSet.has(String(row.id||'')));
+  rows=applyRemoteDeletionMarkersP(rows,remoteDeleted);
+  const newest=rows.reduce((best,row)=>!best||Number(row.timestamp)>Number(best.timestamp)||(Number(row.timestamp)===Number(best.timestamp)&&String(row.id)>String(best.id))?row:best,null);
+  const oldest=rows.reduce((best,row)=>!best||Number(row.timestamp)<Number(best.timestamp)||(Number(row.timestamp)===Number(best.timestamp)&&String(row.id)<String(best.id))?row:best,null);
+  const previousCursor=cached?.cursor||{};
+  const cursor=before
+   ?{timestamp:Number(previousCursor.timestamp)||Number(newest?.timestamp)||0,id:String(previousCursor.id||newest?.id||'')}
+   :{timestamp:Number(newest?.timestamp)||Number(previousCursor.timestamp)||0,id:String(newest?.id||previousCursor.id||'')};
+  const hasOlder=before?Boolean(payload.hasOlder):Boolean(cached?.hasOlder||payload.hasOlder||(initialFetch&&incoming.length>=500));
+  const nextCache={
+   messages:rows.map(cacheableChatMessageP),
+   cursor,
+   oldest:{timestamp:Number(oldest?.timestamp)||0,id:String(oldest?.id||'')},
+   hasOlder,
+   syncedAt:Date.now(),
+   hasCachedHistory:true,
+  };
+  await writeChatCacheP(account,'messages',jid,nextCache);
+  P.chatPagination.set(chatStateKeyP(account,jid),{hasOlder,oldest:nextCache.oldest,cursor});
+  c=CH[index];c.m=mapMessageBatchP(rows,c);
+  await applyOutboxToChatP(c,account);
+  P.messageFingerprints.set(fingerprintKey,JSON.stringify(rows.map(m=>[m.id,m.timestamp,m.type,m.text,m.status,m.mediaUrl,m.viewOnceViewed,m.reactions,m.mediaAvailable,m.ptt,m.quotedMessageId,m.quotedMessageText,m.deletedByRemote])));
+  P.chatOffline=false;
+  setChatLoadStateP(account,jid,c.m.length?'ready':'empty');
+  if(S.chat===index)drawMsgs();
+  if(!before&&P.chatAnimationKey===account+'|'+jid)P.chatAnimationBaseline=false;
+  return c.m;
+ }catch(error){
+  if(error.status===401){void showLoginP();throw error}
+  if(S.cacc!==account||CH[index]?.jid!==jid)return;
+  P.chatOffline=!navigator.onLine||!error.status||error.status>=500;
+  await applyOutboxToChatP(c,account);
+  if(error.status===404)setChatLoadStateP(account,jid,'unavailable');
+  else if(c.m.length)setChatLoadStateP(account,jid,'cached-offline');
+  else if(cached&&Array.isArray(cached.messages)&&cached.messages.length===0)setChatLoadStateP(account,jid,'empty');
+  else setChatLoadStateP(account,jid,P.chatCacheError?'cache-error':'offline-unavailable');
+  if(S.chat===index)drawMsgs();
+  return c.m;
+ }
+}
+async function retryOutboxItemP(account,jid,clientMessageId){
+ await chatStoreP().updateOutbox(account,chatIdentityP(account),jid,clientMessageId,{state:'PENDING',lastError:'',nextAttemptAt:0});
+ await flushChatOutboxP(account,jid,clientMessageId,true);
+}
+async function removeOutboxItemP(account,jid,clientMessageId){
+ const url=P.chatOutboxUrls.get(clientMessageId);if(url){URL.revokeObjectURL(url);P.chatOutboxUrls.delete(clientMessageId)}
+ await chatStoreP().deleteOutbox(account,chatIdentityP(account),clientMessageId);
+ const chat=CH[S.chat];if(chat?.jid===jid){await applyOutboxToChatP(chat,account);if(S.chat!==null)drawMsgs()}
+}
+async function flushChatOutboxP(account,jid='',onlyId='',force=false){
+ if(!navigator.onLine||!P.runtime?.accounts?.[account]?.connected)return;
+ let items;
+ try{items=await chatStoreP().listOutbox(account,chatIdentityP(account),jid||undefined)}catch(error){P.chatCacheError=String(error?.message||error);return}
+ for(const item of items){
+  if(onlyId&&item.clientMessageId!==onlyId)continue;
+  if(['SENT','SENDING','UNCERTAIN'].includes(item.state))continue;
+  if(item.state==='FAILED'&&!force)continue;
+  if(Number(item.nextAttemptAt)>Date.now()&&!force)continue;
+  try{
+   await chatStoreP().updateOutbox(account,chatIdentityP(account),item.jid,item.clientMessageId,{state:'SENDING',lastError:''});
+   const base='chats/'+account+'/'+encodeURIComponent(item.jid);
+   let response;
+   if(item.kind==='text'){
+    response=await apiP(base+'/send',{method:'POST',body:pack({text:item.text,quotedMessageId:item.quotedMessageId||'',clientMessageId:item.clientMessageId})});
+   }else{
+    if(!(item.blob instanceof Blob)||!item.blob.size)throw new Error('The queued attachment is missing from encrypted local storage.');
+    response=await apiP(base+'/media',{method:'POST',body:await item.blob.arrayBuffer(),headers:{
+     'Content-Type':item.mimeType||'application/octet-stream',
+     'X-Media-Type':item.mimeType||'application/octet-stream',
+     'X-File-Name':encodeURIComponent(item.fileName||'attachment'),
+     'X-Caption':item.caption||'',
+     'X-Voice-Note':item.isVoiceNote?'true':'false',
+     'X-Duration-Seconds':String(item.durationSeconds||0),
+     'X-Client-Message-Id':item.clientMessageId,
+    }});
+   }
+   await chatStoreP().updateOutbox(account,chatIdentityP(account),item.jid,item.clientMessageId,{
+    state:'SENT',lastError:'',remoteMessageId:String(response.message||''),nextAttemptAt:0,
+   });
+   const current=CH[S.chat];
+   if(current?.jid===item.jid&&S.cacc===account){
+    P.messageFingerprints.delete(account+'|'+item.jid+'|latest');
+    await loadMessagesP(S.chat);
+   }
+  }catch(error){
+   if(error.status===401){await chatStoreP().updateOutbox(account,chatIdentityP(account),item.jid,item.clientMessageId,{state:'PENDING',lastError:'Sign in again to send this saved message.'});void showLoginP();return}
+   const uncertain=error.status===409;
+   const permanent=Number(error.status)>=400&&Number(error.status)<500&&!uncertain;
+   const attempts=(Number(item.attempts)||0)+1;
+   const nextAttemptAt=Date.now()+Math.min(5*60*1000,5000*Math.pow(2,Math.min(attempts-1,6)));
+   await chatStoreP().updateOutbox(account,chatIdentityP(account),item.jid,item.clientMessageId,{
+    state:uncertain?'UNCERTAIN':permanent?'FAILED':'PENDING',
+    attempts,nextAttemptAt,
+    lastError:uncertain?'The server cannot confirm whether this message was delivered. Aharane will not resend it automatically. Check the conversation first.':String(error?.message||'Message remains safely queued on this device.'),
+   });
+   if(!navigator.onLine||!error.status||Number(error.status)>=500)P.chatOffline=!navigator.onLine||!error.status;
+   const current=CH[S.chat];
+   if(current?.jid===item.jid&&S.cacc===account){await applyOutboxToChatP(current,account);drawMsgs()}
+  }
+ }
+}
+async function recoverInterruptedOutboxP(account){
+ try{
+  const items=await chatStoreP().listOutbox(account,chatIdentityP(account));
+  for(const item of items)if(item.state==='SENDING'){
+   await chatStoreP().updateOutbox(account,chatIdentityP(account),item.jid,item.clientMessageId,{state:'PENDING',lastError:'Recovered an interrupted send; retry will reuse its original ID.'});
+  }
+ }catch(error){P.chatCacheError=String(error?.message||error)}
 }
 async function sendChatP(msg){
  const c=CH[S.chat];if(!c?.jid)throw new Error('Open a conversation first.');
- const account=S.cacc==='private'?'private':'public',base='chats/'+account+'/'+encodeURIComponent(c.jid);
- if(msg.t)await apiP(base+'/send',{method:'POST',body:pack({text:msg.t,quotedMessageId:S.rp?.ref?.id||''})});
- else if(msg.b instanceof Blob)await apiP(base+'/media',{method:'POST',body:await msg.b.arrayBuffer(),headers:{'Content-Type':'application/octet-stream','X-Media-Type':msg.b.type||'application/octet-stream','X-File-Name':encodeURIComponent(msg.f||'attachment'),'X-Voice-Note':msg.ptt?'true':'false','X-Duration-Seconds':String(msg.dur||0)}});
- else return;
+ const account=S.cacc==='private'?'private':'public';
+ const quoted=msg.q||S.rp||null;
+ const quotedMessageId=String(quoted?.ref?.id||quoted?.id||'');
+ const quotedMessageText=String(quoted?.t||quoted?.ref?.t||'');
+ const isMedia=msg.b instanceof Blob;
+ if(!msg.t&&!isMedia)return;
+ const clientMessageId=createClientMessageIdP();
+ const item={
+  account,jid:c.jid,clientMessageId,kind:isMedia?'media':'text',
+  text:isMedia?'':String(msg.t||''),caption:isMedia?String(msg.caption||''):'',
+  quotedMessageId,quotedMessageText,
+  createdAt:Number(msg.ts)||Date.now(),
+  state:'PENDING',attempts:0,nextAttemptAt:0,lastError:'',remoteMessageId:'',
+  mimeType:isMedia?(msg.b.type||'application/octet-stream'):'',
+  fileName:isMedia?String(msg.f||'attachment'):'',
+  isVoiceNote:isMedia&&msg.ptt===true,
+  durationSeconds:isMedia?Math.max(0,Number(msg.dur)||0):0,
+  blob:isMedia?msg.b:null,
+ };
+ await chatStoreP().enqueueOutbox(account,chatIdentityP(account),item);
  S.rp=null;if(typeof rpDraw==='function')rpDraw();
  P.messageFingerprints.delete(account+'|'+c.jid+'|latest');
- await loadMessagesP(S.chat,0);
+ await applyOutboxToChatP(c,account);
+ setChatLoadStateP(account,c.jid,c.m.length?'ready':'cached');
+ if(S.chat!==null)drawMsgs();
+ if(typeof animateLatestChatMessage==='function')animateLatestChatMessage('sending');
+ if(!navigator.onLine||!P.runtime?.accounts?.[account]?.connected){
+  notifyP('Saved securely on this device · will send when the account reconnects.');
+ }else{
+  void flushChatOutboxP(account,c.jid,clientMessageId);
+ }
+ return true;
 }
+async function attachLiveP(file){try{await sendChatP({b:file,f:file.name,ts:Date.now()})}catch(error){notifyP(error.message)}}
 async function attachLiveP(file){try{await sendChatP({b:file,f:file.name})}catch(error){notifyP(error.message)}}
 function switchChatsP(){P.bulkMode=false;P.selectedMessageIds.clear();S.cacc=S.cacc==='private'?'public':'private';S.chat=null;P.chatJid='';P.chatSearchQuery='';P.chatSearchResults=[];P.chatSearchError='';P.openChatSearchResults=[];P.openChatQuery='';P.messageFingerprints.clear();refreshChatsP().then(render).catch(e=>notifyP(e.message))}
 async function toggleChatPreferenceP(index,kind){
@@ -1242,6 +1572,7 @@ function preserveChatScrollDrawP(){
   P.chatAnimationBaseline=true;
  }
  drawMsgsBaseP();
+ renderChatSyncStateP();
  if(chat&&el){
   const messages=Array.isArray(chat.m)?chat.m:[];
   if(P.chatAnimationBaseline){
@@ -1402,10 +1733,12 @@ function bindProductionP(){
   refreshChatsP().then(()=>{P.chatLoaded=true;if(S.tab==='chats')render()}).catch(error=>{P.chatLoaded=false;notifyP(error.message)});
  }
  if(S.tab==='chats'&&!P.chatTimer)P.chatTimer=setInterval(async()=>{
-  if(document.hidden||P.chatRefreshBusy)return;
+  if(document.hidden||P.chatRefreshBusy||!navigator.onLine)return;
+  if(P.offline){P.chatRefreshBusy=true;try{await connectLiveP()}finally{P.chatRefreshBusy=false}return}
+  if(P.chatOffline)return;
   P.chatRefreshBusy=true;
   try{
-   if(S.chat!==null)await loadMessagesP(S.chat);
+   if(S.chat!==null){await loadMessagesP(S.chat);await flushChatOutboxP(S.cacc==='private'?'private':'public',CH[S.chat]?.jid||'')}
    else if(!Q('#cq')||document.activeElement!==Q('#cq')){
     await refreshChatsP();
     if(S.tab==='chats'&&!P.chatSearchQuery)render();
@@ -1580,6 +1913,11 @@ function ensureChatToolsP(){
  const info=Q('#chat-info-action');if(info)info.onclick=()=>openChatInfoP();
  const gallery=Q('#chat-gallery-action');if(gallery)gallery.onclick=()=>openChatGalleryP();
  const appearance=Q('#chat-appearance-action');if(appearance)appearance.onclick=()=>openChatAppearanceP();
+ const messages=Q('#msgs');
+ if(messages&&!messages.dataset.localHistoryBound){
+  messages.dataset.localHistoryBound='1';
+  messages.addEventListener('scroll',()=>{if(messages.scrollTop<80)void loadOlderChatHistoryP()},{passive:true});
+ }
 }
 async function openChatInfoP(){
  const chat=CH[S.chat];if(!chat?.jid)return;
@@ -1754,7 +2092,7 @@ async function runBulkActionP(action){
 }
 
 function installBridgeP(){
- installFileSaveLifecycleP();
+ installFileSaveLifecycleP();installChatNetworkLifecycleP();installOutboxControlsP();
  const configViewBaseP=cfgV;
  switchProf=function(){
   DS[S.cprof]=cfgD;C0S[S.cprof]=C0;
@@ -1794,7 +2132,7 @@ function installBridgeP(){
   let html=chatsBaseP().replace('</button></div><p class="sub">','</button><button class="modeb" id="chat-visibility" aria-label="Configure chat visibility">'+ico('cfg')+'</button><button class="modeb" id="chat-starred" aria-label="Starred messages">★</button><button class="modeb" id="chat-appearance-list" aria-label="Chat appearance">Aa</button></div><p class="sub">');
   const accountId=S.cacc==='public'?'public':'private';
   const account=P.runtime?.accounts?.[accountId]||{};
-  if(P.runtime&&CH.length===0&&!String(S.cq||'').trim()&&(S.fl||'all')==='all'&&!account.connected){
+  if(P.runtime&&!P.offline&&CH.length===0&&!String(S.cq||'').trim()&&(S.fl||'all')==='all'&&!account.connected){
    const accountName=accountId==='public'?'Public':'Private';
    const needsRepair=['needs-pairing','reconnect-exhausted'].includes(account.state);
    const linking=['pairing','connecting'].includes(account.state);
@@ -1818,6 +2156,7 @@ function installBridgeP(){
    const start=html.indexOf('<div class="chats-empty">'),end=start<0?-1:html.indexOf('</div>',start)+6;
    if(start>=0&&end>start)html=html.slice(0,start)+empty+html.slice(end);
   }
+  if(P.chatOffline||P.offline)html='<div class="offline-chat-banner" role="status">Offline · showing conversations saved on this device.</div>'+html;
   return html.replace('<div class="card list">','<div id="chat-search-results">'+chatSearchPanelP()+'</div><div class="card list">');
  };
  filesV=filesScreenP;envV=envViewP;accV=accountViewP;pairV=pairViewP;moreV=moreViewP;storV=storageViewP;
@@ -1828,7 +2167,7 @@ function installBridgeP(){
  unlink=function(i){accountActionP(accts[i]?.slot,'stop')};
  pinPane=pairViewP;qrPane=pairViewP;newQr=startQrP;
  svc=async action=>{try{await Promise.all(['private','public'].map(id=>apiP('accounts/'+id+'/'+(action==='start'?'reconnect':action),{method:'POST',body:pack({})})));await refreshRuntimeP();render()}catch(e){notifyP(e.message)}};
- openChatBase=openChat;openChat=function(i){const target=CH[i],animationAccount=S.cacc==='private'?'private':'public';P.chatAnimationKey=animationAccount+'|'+String(target?.jid||target?.n||i);P.chatAnimationSeen=new Set((target?.m||[]).filter(message=>message?.id).map(message=>String(message.id)));P.chatAnimationBaseline=true;P.bulkMode=false;P.selectedMessageIds.clear();openChatBase(i);ensureChatToolsP();updateBulkBarP();if(P.chatAppearance)applyChatAppearanceP(P.chatAppearance);else void loadChatAppearanceP();P.openChatSearchResults=[];P.openChatQuery='';if(Q('#chat-searchbar'))Q('#chat-searchbar').hidden=true;if(Q('#chat-search-input'))Q('#chat-search-input').value='';bindConversationSearchP();loadMessagesP(i).catch(e=>notifyP(e.message))};
+ openChatBase=openChat;openChat=function(i){const target=CH[i],animationAccount=S.cacc==='private'?'private':'public';if(target?.jid){setChatLoadStateP(animationAccount,target.jid,'loading');if(!target.m?.some(message=>message?.id))target.m=[]}P.chatAnimationKey=animationAccount+'|'+String(target?.jid||target?.n||i);P.chatAnimationSeen=new Set((target?.m||[]).filter(message=>message?.id).map(message=>String(message.id)));P.chatAnimationBaseline=true;P.bulkMode=false;P.selectedMessageIds.clear();openChatBase(i);ensureChatToolsP();updateBulkBarP();if(P.chatAppearance)applyChatAppearanceP(P.chatAppearance);else void loadChatAppearanceP();P.openChatSearchResults=[];P.openChatQuery='';if(Q('#chat-searchbar'))Q('#chat-searchbar').hidden=true;if(Q('#chat-search-input'))Q('#chat-search-input').value='';bindConversationSearchP();loadMessagesP(i).catch(e=>notifyP(e.message))};
  switchChats=switchChatsP;sendMsg=msg=>sendChatP(msg).catch(e=>{notifyP(e.message);throw e});attach=attachLiveP;
  bub=function(msg,first,last,index){
   const starred=msg.starred?'<span class="star-indicator" aria-label="Starred">★</span>':'';
@@ -1837,6 +2176,12 @@ function installBridgeP(){
   let html=bubBase(msg,first,last,index);
   if(starred)html=html.replace('<span class="mt">',starred+'<span class="mt">');
   if(select)html=html.replace(/(<div class="b [^"]*"[^>]*>)/, '$1'+select);
+  if(msg.localOutboxState){
+   const state=msg.localOutboxState;
+   const label=state==='SENT'?'Sent':state==='SENDING'?'Sending…':state==='FAILED'?'Not sent':state==='UNCERTAIN'?'Delivery uncertain · check this chat':'Waiting to send';
+   const retry=state==='FAILED'?'<button type="button" data-outbox-retry="'+escP(msg.localOutboxClientId)+'">Retry</button>':'';
+   html=html.replace('<span class="mt">','<small class="outbox-state '+(state==='FAILED'||state==='UNCERTAIN'?'uncertain':'')+'">'+escP(label)+(retry?' '+retry:'')+'</small><span class="mt">');
+  }
   return html;
  };
  openF=openLiveFileP;mk=t=>createLiveFileP(t==='dir'?'folder':'file');menu=fileMenuP;
@@ -1847,20 +2192,29 @@ function installBridgeP(){
 function injectStyleP(){
  const style=document.createElement('style');style.id='aharane-prod-auth-style';
  style.textContent='body:not(.aharane-authenticated) .app,body:not(.aharane-authenticated) .nav{visibility:hidden}#aharane-auth{position:fixed;inset:0;z-index:1000;display:grid;place-items:center;padding:22px;background:var(--bg);color:var(--ink)}#aharane-auth .auth-panel{width:min(100%,420px);background:var(--surf);border:1px solid var(--line);border-radius:18px;padding:24px;box-shadow:var(--sh)}#aharane-auth .auth-brand{display:flex;align-items:center;gap:10px;font:700 20px var(--disp);margin-bottom:24px}#aharane-auth label{display:block;font:600 13px var(--body);margin:12px 0 7px}#aharane-auth .field{margin-bottom:4px}#aharane-auth .btn{margin-top:16px}#aharane-auth [hidden]{display:none!important}';
+ style.textContent+=' .offline-chat-banner,.chat-sync-state{margin:8px 12px;padding:9px 12px;border:1px solid var(--line);border-radius:12px;background:var(--surf);color:var(--mut);font:500 12px/1.45 var(--body)}.chat-empty-state{min-height:42vh;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;padding:24px;text-align:center;color:var(--mut)}.chat-empty-state strong{color:var(--ink);font:700 15px var(--body)}.outbox-state{display:block;margin:5px 0 0;color:var(--mut);font:500 10px/1.4 var(--body)}.outbox-state button{margin-left:6px;padding:2px 7px;border:1px solid var(--line);border-radius:8px;background:var(--surf);color:var(--ink);font:600 10px var(--body)}.outbox-state.uncertain{color:var(--bad)}';
  document.head.appendChild(style);
 }
 async function bootP(){
  if(navigator.serviceWorker)navigator.serviceWorker.register('/aharane/studio/sw.js',{scope:'/aharane/studio/'}).catch(()=>{});
  try{
   injectStyleP();installBridgeP();
-  const auth=await apiP('auth/status');
+  if(!navigator.onLine&&await restoreOfflineWorkspaceP(new Error('The browser is offline.')))return;
+  let auth;
+  try{auth=await apiP('auth/status')}
+  catch(error){
+   if(error.status===401){loginPanelP();setLoginModeP(false);return}
+   if(await restoreOfflineWorkspaceP(error))return;
+   throw error;
+  }
   if(auth.setupRequired){loginPanelP();setLoginModeP(true);return}
   document.body.classList.add('aharane-authenticated');
   await connectLiveP();
  }catch(error){
   try{
+   if(error.status!==401&&await restoreOfflineWorkspaceP(error))return;
    loginPanelP();setLoginModeP(false);
-   Q('#prod-auth-message').textContent='Studio startup failed: '+String(error?.message||error);
+   Q('#prod-auth-message').textContent='Studio startup failed: '+String(P.chatCacheError||error?.message||error);
   }catch{}
  }
 }

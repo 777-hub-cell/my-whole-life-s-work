@@ -760,6 +760,9 @@ test('responsive chat screenshots include the reaction picker and reply preview'
  assert.ok(capture.includes('20-chat-reaction-picker-mobile'))
  assert.ok(capture.includes('21-chat-reply-composer-mobile'))
  assert.ok(capture.includes('22-chat-reaction-picker-desktop'))
+ assert.ok(capture.includes('[data-message-reply="4"]'))
+ assert.ok(capture.includes('wireAlignment.start > 3'))
+ assert.ok(capture.includes('Library snapshot'))
 })
 
 test('Live web chat animates new sent and received messages once', async () => {

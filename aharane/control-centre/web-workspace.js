@@ -586,6 +586,13 @@ function bindBuilder(){
   if(button.dataset.wbZoom){zoomCanvasAt(null,null,W.zoom+(button.dataset.wbZoom==='+'?.1:-.1));return}
   if(button.hasAttribute('data-wb-cancel-connect')){W.pendingSocket=null;renderWorkspace();return}
  };
+ view.querySelectorAll('[data-wb-socket]').forEach(row=>{
+  row.onclick=event=>{event.preventDefault();event.stopPropagation();connectSockets(row)};
+  row.onkeydown=event=>{
+   if(event.key!=='Enter'&&event.key!==' ')return;
+   event.preventDefault();event.stopPropagation();connectSockets(row);
+  };
+ });
  view.onwheel=event=>{
   if(!event.ctrlKey&&!event.metaKey)return;
   if(!event.target.closest('#wb-viewport'))return;

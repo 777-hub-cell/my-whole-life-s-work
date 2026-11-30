@@ -789,6 +789,8 @@ test('Builder hides internal Library hashes and labels typed wires at the correc
  assert.ok(wires.includes('sourceLabel=portLabel(edge.from,edge.fromSocket'))
  assert.ok(wires.includes('targetLabel=portLabel(edge.to,edge.toSocket'))
  assert.ok(wires.includes('class="wb-wire-label"'))
+ assert.ok(workspace.includes("row.onclick=event=>{event.preventDefault();event.stopPropagation();connectSockets(row)}"))
+ assert.ok(workspace.includes("row.onkeydown=event=>"))
  assert.ok(workspace.includes('const priorScrollLeft=priorViewport?.scrollLeft||0,priorScrollTop=priorViewport?.scrollTop||0'))
  assert.ok(workspace.includes('viewport.scrollLeft=Math.min(priorScrollLeft'))
  const css=await read('../control-centre/styles.css')

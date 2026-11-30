@@ -650,11 +650,11 @@ test('Public command cooldown is keyed by sender and command, and logs the comma
 })
 
 test('WhatsApp pairing opens only from Home and returns to Home immediately', async () => {
-  assert.ok(openPair.includes("const bottomNav=Q('.nav');if(bottomNav)bottomNav.style.display='none'"), 'Pairing must hide the actual outer bottom navigation.');
-  assert.ok(leave.includes("const bottomNav=Q('.nav');if(bottomNav)bottomNav.style.display=''"), 'Returning Home must restore the outer bottom navigation.');
   const bridge=await read('../control-centre/production-bridge.js')
   const openPair=bridge.slice(bridge.indexOf('openPairBaseP=openPair;'),bridge.indexOf('const chatsBaseP=chatsV;'))
   const leave=bridge.slice(bridge.indexOf('async function leavePairingP(){'),bridge.indexOf('async function saveOwnersP(){'))
+  assert.ok(openPair.includes("const bottomNav=Q('.nav');if(bottomNav)bottomNav.style.display='none'"), 'Pairing must hide the actual outer bottom navigation.');
+  assert.ok(leave.includes("const bottomNav=Q('.nav');if(bottomNav)bottomNav.style.display=''"), 'Returning Home must restore the outer bottom navigation.');
   const chats=bridge.slice(bridge.indexOf('const chatsBaseP=chatsV;'),bridge.indexOf('filesV=filesScreenP'))
   assert.ok(openPair.includes("S.tab='home';S.sub='pair'"), 'Opening an account from Home must display its dedicated pairing page.')
   assert.ok(openPair.includes("S.pm='pin';qrSeenP=''"), 'Opening either account must reset stale QR state and show its own pairing-code method.')

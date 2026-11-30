@@ -925,15 +925,13 @@ async function selectPairMethodP(method){
  S.pm=method;render();
 }
 async function leavePairingP(){
- const target=P.pairReturn||{tab:'home',sub:null};
  if(pairAttemptActiveP())await cancelPairingP({silent:true});
  else{
   if(P.qrTimer){clearInterval(P.qrTimer);P.qrTimer=null}
   S.pin=null;S.qrRequested=false;qrSeenP='';
  }
- if(target.tab==='home'){S.tab='home';S.sub=target.sub??null}
- else{S.tab=target.tab;S.sub=target.sub??null}
- P.pairReturn=null;
+ // Pairing is a Home destination in the native app; Back always returns there.
+ S.tab='home';S.sub=null;
  try{await refreshRuntimeP()}catch(error){notifyP('Could not refresh account status: '+error.message)}
  render();
 }
@@ -2465,8 +2463,8 @@ function installBridgeP(){
   exportSelectionZipP(paths,filename).catch(error=>notifyP(error.message));
  };
  openPairBaseP=openPair;openPair=async function(i){
-  const returnTab=S.tab||'home',returnSub=S.sub??null;
-  P.pairReturn={tab:returnTab,sub:returnSub};
+  // The native app always launches pairing from Home's Private/Public account rows.
+  // Keep the same navigation contract on web, regardless of the current tab.
   if(P.qrTimer){clearInterval(P.qrTimer);P.qrTimer=null}
   S.pin=null;S.qrRequested=false;S.tab='home';S.sub='pair';S.pi=i;
   try{await refreshRuntimeP()}catch(error){notifyP('Could not refresh account status: '+error.message)}
@@ -2474,32 +2472,7 @@ function installBridgeP(){
  };
  const chatsBaseP=chatsV;chatsV=function(){
   let html=chatsBaseP().replace('</button></div><p class="sub">','</button><button class="modeb" id="chat-list-more" aria-label="More chat options" aria-haspopup="menu" aria-expanded="false" title="More"><svg viewBox="0 0 24 24" aria-hidden="true" fill="currentColor"><circle cx="12" cy="5" r="1.7"/><circle cx="12" cy="12" r="1.7"/><circle cx="12" cy="19" r="1.7"/></svg></button></div><p class="sub">');
-  const accountId=S.cacc==='public'?'public':'private';
-  const account=P.runtime?.accounts?.[accountId]||{};
-  if(P.runtime&&!P.offline&&CH.length===0&&!String(S.cq||'').trim()&&(S.fl||'all')==='all'&&!account.connected){
-   const accountName=accountId==='public'?'Public':'Private';
-   const needsRepair=['needs-pairing','reconnect-exhausted'].includes(account.state);
-   const linking=['pairing','connecting'].includes(account.state);
-   let title='Link your '+accountName+' WhatsApp account';
-   let copy='Connect this session to start receiving and viewing conversations.';
-   let action='<button class="btn p sm" data-pair-account="'+accountId+'">Link account</button>';
-   if(needsRepair){
-    title='Re-pair your '+accountName+' WhatsApp account';
-    copy='This session needs a fresh WhatsApp link before its conversations can load.';
-    action='<button class="btn p sm" data-pair-account="'+accountId+'">Re-pair account</button>';
-   }else if(linking){
-    title='Finish linking your '+accountName+' account';
-    copy='Complete the WhatsApp pairing steps. Your conversations will appear here when the session connects.';
-    action='<button class="btn p sm" data-pair-account="'+accountId+'">Continue pairing</button>';
-   }else if(account.registered){
-    title=accountName+' WhatsApp account is offline';
-    copy='Reconnect this session to load its conversations.';
-    action='<button class="btn p sm" data-account="'+accountId+'" data-action="reconnect">Reconnect account</button>';
-   }
-   const empty='<div class="chats-empty" aria-live="polite"><span class="chats-empty-mark">'+ico('chats')+'</span><strong>'+title+'</strong><p>'+copy+'</p>'+action+'</div>';
-   const start=html.indexOf('<div class="chats-empty">'),end=start<0?-1:html.indexOf('</div>',start)+6;
-   if(start>=0&&end>start)html=html.slice(0,start)+empty+html.slice(end);
-  }
+   // Pairing is intentionally launched only from Home's account rows, like the native app.
   if(P.chatOffline||P.offline)html='<div class="offline-chat-banner" role="status">Offline · showing conversations saved on this device.</div>'+html;
   return html.replace('<div class="card list">','<div id="chat-search-results">'+chatSearchPanelP()+'</div><div class="card list">');
  };

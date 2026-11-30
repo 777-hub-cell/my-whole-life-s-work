@@ -559,8 +559,21 @@ function deleteConfiguredNode(){
 }
 function bindBuilder(){
  const view=document.getElementById('view');if(!view)return;
+ if(view.dataset.wbSocketCapture!=='1'){
+  view.dataset.wbSocketCapture='1';
+  view.addEventListener('click',event=>{
+   const socket=event.target?.closest?.('[data-wb-socket]');
+   if(!socket||!view.contains(socket))return;
+   event.preventDefault();event.stopPropagation();connectSockets(socket);
+  },true);
+  view.addEventListener('keydown',event=>{
+   const socket=event.target?.closest?.('[data-wb-socket]');
+   if(!socket||!view.contains(socket)||(event.key!=='Enter'&&event.key!==' '))return;
+   event.preventDefault();event.stopPropagation();connectSockets(socket);
+  },true);
+ }
  view.onclick=async event=>{
-  const button=event.target.closest('[data-wb-back],[data-wb-save],[data-wb-test],[data-wb-add],[data-wb-category],[data-wb-manage-engines],[data-wb-more-toggle],[data-wb-account-toggle],[data-wb-enabled-toggle],[data-wb-delete-workflow],[data-wb-config],[data-wb-open-config],[data-wb-apply-config],[data-wb-cancel-config],[data-wb-delete-node],[data-wb-disconnect],[data-wb-remove-edge],[data-wb-modal-close],[data-wb-socket],[data-wb-new],[data-wb-fit],[data-wb-zoom],[data-wb-cancel-connect],[data-wb-scope]');
+  const button=event.target.closest('[data-wb-back],[data-wb-save],[data-wb-test],[data-wb-add],[data-wb-category],[data-wb-manage-engines],[data-wb-more-toggle],[data-wb-account-toggle],[data-wb-enabled-toggle],[data-wb-delete-workflow],[data-wb-config],[data-wb-open-config],[data-wb-apply-config],[data-wb-cancel-config],[data-wb-delete-node],[data-wb-disconnect],[data-wb-remove-edge],[data-wb-modal-close],[data-wb-new],[data-wb-fit],[data-wb-zoom],[data-wb-cancel-connect],[data-wb-scope]');
   if(!button)return;
   if(button.hasAttribute('data-wb-back')){backFromWorkspace();return}
   if(button.hasAttribute('data-wb-more-toggle')){W.moreOpen=!W.moreOpen;renderWorkspace();return}
@@ -586,13 +599,6 @@ function bindBuilder(){
   if(button.dataset.wbZoom){zoomCanvasAt(null,null,W.zoom+(button.dataset.wbZoom==='+'?.1:-.1));return}
   if(button.hasAttribute('data-wb-cancel-connect')){W.pendingSocket=null;renderWorkspace();return}
  };
- view.querySelectorAll('[data-wb-socket]').forEach(row=>{
-  row.onclick=event=>{event.preventDefault();event.stopPropagation();connectSockets(row)};
-  row.onkeydown=event=>{
-   if(event.key!=='Enter'&&event.key!==' ')return;
-   event.preventDefault();event.stopPropagation();connectSockets(row);
-  };
- });
  view.onwheel=event=>{
   if(!event.ctrlKey&&!event.metaKey)return;
   if(!event.target.closest('#wb-viewport'))return;

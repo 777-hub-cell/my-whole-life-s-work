@@ -741,6 +741,14 @@ test('Live web chat animates new sent and received messages once', async () => {
  assert.ok(css.includes('@keyframes chat-reply-preview-in'))
  assert.ok(css.includes('@media(prefers-reduced-motion:reduce)'))
 })
+test('web Chromium reference fixtures exercise incremental chat history sync', async () => {
+ const capture=await read('../android/scripts/capture_web_reference.mjs')
+ assert.ok(capture.includes('path.includes("/sync")'), 'Synthetic browser history must answer the current incremental sync endpoint.')
+ assert.ok(capture.includes('deletedMessageIds: []'))
+ assert.ok(capture.includes('remoteDeletedMessages: []'))
+ assert.ok(capture.includes('hasOlder: false, hasNewer: false'))
+})
+
 test('Web chat restores offline conversations and uses an encrypted idempotent outgoing queue', async () => {
  const bridge=await read('../control-centre/production-bridge.js')
  const store=await read('../control-centre/chat-local-store.js')

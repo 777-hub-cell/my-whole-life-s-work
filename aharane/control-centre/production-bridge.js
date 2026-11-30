@@ -1098,6 +1098,11 @@ function mergeChatRowsP(existing,incoming){
  }
  return [...rows.values()].sort((a,b)=>(Number(a.timestamp)||0)-(Number(b.timestamp)||0)||String(a.id).localeCompare(String(b.id)));
 }
+function applyChatListP(payload,current){
+ const prefs=payload.preferences||{pinned:[],muted:[],archived:[]},pinned=new Set(prefs.pinned||[]),muted=new Set(prefs.muted||[]),archived=new Set(prefs.archived||[]);
+ P.chatPreferences=prefs;CH.splice(0,CH.length,...(payload.chats||[]).map(c=>({jid:c.jid,n:c.name||String(c.jid||'').split('@')[0],g:c.group===true||String(c.jid).endsWith('@g.us'),mem:[],un:Number(c.unreadCount)||0,pinned:pinned.has(c.jid),muted:muted.has(c.jid),archived:archived.has(c.jid),m:[{d:c.fromMe?'o':'i',t:c.lastMessage||'',ts:Number(c.timestamp)||Date.now()}]})));
+ if(current&&S.chat!==null){const i=CH.findIndex(c=>c.jid===current);if(i>=0)S.chat=i;else S.chat=null}
+}
 function outboxMessageP(item){
  const media=item.kind==='media';
  const message={
@@ -1279,6 +1284,7 @@ async function loadMessagesP(index=S.chat,before=0,beforeId=''){
   await writeChatCacheP(account,'messages',jid,nextCache);
   P.chatPagination.set(chatStateKeyP(account,jid),{hasOlder,oldest:nextCache.oldest,cursor});
   c=CH[index];c.m=mapMessageBatchP(rows,c);
+  if(before&&P.chatAnimationKey===account+'|'+jid)for(const message of c.m)if(message?.id)P.chatAnimationSeen.add(String(message.id));
   await applyOutboxToChatP(c,account);
   P.messageFingerprints.set(fingerprintKey,JSON.stringify(rows.map(m=>[m.id,m.timestamp,m.type,m.text,m.status,m.mediaUrl,m.viewOnceViewed,m.reactions,m.mediaAvailable,m.ptt,m.quotedMessageId,m.quotedMessageText,m.deletedByRemote])));
   P.chatOffline=false;

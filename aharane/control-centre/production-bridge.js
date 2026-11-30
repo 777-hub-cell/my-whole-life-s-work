@@ -2381,17 +2381,11 @@ function installBridgeP(){
   const hasLocalMessages=Array.isArray(target?.m)&&target.m.some(message=>message?.id||message?.localOutboxClientId);
   const lastMemorySync=Number(P.chatMemorySyncedAt.get(memoryKey)||0);
   const memoryFresh=hasLocalMessages&&lastMemorySync>0&&Date.now()-lastMemorySync<30000;
+  const reuseRenderedDom=P.renderedChatKey===memoryKey&&P.renderedChatSignature===chatDomSignatureP(target)&&Boolean(Q('#msgs')?.children.length);
   if(target?.jid){setChatLoadStateP(animationAccount,target.jid,hasLocalMessages?'ready':'loading');if(!hasLocalMessages)target.m=[]}
   P.chatAnimationKey=animationAccount+'|'+String(target?.jid||target?.n||i);
   P.chatAnimationSeen=new Set((target?.m||[]).filter(message=>message?.id).map(message=>String(message.id)));
   P.chatAnimationBaseline=true;P.bulkMode=false;P.selectedMessageIds.clear();
-  openChatBase(i);ensureChatToolsP();updateBulkBarP();
-  if(P.chatAppearance)applyChatAppearanceP(P.chatAppearance);else void loadChatAppearanceP();
-  P.openChatSearchResults=[];P.openChatQuery='';
-  if(Q('#chat-searchbar'))Q('#chat-searchbar').hidden=true;
-  if(Q('#chat-search-input'))Q('#chat-search-input').value='';
-  bindConversationSearchP();
-  const reuseRenderedDom=P.renderedChatKey===memoryKey&&P.renderedChatSignature===chatDomSignatureP(target)&&Boolean(Q('#msgs')?.children.length);
   if(reuseRenderedDom){
    const draw=drawMsgs;drawMsgs=function(){};
    try{openChatBase(i)}finally{drawMsgs=draw}

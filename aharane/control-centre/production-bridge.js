@@ -1551,7 +1551,8 @@ async function messageActionP(action,index,emoji=''){
  const chat=CH[S.chat],message=chat?.m?.[index];if(!chat?.jid||!message?.id)return;
  if(action==='select'){P.bulkMode=true;P.selectedMessageIds.add(message.id);drawMsgs();updateBulkBarP();return}
  if(action==='copy'){
-  const text=message.t||message.f||({img:'Photo',vid:'Video',vn:'Voice note',sticker:'Sticker'}[message.k]||'Attachment');
+  const text=message.t||(message.k==='sticker'?'':message.f||({img:'Photo',vid:'Video',vn:'Voice note'}[message.k]||'Attachment'));
+  if(!text){notifyP('This media message has no text to copy.');return}
   try{await navigator.clipboard.writeText(text);notifyP('Message copied')}catch{notifyP('Copy is not available in this browser')}
   return;
  }

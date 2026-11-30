@@ -384,7 +384,7 @@ try {
   const desktopTargetBox = await desktopTarget.boundingBox();
   if (!desktopTargetBox) throw new Error("The desktop sample reply is not visible.");
   await page.mouse.click(desktopTargetBox.x + desktopTargetBox.width / 2, desktopTargetBox.y + desktopTargetBox.height / 2, { button: "right" });
-  await page.waitForSelector("#chat-message-pop [data-message-action='reply']", { timeout: 5000 });
+  await page.waitForSelector("#chat-message-pop [data-message-emoji-more]", { timeout: 5000 });
   await shot("22-chat-reaction-picker-desktop");
   // Verify that the combined Node + Engine catalogue survives a browser restart
   // with the network unavailable. The service worker supplies the app shell and

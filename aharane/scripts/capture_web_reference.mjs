@@ -206,6 +206,33 @@ try {
   if (!wireAlignment || wireAlignment.start > 3 || wireAlignment.end > 3) {
     throw new Error("Builder wire endpoints do not land on their source and destination sockets: " + JSON.stringify(wireAlignment));
   }
+  const socketAlignment = await page.evaluate(() => {
+    const cards = [...document.querySelectorAll('.wb-node-card')];
+    const source = cards.find(card => card.innerText.includes('Command trigger'));
+    const target = cards.find(card => card.innerText.includes('Send text'));
+    const nodeRect = source?.getBoundingClientRect();
+    const out = source?.querySelector('[data-wb-socket][data-direction="out"][data-socket="messageText"] .wb-socket');
+    const input = target?.querySelector('[data-wb-socket][data-direction="in"][data-socket="text"] .wb-socket');
+    if (!nodeRect || !out || !input) return null;
+    const a = out.getBoundingClientRect(), b = input.getBoundingClientRect(), targetRect=target.getBoundingClientRect();
+    return { outputOnRight: a.left+a.width/2 > nodeRect.left+nodeRect.width*.8,
+      inputOnLeft: b.left+b.width/2 < targetRect.left+targetRect.width*.2 };
+  });
+  if (!socketAlignment?.outputOnRight || !socketAlignment?.inputOnLeft) {
+    throw new Error("Data sockets are not on their intended node edges: " + JSON.stringify(socketAlignment));
+  }
+  const initialWireLabels = await page.locator("#wb-wires .wb-wire-label text").allTextContents();
+  if (!initialWireLabels.some(label => label.includes("Next") && label.includes("In"))) {
+    throw new Error("The execution wire must identify its source and destination ports: " + JSON.stringify(initialWireLabels));
+  }
+  const dataOut = page.locator('.wb-node-card').filter({ hasText: "Command trigger" }).locator('[data-wb-socket][data-direction="out"][data-socket="messageText"]').first();
+  const dataIn = page.locator('.wb-node-card').filter({ hasText: "Send text" }).locator('[data-wb-socket][data-direction="in"][data-socket="text"]').first();
+  await dataOut.click();
+  await dataIn.click();
+  const typedLabels = await page.locator("#wb-wires .wb-wire-label text").allTextContents();
+  if (!typedLabels.some(label => label.includes("Message text") && label.includes("Text"))) {
+    throw new Error("The string wire must identify Message text → Text: " + JSON.stringify(typedLabels));
+  }
   const libraryText = await page.locator(".wb-library-panel").innerText();
   if (libraryText.includes("Library snapshot") || libraryText.includes("sha256-")) throw new Error("Internal Library snapshot metadata is visible in the normal Builder UI.");
   if (await page.locator("#pill").isVisible()) throw new Error("The bot status pill should be hidden outside Home.");
@@ -304,6 +331,10 @@ try {
   await page.waitForSelector("#rpb.on", { timeout: 5000 });
   await delay(120);
   await shot("21-chat-reply-composer-mobile");
+  await page.locator("#chat-sticker-toggle").click();
+  await page.waitForSelector("#chat-sticker-tray [data-sticker-emoji]");
+  await shot("26-chat-sticker-tray-mobile");
+  await page.locator("#chat-sticker-toggle").click();
   await page.locator("#chat-search-toggle").click();
   await shot("17-chat-conversation-search-mobile");
   await page.locator("#chat-search-close").click();
@@ -316,6 +347,16 @@ try {
   await page.waitForSelector("#chat.open #msgs .b", { timeout: 15000 });
   await delay(200);
   await shot("19-chat-conversation-desktop");
+  await page.locator("#cb").click();
+  await activateNav("More");
+  await page.locator("#view .row").filter({ hasText: "Chat appearance" }).click();
+  await page.waitForSelector("#chat-appearance-page");
+  if (await page.locator("#scrim.open").count()) throw new Error("Chat Appearance must be a page, not a bottom sheet.");
+  await shot("27-chat-appearance-page-mobile");
+  await page.locator("#chat-appearance-page [data-app-action='back']").click();
+  await activateNav("Chats");
+  await page.locator(".chat-row-wrap .row").first().click();
+  await page.waitForSelector("#chat.open #msgs .b", { timeout: 15000 });
   const desktopTarget = page.locator('#msgs .b[data-i="5"]');
   const desktopTargetBox = await desktopTarget.boundingBox();
   if (!desktopTargetBox) throw new Error("The desktop sample reply is not visible.");

@@ -1814,7 +1814,7 @@ function chatBubbleTextColorP(value){
  const channels=[0,2,4].map(index=>parseInt(hex.slice(index,index+2),16)/255);
  const linear=channels.map(channel=>channel<=.04045?channel/12.92:Math.pow((channel+.055)/1.055,2.4));
  const luminance=.2126*linear[0]+.7152*linear[1]+.0722*linear[2];
- return luminance>.43?'#17221c':'#f7fbf9';
+ return luminance>.179?'#17221c':'#f7fbf9';
 }
 function applyChatAppearanceP(value){
  const a={...CHAT_APPEARANCE_DEFAULTS_P,...(value||{})},root=document.documentElement,chat=Q('#chat'),msgs=Q('#msgs');

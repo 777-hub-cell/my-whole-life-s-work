@@ -600,6 +600,8 @@ test('responsive chat screenshots include the reaction picker and reply preview'
  assert.ok(capture.includes('type: "sticker", mediaAvailable: true'))
  assert.ok(capture.includes('Incoming stickers with available media must expose one Load sticker action.'))
  assert.ok(capture.includes('27-chat-appearance-page-mobile'))
+ assert.ok(capture.includes('page.locator("#inbox-tools").click()'))
+ assert.ok(capture.includes('page.locator("#sheet #inbox-appearance").click()'))
  assert.ok(capture.includes('Message text → Text'))
  assert.ok(capture.includes('outputVisible'))
  assert.ok(capture.includes('inputVisible'))

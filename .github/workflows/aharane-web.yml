@@ -3,6 +3,7 @@ name: Aharane Web
 on:
   pull_request:
     branches:
+      - mscc-azure
       - aharane/source-import-20261125
     paths:
       - "aharane/control-centre/**"
@@ -13,8 +14,10 @@ on:
       - ".github/workflows/aharane-web.yml"
   push:
     branches:
+      - mscc-azure
       - aharane/source-import-20261125
       - agent/aharane-web-first-20261128
+      - review/aharane-website-production-20261130
     paths:
       - "aharane/control-centre/**"
       - "aharane/src/**"

@@ -229,7 +229,7 @@ async function upstreamRequest(path, session, body, method = 'GET', search = '',
       ? String(requestHeaders['content-type'] || 'application/octet-stream')
       : 'application/json'
   }
-  for (const name of ['x-media-type', 'x-file-name', 'x-voice-note', 'x-duration-seconds']) {
+  for (const name of ['x-media-type', 'x-file-name', 'x-caption', 'x-voice-note', 'x-duration-seconds', 'x-client-message-id']) {
     const value = requestHeaders[name]
     if (value !== undefined) headers[name] = String(value)
   }

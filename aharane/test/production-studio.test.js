@@ -749,6 +749,15 @@ test('web Chromium reference fixtures exercise incremental chat history sync', a
  assert.ok(capture.includes('hasOlder: false, hasNewer: false'))
 })
 
+test('Web media outbox forwards the stable idempotency ID and caption through the authenticated proxy', async () => {
+ const proxy=await read('../control-centre/api/aharane/[...path].js')
+ const bridge=await read('../control-centre/production-bridge.js')
+ assert.ok(proxy.includes("'x-caption'"))
+ assert.ok(proxy.includes("'x-client-message-id'"))
+ assert.ok(bridge.includes("'X-Client-Message-Id':item.clientMessageId"))
+ assert.ok(bridge.includes("'X-Caption':item.caption||''"))
+})
+
 test('Web chat restores offline conversations and uses an encrypted idempotent outgoing queue', async () => {
  const bridge=await read('../control-centre/production-bridge.js')
  const store=await read('../control-centre/chat-local-store.js')

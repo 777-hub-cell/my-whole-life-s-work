@@ -653,8 +653,11 @@ test('WhatsApp pairing opens only from Home and returns to Home immediately', as
   const bridge=await read('../control-centre/production-bridge.js')
   const openPair=bridge.slice(bridge.indexOf('openPairBaseP=openPair;'),bridge.indexOf('const chatsBaseP=chatsV;'))
   const leave=bridge.slice(bridge.indexOf('async function leavePairingP(){'),bridge.indexOf('async function saveOwnersP(){'))
-  assert.ok(openPair.includes("const bottomNav=Q('.nav');if(bottomNav)bottomNav.style.display='none'"), 'Pairing must hide the actual outer bottom navigation.');
-  assert.ok(leave.includes("const bottomNav=Q('.nav');if(bottomNav)bottomNav.style.display=''"), 'Returning Home must restore the outer bottom navigation.');
+  const pairView=bridge.slice(bridge.indexOf('function pairViewP(){'),bridge.indexOf('function installChatCacheP'))
+  assert.ok(bridge.includes("function setPairingNavigationP(hidden)"), 'Pairing must use a shared navigation-visibility helper.')
+  assert.ok(openPair.includes('setPairingNavigationP(true)'), 'Opening pairing must hide the actual outer navigation.')
+  assert.ok(pairView.includes('setPairingNavigationP(true)'), 'Pairing rerenders must keep the navigation hidden.')
+  assert.ok(leave.includes('setPairingNavigationP(false)'), 'Returning Home must restore the navigation.')
   const chats=bridge.slice(bridge.indexOf('const chatsBaseP=chatsV;'),bridge.indexOf('filesV=filesScreenP'))
   assert.ok(openPair.includes("S.tab='home';S.sub='pair'"), 'Opening an account from Home must display its dedicated pairing page.')
   assert.ok(openPair.includes("S.pm='pin';qrSeenP=''"), 'Opening either account must reset stale QR state and show its own pairing-code method.')

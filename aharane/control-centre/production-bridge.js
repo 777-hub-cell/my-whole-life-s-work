@@ -1593,8 +1593,9 @@ document.addEventListener('click',event=>{
 },true);
 
 async function downloadChatMediaP(index,automatic=false){
- const chat=CH[S.chat],message=chat?.m?.[index];if(!chat?.jid||!message?.id||message.loading||message.u)return;
+ const chat=CH[S.chat],message=chat?.m?.[index];if(!chat?.jid||!message?.id||message.loading)return;
  const account=S.cacc==='private'?'private':'public',key=account+'|'+chat.jid+'|'+message.id;
+ if(P.chatMediaUrls.has(key))return;
  if(automatic){
   if(P.autoMediaDownloads.has(key)||(P.autoMediaRetryAt.get(key)||0)>Date.now())return;
   P.autoMediaDownloads.add(key);
@@ -1602,7 +1603,7 @@ async function downloadChatMediaP(index,automatic=false){
  message.loading=true;drawMsgs();
  const endpoint='chats/'+account+'/'+encodeURIComponent(chat.jid)+'/media/'+encodeURIComponent(message.id)+'/download';
  try{
-  await apiP(endpoint,{method:'POST',body:pack({})});
+  if(!message.u)await apiP(endpoint,{method:'POST',body:pack({})});
   try{
    const response=await fetch(API+'/chats/'+account+'/media/'+encodeURIComponent(message.id),{credentials:'same-origin',cache:'no-store'});
    if(!response.ok)throw new Error('Downloaded media could not be read from Aharane storage.');

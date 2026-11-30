@@ -261,7 +261,7 @@ try {
   await page.locator(".wb-node-card").last().click();
   await page.locator("[data-wb-config-field='value']").fill("a sample value");
   await page.locator("[data-wb-apply-config]").click();
-  await page.waitForFunction(() => document.querySelectorAll("#wb-wires path").length === 2, null, { timeout: 5000 });
+  await page.waitForFunction(() => document.querySelectorAll("#wb-wires path").length === 3, null, { timeout: 5000 });
   await shot("14-engine-node-added-to-builder");
   await page.locator(".wb-top-actions [data-wb-manage-engines]").click();
   await page.waitForSelector("[data-engine-open='text_transform']", { timeout: 15000 });

@@ -1199,12 +1199,19 @@ async function sendChatP(msg){
  if(msg.b instanceof Blob){if(msg.b.size>24*1024*1024)throw new Error('Attachments are limited to 24 MB.');item.filename=msg.f||'attachment';item.mime=msg.b.type||'application/octet-stream';item.ptt=msg.ptt===true;item.duration=msg.dur||0;item.dataUrl=await blobDataUrlP(msg.b)}
  if(!item.text&&!item.dataUrl)return;
  if(items.length>=50)throw new Error('The outbox is full. Review pending messages before sending another.');
- items.push(item);if(!await persistOutboxP(account)){items.pop();throw new Error('Could not save the message on this device. Free device storage or review pending attachments before sending.');}
+ items.push(item);
+ const durable=await persistOutboxP(account);
+ if(!durable&&!navigator.onLine){items.pop();throw new Error('This device cannot save messages for offline sending. Free storage or remove pending attachments, then retry while online.');}
  S.rp=null;rpDraw();
  if(S.chat!==null&&CH[S.chat]?.jid===item.jid){CH[S.chat].m=mapThreadP(CH[S.chat].rawMessages||[]);drawMsgs()}
  const sent=await retryOutboxP(item);
  if(!sent&&S.chat!==null&&CH[S.chat]?.jid===item.jid){CH[S.chat].m=mapThreadP(CH[S.chat].rawMessages||[]);drawMsgs()}
- if(!sent){notifyP('Message kept in Outbox. Open conversation tools to retry.');return}
+ if(!sent){
+  notifyP(durable
+   ?'Message saved in your encrypted Outbox. Open conversation tools to retry.'
+   :'Message was not sent and could not be saved on this device. Keep this page open and retry while online; free device storage to enable offline sending.');
+  return;
+ }
  const index=CH.findIndex(chat=>chat.jid===item.jid);if(S.cacc===account&&S.chat===index&&index>=0){P.messageFingerprints.delete(account+'|'+item.jid+'|latest');await loadMessagesP(index)}
 }
 function blobDataUrlP(blob){return new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(reader.result);reader.onerror=()=>reject(new Error('Attachment could not be read.'));reader.readAsDataURL(blob)})}

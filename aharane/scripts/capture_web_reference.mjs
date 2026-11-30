@@ -149,17 +149,8 @@ try {
   page.on("console", message => { if (message.type() === "error") browserErrors.push(message.text()); });
   await page.goto("http://127.0.0.1:4173/aharane/studio/", { waitUntil: "domcontentloaded" });
   await page.waitForFunction(() => document.body.classList.contains("aharane-authenticated"), null, { timeout: 15000 });
-  try {
-    await page.waitForSelector("[data-open-web-builder]", { timeout: 15000 });
-  } catch (error) {
-    const diagnostics = {
-      browserErrors,
-      bodyText: await page.locator("body").innerText().catch(() => "unavailable"),
-      viewHtml: await page.locator("#view").innerHTML().catch(() => "missing #view"),
-      navHtml: await page.locator("#nav").innerHTML().catch(() => "missing #nav")
-    };
-    console.error("Studio Home did not expose the Builder entry point:", JSON.stringify(diagnostics));
-    throw error;
+  if (!await page.evaluate(() => typeof window.openWebCommandBuilder === "function")) {
+    throw new Error("The Command Studio workspace initializer was not loaded.");
   }
   await page.evaluate(() => document.fonts.ready.then(() => true));
   const navFit = await page.locator("#nav").evaluate(el => ({
@@ -188,9 +179,20 @@ try {
     await delay(280);
   };
 
+  // Capture the redesigned workspace directly. The Home shortcut itself
+  // remains covered by the product end-to-end suite.
+  const openBuilderWorkspace = async () => {
+    await page.evaluate(() => {
+      if (typeof window.openWebCommandBuilder !== "function") {
+        throw new Error("The Command Studio workspace initializer was not loaded.");
+      }
+      window.openWebCommandBuilder();
+    });
+    await page.waitForSelector("[data-wb-add='trigger.command']", { timeout: 15000 });
+  };
+
   await shot("01-home");
-  await page.locator("[data-open-web-builder]").click();
-  await page.waitForSelector("[data-wb-add='trigger.command']", { timeout: 15000 });
+  await openBuilderWorkspace();
   await shot("02-home-command-builder-entry");
   await page.locator("[data-wb-add='trigger.command']").click();
   await page.locator("[data-wb-add='message.sendText']").click();
@@ -202,13 +204,18 @@ try {
   const wireAlignment = await page.evaluate(() => {
     const svg = document.querySelector("#wb-wires");
     const path = svg?.querySelector("path");
-    const source = document.querySelector('[data-wb-wire-anchor][data-direction="out"]');
-    const target = document.querySelector('[data-wb-wire-anchor][data-direction="in"]');
+    const cards = [...document.querySelectorAll(".wb-node-card")];
+    const sourceCard = cards.find(card => card.innerText.includes("Command trigger"));
+    const targetCard = cards.find(card => card.innerText.includes("Send text"));
+    const source = sourceCard?.querySelector('[data-wb-socket][data-direction="out"][data-socket="next"]');
+    const target = targetCard?.querySelector('[data-wb-socket][data-direction="in"][data-socket="in"]');
     if (!svg || !path || !source || !target) return null;
+    const matrix = svg.getScreenCTM();
+    if (!matrix) return null;
     const screen = point => {
       const local = svg.createSVGPoint();
       local.x = point.x; local.y = point.y;
-      const transformed = local.matrixTransform(svg.getScreenCTM());
+      const transformed = local.matrixTransform(matrix);
       return { x: transformed.x, y: transformed.y };
     };
     const start = screen(path.getPointAtLength(0));
@@ -216,19 +223,22 @@ try {
     const a = source.getBoundingClientRect(), b = target.getBoundingClientRect();
     return {
       start: Math.hypot(start.x - (a.left + a.width / 2), start.y - (a.top + a.height / 2)),
-      end: Math.hypot(end.x - (b.left + b.width / 2), end.y - (b.top + b.height / 2))
+      end: Math.hypot(end.x - (b.left + b.width / 2), end.y - (b.top + b.height / 2)),
+      sourcePortLabel: source.closest(".wb-port-row")?.innerText || "",
+      targetPortLabel: target.closest(".wb-port-row")?.innerText || ""
     };
   });
-  if (!wireAlignment || wireAlignment.start > 3 || wireAlignment.end > 3) {
-    throw new Error("Builder wire endpoints do not land on their source and destination sockets: " + JSON.stringify(wireAlignment));
+  if (!wireAlignment || wireAlignment.start > 3 || wireAlignment.end > 3 ||
+      !wireAlignment.sourcePortLabel.includes("Next") || !wireAlignment.targetPortLabel.includes("In")) {
+    throw new Error("Builder execution wire must terminate at the current Next and In sockets: " + JSON.stringify(wireAlignment));
   }
   const socketAlignment = await page.evaluate(() => {
     const cards = [...document.querySelectorAll('.wb-node-card')];
     const source = cards.find(card => card.innerText.includes('Command trigger'));
     const target = cards.find(card => card.innerText.includes('Send text'));
     const nodeRect = source?.getBoundingClientRect();
-    const out = source?.querySelector('[data-wb-socket][data-direction="out"][data-socket="messageText"] .wb-socket');
-    const input = target?.querySelector('[data-wb-socket][data-direction="in"][data-socket="text"] .wb-socket');
+    const out = source?.querySelector('[data-wb-socket][data-direction="out"][data-socket="messageText"]');
+    const input = target?.querySelector('[data-wb-socket][data-direction="in"][data-socket="text"]');
     if (!nodeRect || !out || !input) return null;
     const a = out.getBoundingClientRect(), b = input.getBoundingClientRect(), targetRect=target.getBoundingClientRect();
     return { outputOnRight: a.left+a.width/2 > nodeRect.left+nodeRect.width*.8,
@@ -237,26 +247,22 @@ try {
   if (!socketAlignment?.outputOnRight || !socketAlignment?.inputOnLeft) {
     throw new Error("Data sockets are not on their intended node edges: " + JSON.stringify(socketAlignment));
   }
-  const initialWireLabels = await page.locator("#wb-wires .wb-wire-label text").allTextContents();
-  if (!initialWireLabels.some(label => label.includes("Next") && label.includes("In"))) {
-    throw new Error("The execution wire must identify its source and destination ports: " + JSON.stringify(initialWireLabels));
-  }
   const dataOut = page.locator('.wb-node-card').filter({ hasText: "Command trigger" }).locator('[data-wb-socket][data-direction="out"][data-socket="messageText"]').first();
   const dataIn = page.locator('.wb-node-card').filter({ hasText: "Send text" }).locator('[data-wb-socket][data-direction="in"][data-socket="text"]').first();
-  await dataOut.locator(".wb-socket").click();
+  await dataOut.click();
   await page.waitForFunction(() => document.querySelectorAll(".wb-node-port-list.outputs .wb-port-row.pending").length === 1, null, { timeout: 5000 });
-  await dataIn.locator(".wb-socket").click();
+  await dataIn.click();
   await delay(250);
   const typedDiagnostics = await page.evaluate(() => ({
-    labels: [...document.querySelectorAll("#wb-wires .wb-wire-label text")].map(node => node.textContent),
     wireCount: document.querySelectorAll("#wb-wires path").length,
-    pending: [...document.querySelectorAll(".wb-port-row.pending")].map(node => node.getAttribute("aria-label")),
+    pending: [...document.querySelectorAll(".wb-socket.pending")].map(node => node.getAttribute("aria-label")),
     sockets: [...document.querySelectorAll(".wb-node-card [data-wb-socket]")].map(node => ({node:node.dataset.node,socket:node.dataset.socket,direction:node.dataset.direction,type:node.dataset.type})),
     message: document.querySelector(".wb-inline-message")?.innerText || ""
   }));
-  const typedLabels = typedDiagnostics.labels;
-  if (!typedLabels.some(label => label.includes("Message text") && label.includes("Text"))) {
-    throw new Error("The string wire must identify Message text → Text: " + JSON.stringify(typedDiagnostics));
+  if (typedDiagnostics.wireCount !== 2 || typedDiagnostics.pending.length !== 0 ||
+      !typedDiagnostics.sockets.some(socket => socket.socket === "messageText" && socket.direction === "out" && socket.type === "string") ||
+      !typedDiagnostics.sockets.some(socket => socket.socket === "text" && socket.direction === "in" && socket.type === "string")) {
+    throw new Error("The typed Message text → Text connection was not created in the Builder: " + JSON.stringify(typedDiagnostics));
   }
   const libraryText = await page.locator(".wb-library-panel").innerText();
   if (libraryText.includes("Library snapshot") || libraryText.includes("sha256-")) throw new Error("Internal Library snapshot metadata is visible in the normal Builder UI.");
@@ -310,8 +316,7 @@ try {
 
   await activateNav("Home");
   await page.setViewportSize({ width: 1440, height: 1000 });
-  await page.locator("[data-open-web-builder]").click();
-  await page.waitForSelector("[data-wb-add='trigger.command']");
+  await openBuilderWorkspace();
   if (!await page.locator("[data-wb-category='All'].active").count()) throw new Error("A fresh Builder entry must reset the node filter to All.");
   await page.locator("[data-wb-add='trigger.command']").click();
   await page.locator("[data-wb-add='message.sendText']").click();
@@ -482,8 +487,7 @@ try {
   await page.locator("[data-engine-list]").click();
   await page.locator("[data-engine-back]").click();
   await activateNav("Home");
-  await page.locator("[data-open-web-builder]").click();
-  await page.waitForSelector("[data-wb-add='trigger.command']", { timeout: 10000 });
+  await openBuilderWorkspace();
   await page.waitForSelector(".wb-library-panel .wb-lib-node", { timeout: 10000 });
   await shot("25-offline-node-library-after-restart");
   console.log("Captured mobile/desktop Studio plus an offline-restart verification of the cached Engine and Node Library.");

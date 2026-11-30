@@ -251,7 +251,7 @@ test('pairing refreshes the selected account state before navigation and after f
  assert.ok(pair.includes('a.pairingError'))
  assert.ok(pair.includes('a.registered'))
  assert.ok(pair.includes('replacement link has connected successfully'))
- assert.ok(pair.includes('pairStatusLabelP(a)'), 'Pair status must use readable labels.')
+ assert.ok(pair.includes("connected?'WhatsApp is connected'"), 'The pairing header must reflect the actual account connection state.')
  const refresh = bridge.slice(bridge.indexOf('async function refreshPairViewAfterFailureP(){'), bridge.indexOf('async function getPairCodeP(){'))
  assert.ok(refresh.includes('before.state!==after.state'))
  const code = bridge.slice(bridge.indexOf('async function getPairCodeP(){'), bridge.indexOf('let qrSeenP='))

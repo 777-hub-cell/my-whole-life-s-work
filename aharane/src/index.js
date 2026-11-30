@@ -49,6 +49,7 @@ import { loadStudioSettings, saveStudioSettings, normalizeStudioSettings, normal
 import { discoverEnvironmentRows } from './environment-discovery.js'
 import { createActivityStore } from './activity-store.js'
 import { createAiReplyService } from './ai-reply.js'
+import { groupSystemNotificationText } from './group-system-text.js'
 import { createVisualCommandStore, normalizeWorkflow, assertSupportedWorkflowSchema, exportWorkflow, importWorkflow, validateWorkflow, executeVisualWorkflow, currentVisualNodeLibrary, registerEngineNode, unregisterEngineNode } from './visual-command-builder.js'
 
 const APP_NAME = 'Aharane'
@@ -1118,26 +1119,6 @@ function markMessageSeen(id) {
 }
 
 const whatsappDiscovery = createWhatsAppDiscovery()
-
-const GROUP_MEMBER_STUB_ACTIONS = new Map([
-  [WAMessageStubType.GROUP_PARTICIPANT_LEAVE, 'left the group'],
-  [WAMessageStubType.GROUP_PARTICIPANT_REMOVE, 'was removed from the group'],
-  [WAMessageStubType.GROUP_PARTICIPANT_ADD, 'was added to the group'],
-  [WAMessageStubType.GROUP_PARTICIPANT_PROMOTE, 'was made a group admin'],
-  [WAMessageStubType.GROUP_PARTICIPANT_DEMOTE, 'is no longer a group admin'],
-].filter(([stubType]) => stubType != null))
-
-function groupSystemNotificationText(message) {
-  if (!String(message?.key?.remoteJid || '').endsWith('@g.us')) return ''
-  const action = GROUP_MEMBER_STUB_ACTIONS.get(message?.messageStubType)
-  if (!action) return ''
-  const parameter = String(message?.messageStubParameters?.[0] || '').trim()
-  const parameterName = parameter && !parameter.includes('@') && !/^\+?\d{7,}$/.test(parameter)
-    ? parameter
-    : ''
-  const participantName = String(message?.pushName || parameterName || 'A participant').trim().slice(0, 80)
-  return participantName + ' ' + action + '.'
-}
 
 async function handleMessages(sessionId, currentSocket, event) {
   if (!isSafeMessageUpsert(event)) return

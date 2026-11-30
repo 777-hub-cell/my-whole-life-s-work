@@ -1771,9 +1771,10 @@ fun AharaneApp(
             }
         }
 
-        if (serverError.isNotBlank() && connected) {
+        if (serverError.isNotBlank() && (connected || (authenticated && !previewMode))) {
             Text(
-                userFacingServerError(serverError),
+                if (connected) userFacingServerError(serverError)
+                else "Offline · showing content saved on this phone. It will sync when the server is reachable.",
                 color = StudioPalette.Bad,
                 fontSize = 11.5.sp,
                 modifier = Modifier.fillMaxWidth().background(StudioPalette.Surface).padding(horizontal = 14.dp, vertical = 5.dp)

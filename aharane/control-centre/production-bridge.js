@@ -814,11 +814,11 @@ function pairViewP(){
   ?'<div class="wa-pair-number"><span>WhatsApp number</span><strong>+'+escP(phone)+'</strong></div>'
   :'';
  return '<main class="wa-pair-page" aria-labelledby="wa-pair-title">'+
-  '<div class="wa-pair-topbar"><button class="wa-pair-back" id="prod-pair-back" type="button"><span aria-hidden="true">‹</span><span>Back to accounts</span></button><span class="wa-pair-top-label">WHATSAPP LINK</span></div>'+
+  '<div class="wa-pair-topbar"><button class="wa-pair-back" id="prod-pair-back" type="button"><span aria-hidden="true">‹</span><span>Back</span></button><span class="wa-pair-top-label">WHATSAPP LINK</span></div>'+
   '<section class="wa-pair-intro"><span class="wa-pair-brand-mark" aria-hidden="true">'+ico('home')+'</span><div class="wa-pair-intro-copy"><h1 id="wa-pair-title">Link '+accountLabel+' account</h1><p>Connect your WhatsApp account to Aharane.</p></div><span class="wa-pair-status '+statusKind+'"><i aria-hidden="true"></i>'+escP(statusLabel)+'</span></section>'+
   numberMarkup+
   notice+
-  (a.pairingSucceeded?'':'<div class="wa-pair-method-switch" role="tablist" aria-label="Choose a pairing method"><button type="button" role="tab" aria-selected="'+(!isQr)+'" class="'+(isQr?'':'active')+'" data-pm="pin">Pairing code</button><button type="button" role="tab" aria-selected="'+isQr+'" class="'+(isQr?'active':'')+'" data-pm="qr">QR code</button></div>')+
+  (phone&&!a.pairingSucceeded?'<div class="wa-pair-method-switch" role="tablist" aria-label="Choose a pairing method"><button type="button" role="tab" aria-selected="'+(!isQr)+'" class="'+(isQr?'':'active')+'" data-pm="pin">Pairing code</button><button type="button" role="tab" aria-selected="'+isQr+'" class="'+(isQr?'active':'')+'" data-pm="qr">QR code</button></div>')+
   '<div class="wa-pair-layout"><section class="card wa-pair-code-card" aria-label="'+(isQr?'QR code pairing':'Pairing code connection')+'">'+methodPanel+progress+cancel+'</section>'+
   '<section class="card wa-pair-steps"><div class="wa-pair-steps-heading"><span class="wa-pair-kicker">FOLLOW THESE STEPS</span><h2>Finish on your phone</h2><p>Keep WhatsApp open while you complete the link.</p></div><ol>'+stepMarkup+'</ol><div class="wa-pair-security"><span aria-hidden="true">◇</span><p>Only approve a pairing request that you started. Never share a QR code or pairing code with anyone.</p></div></section></div>'+
   ''+
@@ -842,10 +842,10 @@ async function readQrP(){
   const r=await apiP('accounts/'+id+'/qr'),el=Q('#prod-qr-panel');
   const account=P.runtime?.accounts?.[id];
   if(account){
-   account.state=r.state||account.state;account.connected=r.state==='connected';
-   account.pairingInProgress=Boolean(r.pairingInProgress);
-   account.pairingSucceeded=Boolean(r.pairingSucceeded);
-   account.pairingError=String(r.pairingError||'');
+   if(r.state){account.state=r.state;account.connected=r.state==='connected'}
+   if(typeof r.pairingInProgress==='boolean')account.pairingInProgress=r.pairingInProgress;
+   if(typeof r.pairingSucceeded==='boolean')account.pairingSucceeded=r.pairingSucceeded;
+   if(typeof r.pairingError==='string')account.pairingError=r.pairingError;
   }
   if(r.pairingSucceeded){
    if(el)el.textContent='Replacement session connected.';
@@ -878,17 +878,34 @@ function pairAttemptActiveP(){
 async function cancelPairingP(options={}){
  const id=accts[S.pi]?.slot==='public'?'public':'private';
  if(P.qrTimer){clearInterval(P.qrTimer);P.qrTimer=null}
- if(pairAttemptActiveP()){
-  try{await apiP('accounts/'+id+'/cancel-pairing',{method:'POST',body:pack({})})}
-  catch(error){notifyP(error.message)}
+ let cancelled=!pairAttemptActiveP();
+ if(!cancelled){
+  try{
+   await apiP('accounts/'+id+'/cancel-pairing',{method:'POST',body:pack({})});
+   cancelled=true;
+  }catch(error){notifyP(error.message)}
  }
- S.pin=null;S.qrRequested=false;qrSeenP='';
+ if(cancelled){
+  const account=P.runtime?.accounts?.[id];
+  if(account){
+   account.pairingInProgress=false;
+   account.pairingError='';
+   account.pairingSucceeded=false;
+   if(account.state==='pairing'||account.state==='connecting'){
+    account.state=account.registered?'disconnected':'not-paired';
+   }
+  }
+  S.pin=null;S.qrRequested=false;qrSeenP='';
+ }
  if(!options.silent){await refreshRuntimeP();render()}
+ return cancelled;
 }
 async function selectPairMethodP(method){
  if(!['pin','qr'].includes(method)||method===S.pm)return;
- if(pairAttemptActiveP())await cancelPairingP({silent:true});
- else{
+ if(pairAttemptActiveP()){
+  const cancelled=await cancelPairingP({silent:true});
+  if(!cancelled)return;
+ }else{
   if(P.qrTimer){clearInterval(P.qrTimer);P.qrTimer=null}
   S.pin=null;S.qrRequested=false;qrSeenP='';
  }

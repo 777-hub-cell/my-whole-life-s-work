@@ -763,7 +763,7 @@ test('Web uses one validated IndexedDB snapshot for Engine and Node Library cach
  assert.ok(workspace.includes('async function loadEngines()'))
  assert.ok(workspace.includes('W.engineCachedOnly'))
  assert.ok(workspace.includes('Cached Engine manifest'))
- assert.ok(workspace.includes('The last known-good snapshot was retained'))
+ assert.ok(store.includes('The last known-good snapshot was retained'))
  assert.ok(sw.includes('/aharane/studio/library-local-store.js'))
  assert.ok(sw.includes("['/aharane/studio/library-local-store.js','library-local-store.js']"))
 })

@@ -724,7 +724,7 @@ test('web chat appearance, first-open loading, stickers and quick reply stay con
  assert.ok(app.includes('data-message-reply="${ix}"'))
  assert.ok(app.includes('setReply(+b.dataset.messageReply)'))
  assert.ok(app.includes("sticker:'Sticker'"))
- assert.ok(app.includes('class="sticker-media"'))
+ assert.ok(app.includes('class="mth sticker-media"'))
  assert.ok(bridge.includes("m.k='sticker'"))
  assert.ok(bridge.includes('Loading conversation'))
  assert.ok(bridge.includes('chat-loading-spinner'))

@@ -7,7 +7,7 @@ const pack=JSON.stringify;
 // Shared preview callbacks replaced by the live production bridge. Keep these
 // bindings declared inside this strict-mode closure before installBridgeP assigns them.
 let filesBase, openFileBase, actBase, moreBase, homeBase, bubBase, openChatBase, bindBase, openPairBaseP, drawMsgsBaseP;
-const P={runtime:null,snapshot:null,owners:{},env:[],metrics:{},activity:[],packages:[],packageError:'',filesError:'',fileMeta:new Map(),fileData:new Map(),pending:false,stale:false,changedCount:0,uploadProgress:null,chatTimer:null,chatRefreshBusy:false,chatSearchTimer:null,chatSearchQuery:'',chatSearchResults:[],chatSearchLoading:false,chatSearchError:'',messageFingerprints:new Map(),qrTimer:null,statusTimer:null,chatJid:'',chatLoaded:false,visibility:null,visibilityChats:[],selectedMessageIds:new Set(),bulkMode:false,chatAppearance:null,chatAppearanceVersion:1,chatAnimationKey:'',chatAnimationSeen:new Set(),chatAnimationBaseline:true,chatOffline:false,chatCacheError:'',chatLoadStates:new Map(),chatPagination:new Map(),chatOutboxUrls:new Map(),chatReconnectBusy:false,chatHistoryLoading:new Set()};
+const P={runtime:null,snapshot:null,owners:{},env:[],metrics:{},activity:[],packages:[],packageError:'',filesError:'',fileMeta:new Map(),fileData:new Map(),pending:false,stale:false,changedCount:0,uploadProgress:null,chatTimer:null,chatRefreshBusy:false,chatSearchTimer:null,chatSearchQuery:'',chatSearchResults:[],chatSearchLoading:false,chatSearchError:'',messageFingerprints:new Map(),qrTimer:null,statusTimer:null,chatJid:'',chatLoaded:false,visibility:null,visibilityChats:[],selectedMessageIds:new Set(),bulkMode:false,chatAppearance:null,chatAppearanceVersion:1,chatAnimationKey:'',chatAnimationSeen:new Set(),chatAnimationBaseline:true,chatOffline:false,chatCacheError:'',chatLoadStates:new Map(),chatPagination:new Map(),chatOutboxUrls:new Map(),chatReconnectBusy:false,chatHistoryLoading:new Set(),autoMediaObserver:null,autoMediaDownloads:new Set(),autoMediaRetryAt:new Map()};
 const fileAutosaveTimersP=new Map(),fileAutosaveBusyP=new Set(),fileAutosaveQueuedP=new Map();
 const fileLocalDraftsP=new Map(),fileAutosaveConflictsP=new Set();
 const FILE_LOCAL_DRAFTS_KEY='aharane-files-local-drafts-v1';
@@ -1553,13 +1553,29 @@ document.addEventListener('click',event=>{
  void messageActionP('reaction',index,emoji);
 },true);
 
-async function downloadChatMediaP(index){
- const chat=CH[S.chat],message=chat?.m?.[index];if(!chat?.jid||!message?.id||message.loading)return;
- if(message.u)return;
+async function downloadChatMediaP(index,automatic=false){
+ const chat=CH[S.chat],message=chat?.m?.[index];if(!chat?.jid||!message?.id||message.loading||message.u)return;
+ const account=S.cacc==='private'?'private':'public',key=account+'|'+chat.jid+'|'+message.id;
+ if(automatic){
+  if(P.autoMediaDownloads.has(key)||(P.autoMediaRetryAt.get(key)||0)>Date.now())return;
+  P.autoMediaDownloads.add(key);
+ }
  message.loading=true;drawMsgs();
- const account=S.cacc==='private'?'private':'public',endpoint='chats/'+account+'/'+encodeURIComponent(chat.jid)+'/media/'+encodeURIComponent(message.id)+'/download';
- try{await apiP(endpoint,{method:'POST',body:pack({})});P.messageFingerprints.delete(account+'|'+chat.jid+'|latest');await loadMessagesP(S.chat,0);notifyP('Media downloaded')}
- catch(error){message.loading=false;drawMsgs();notifyP(error.message)}
+ const endpoint='chats/'+account+'/'+encodeURIComponent(chat.jid)+'/media/'+encodeURIComponent(message.id)+'/download';
+ try{
+  await apiP(endpoint,{method:'POST',body:pack({})});
+  P.messageFingerprints.delete(account+'|'+chat.jid+'|latest');
+  await loadMessagesP(S.chat,0);
+  if(!automatic)notifyP('Media downloaded');
+ }catch(error){
+  const current=CH[S.chat]?.jid===chat.jid?CH[S.chat].m.find(item=>item.id===message.id):null;
+  if(current)current.loading=false;else message.loading=false;
+  if(automatic)P.autoMediaRetryAt.set(key,Date.now()+120000);
+  drawMsgs();
+  if(!automatic)notifyP(error.message);
+ }finally{
+  if(automatic)P.autoMediaDownloads.delete(key);
+ }
 }
 window.downloadChatMediaP=downloadChatMediaP;
 function setOpenChatSearchCountP(){
@@ -1608,6 +1624,25 @@ function bindConversationSearchP(){
  if(next)next.onclick=()=>void focusOpenChatSearchP((Number(P.openChatSearchIndex)||0)+1);
  if(close)close.onclick=()=>{if(bar)bar.hidden=true;if(input)input.value='';scheduleOpenChatSearchP('');document.querySelectorAll('#msgs .chat-search-hit,#msgs .chat-search-hit-current').forEach(node=>node.classList.remove('chat-search-hit','chat-search-hit-current'))};
 }
+function observeVisibleAutoChatMediaP(){
+ P.autoMediaObserver?.disconnect();P.autoMediaObserver=null;
+ const root=Q('#msgs');
+ if(!root||S.chat===null||S.tab!=='chats'||!navigator.onLine||P.chatOffline||typeof IntersectionObserver==='undefined')return;
+ const account=S.cacc==='private'?'private':'public';
+ const eligible=message=>message&&message.mediaAvailable===true&&!message.mediaUnavailable&&!message.u&&!message.loading&&
+  (message.k==='sticker'||(message.k==='vn'&&message.ptt===true));
+ P.autoMediaObserver=new IntersectionObserver(entries=>{
+  for(const entry of entries){
+   if(!entry.isIntersecting)continue;
+   const index=Number(entry.target.dataset.i),message=CH[S.chat]?.m[index];
+   if(eligible(message))void downloadChatMediaP(index,true);
+  }
+ },{root,rootMargin:'120px 0px',threshold:0.05});
+ root.querySelectorAll('.b[data-i]').forEach(b=>{
+  const index=Number(b.dataset.i),message=CH[S.chat]?.m[index];
+  if(eligible(message))P.autoMediaObserver.observe(b);
+ });
+}
 function preserveChatScrollDrawP(){
  const el=Q('#msgs'),top=el?.scrollTop||0,wasNearBottom=el?el.scrollHeight-el.scrollTop-el.clientHeight<120:true;
  const chat=S.chat==null?null:CH[S.chat];
@@ -1619,6 +1654,7 @@ function preserveChatScrollDrawP(){
  }
  drawMsgsBaseP();
  renderChatSyncStateP();
+ observeVisibleAutoChatMediaP();
  if(chat&&el){
   const messages=Array.isArray(chat.m)?chat.m:[];
   if(P.chatAnimationBaseline){

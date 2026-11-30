@@ -117,7 +117,9 @@ test('individual and group chat visibility is configurable per account', async (
     'Only selected',
     'data-vis-jid',
     "apiP('chats/'+account+'/visibility'",
-    'id="chat-visibility"',
+    'id="chat-list-more"',
+    'data-chat-list-action="visibility"',
+    'data-chat-list-action="starred"',
   ]) assert.ok(bridge.includes(marker), 'Missing inbox visibility UI: ' + marker)
   for (const marker of [
     "app.get('/api/chats/:accountId/visibility'",
@@ -699,6 +701,12 @@ test('Chat reactions and replies follow WhatsApp-style placement and behaviour',
  assert.ok(bridge.includes("messageActionP('reaction',index,emoji)"))
  assert.ok(app.includes('class="message-unit ${direction}"'))
  assert.ok(app.includes('data-message-menu="${ix}"'))
+ assert.ok(!app.includes('message-reply-quick'))
+ assert.ok(app.includes("const row=target.closest('.message-unit')"))
+ assert.ok(bridge.includes('function observeVisibleAutoChatMediaP()'))
+ assert.ok(bridge.includes("message.k==='sticker'||(message.k==='vn'&&message.ptt===true)"))
+ assert.ok(bridge.includes('downloadChatMediaP(index,true)'))
+ assert.ok(bridge.includes('autoMediaRetryAt'))
  assert.ok(app.includes('Replying to ${esc(name)}'))
  assert.ok(app.includes('data-qi'))
  assert.ok(bridge.includes("quotedMessageId:String(row.quotedMessageId||'')"))
@@ -721,8 +729,9 @@ test('web chat appearance, first-open loading, stickers and quick reply stay con
  assert.ok(app.includes('applyPrefs();\nfunction h2x'), 'Saved appearance must be applied during startup.')
  assert.ok(app.includes("sec('Settings'"), 'Chat preferences belong under Settings.')
  assert.ok(app.includes('openChatAppearanceP()'))
- assert.ok(app.includes('data-message-reply="${ix}"'))
- assert.ok(app.includes('setReply(+b.dataset.messageReply)'))
+ assert.ok(!app.includes('message-reply-quick'), 'A separate quote icon must not appear beside messages.')
+ assert.ok(!app.includes('data-message-reply'), 'Replies should be reached through swipe or the text action menu.')
+ assert.ok(app.includes("const row=target.closest('.message-unit')"), 'Swipe-to-reply must start from the full message row.')
  assert.ok(app.includes("sticker:'Sticker'"))
  assert.ok(app.includes('class="mth sticker-media"'))
  assert.ok(bridge.includes("m.k='sticker'"))
@@ -734,9 +743,9 @@ test('web chat appearance, first-open loading, stickers and quick reply stay con
  assert.ok(!appearance.includes("root.setAttribute('data-theme'"), 'Chat settings must not override the app theme.')
  assert.ok(!bridge.includes('chat-appearance-action'))
  assert.ok(css.includes('--chat-incoming-text'))
- assert.ok(css.includes('.message-reply-quick{display:grid'))
+ assert.ok(!css.includes('.message-reply-quick'), 'No quote icon styling should remain.')
+ assert.ok(!css.includes('.sticker-label'), 'Sticker art must not have a visible Sticker label.')
  assert.ok(css.includes('.chat-loading-spinner'))
- assert.ok(css.includes('.sticker-label'))
 })
 
 test('Builder hides internal Library hashes and draws connections in SVG viewBox coordinates', async () => {
@@ -760,7 +769,8 @@ test('responsive chat screenshots include the reaction picker and reply preview'
  assert.ok(capture.includes('20-chat-reaction-picker-mobile'))
  assert.ok(capture.includes('21-chat-reply-composer-mobile'))
  assert.ok(capture.includes('22-chat-reaction-picker-desktop'))
- assert.ok(capture.includes('[data-message-reply="4"]'))
+ assert.ok(capture.includes('window.openMessageMenuP(4'))
+ assert.ok(capture.includes('[data-message-action="reply"]'))
  assert.ok(capture.includes('wireAlignment.start > 3'))
  assert.ok(capture.includes('Library snapshot'))
 })

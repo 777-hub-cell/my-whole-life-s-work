@@ -299,7 +299,8 @@ try {
   await shot("20-chat-reaction-picker-mobile");
   await page.locator('#chat-message-pop [data-message-action="reply"]').click();
   await page.locator("#rpx").click();
-  await page.locator('#msgs [data-message-reply="4"]').click();
+  await page.evaluate(() => window.openMessageMenuP(4, document.querySelector('#msgs .b[data-i="4"]')));
+  await page.locator('#chat-message-pop [data-message-action="reply"]').click();
   await page.waitForSelector("#rpb.on", { timeout: 5000 });
   await delay(120);
   await shot("21-chat-reply-composer-mobile");

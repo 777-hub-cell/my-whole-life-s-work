@@ -138,13 +138,54 @@ const c=g('#mgc');if(c)c.onclick=()=>{MG.on=true;pushLog('info','system','Connec
 const d=g('#mgd');if(d)d.onclick=()=>{sheet(`<h3>Disconnect MEGA?</h3><p class="sub">Backups already in MEGA stay there. Automatic backups will stop.</p><div class="btns"><button class="btn" onclick="closeSheet()">Cancel</button><button class="btn d" id="mgy">Disconnect</button></div>`);g('#mgy').onclick=()=>{MG.on=false;MG.auto='off';closeSheet();toast('Disconnected');render()}};
 all('[data-mgt]',b=>b.onclick=()=>{MG.inc[b.dataset.mgt]=!MG.inc[b.dataset.mgt];b.classList.toggle('on',!!MG.inc[b.dataset.mgt]);b.setAttribute('aria-checked',!!MG.inc[b.dataset.mgt])});all('[data-mga]',b=>b.onclick=()=>{MG.auto=b.dataset.mga;all('[data-mga]',x=>x.classList.toggle('on',x===b))});
 const bk=g('#mgb');if(bk)bk.onclick=mgBackup;all('[data-mgr]',b=>b.onclick=()=>{sheet(`<h3>Restore this backup?</h3><p class="sub">Files in the bot will be replaced with the backup from ${esc(b.dataset.mgr)}.</p><div class="btns"><button class="btn" onclick="closeSheet()">Cancel</button><button class="btn p" id="mgz">Restore</button></div>`);g('#mgz').onclick=()=>{closeSheet();toast('Restore started (preview)');pushLog('warn','system','Restore from MEGA requested')}})}
-const fmtDur=s=>{s=Math.round(s||0);return Math.floor(s/60)+':'+String(s%60).padStart(2,'0')},wfSeed=()=>Array.from({length:30},()=>6+Math.floor(Math.random()*20));
+const fmtDur=s=>{s=Math.round(s||0);return Math.floor(s/60)+':'+String(s%60).padStart(2,'0')},wfSeed=seed=>{let n=0;for(const c of String(seed??''))n=(Math.imul(n,31)+c.charCodeAt(0))>>>0;return Array.from({length:30},()=>{n=(Math.imul(n,1664525)+1013904223)>>>0;return 5+(n%24)})};
 const MICI='<svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="12" rx="3"/><path d="M5 11a7 7 0 0014 0M12 18v3"/></svg>',SENDI='<svg viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></svg>';
-const vnb=(m,ix)=>`<div class="vn" data-vn="${ix}"><button type="button" class="vnp" aria-label="Play voice note">${vico('play')}</button><div class="wf" role="img" aria-label="Voice note, ${fmtDur(m.dur)}">${(m.wf||(m.wf=wfSeed())).map(h=>`<i style="height:${h}px"></i>`).join('')}</div><button type="button" class="vns">1x</button><span class="vnd">${fmtDur(m.dur)}</span></div>`;
+const vnb=(m,ix)=>`<div class="vn ${m.u?'':'pending'}" data-vn="${ix}"><button type="button" class="vnp" aria-label="${m.u?'Play voice note':m.loading?'Downloading voice note':'Voice note unavailable'}" ${m.u?'':'disabled'}>${vico('play')}</button><div class="wf" role="slider" tabindex="${m.u?'0':'-1'}" aria-label="Voice note playback progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" aria-disabled="${m.u?'false':'true'}">${(m.wf||(m.wf=wfSeed(m.id||m.ts||ix))).map(h=>`<i style="height:${h}px"></i>`).join('')}</div><button type="button" class="vns" aria-label="Playback speed">1x</button><span class="vnd">${m.u?fmtDur(m.dur):m.mediaUnavailable?'—':'…'}</span></div>`;
 const VA=new Audio();
-function vnPaint(){if(S.chat==null)return;document.querySelectorAll('[data-vn]').forEach(b=>{const ix=+b.dataset.vn,act=VNI===ix,m=CH[S.chat].m[ix],d=(act&&VA.duration)||m.dur||0,p=act&&d?VA.currentTime/d:0,bars=b.querySelectorAll('.wf i'),n=Math.floor(p*bars.length);bars.forEach((x,i)=>x.classList.toggle('on',i<n));b.classList.toggle('act',act);b.querySelector('.vnp').innerHTML=vico(act&&!VA.paused?'pause':'play');b.querySelector('.vnd').textContent=fmtDur(act&&VA.currentTime>0?Math.max(0,d-VA.currentTime):d);b.querySelector('.vns').textContent=VR+'x'})}
+function vnPaint(){
+ if(S.chat==null)return;
+ document.querySelectorAll('[data-vn]').forEach(b=>{
+  const ix=+b.dataset.vn,m=CH[S.chat]?.m[ix];if(!m)return;
+  const act=VNI===ix,d=(act&&VA.duration)||m.dur||0,p=act&&d?Math.max(0,Math.min(1,VA.currentTime/d)):0,bars=b.querySelectorAll('.wf i');
+  const n=Math.floor(p*bars.length);bars.forEach((x,i)=>x.classList.toggle('on',i<n));
+  b.classList.toggle('act',act);
+  const play=b.querySelector('.vnp');
+  if(play){play.innerHTML=vico(act&&!VA.paused?'pause':'play');play.setAttribute('aria-label',!m.u?'Voice note unavailable':act&&!VA.paused?'Pause voice note':'Play voice note')}
+  const waveform=b.querySelector('.wf');
+  if(waveform){waveform.setAttribute('aria-valuenow',String(Math.round(p*100)));waveform.setAttribute('aria-valuetext',fmtDur(act?VA.currentTime:0)+' of '+fmtDur(d))}
+  const remaining=act&&VA.currentTime>0?Math.max(0,d-VA.currentTime):d;
+  const duration=b.querySelector('.vnd');if(duration&&m.u)duration.textContent=fmtDur(remaining);
+  const speed=b.querySelector('.vns');if(speed)speed.textContent=VR+'x';
+ });
+}
 VA.ontimeupdate=VA.onplay=VA.onpause=VA.onended=vnPaint;
-function vnBind(){document.querySelectorAll('[data-vn]').forEach(b=>{const ix=+b.dataset.vn;b.querySelector('.vns').onclick=ev=>{ev.stopPropagation();VR=VR===1?1.5:VR===1.5?2:1;VA.playbackRate=VR;vnPaint()};b.onclick=ev=>{const m=CH[S.chat].m[ix],wf=ev.target.closest('.wf');if(wf&&VNI===ix&&VA.duration){const r=wf.getBoundingClientRect();VA.currentTime=Math.max(0,Math.min(1,(ev.clientX-r.left)/r.width))*VA.duration;return}if(VNI===ix&&!VA.paused){VA.pause();return}if(VNI!==ix){VA.src=m.u;VNI=ix;VA.playbackRate=VR}VA.play().catch(()=>toast('Can’t play this voice note here'))}});vnPaint()}
+function vnBind(){
+ document.querySelectorAll('[data-vn]').forEach(b=>{
+  const ix=+b.dataset.vn,wave=b.querySelector('.wf'),speed=b.querySelector('.vns');
+  if(speed)speed.onclick=ev=>{ev.stopPropagation();VR=VR===1?1.5:VR===1.5?2:1;VA.playbackRate=VR;vnPaint()};
+  if(wave)wave.onkeydown=event=>{
+   if(!['ArrowLeft','ArrowRight','Home','End'].includes(event.key)||VNI!==ix||!VA.duration)return;
+   event.preventDefault();
+   if(event.key==='Home')VA.currentTime=0;
+   else if(event.key==='End')VA.currentTime=VA.duration;
+   else VA.currentTime=Math.max(0,Math.min(VA.duration,VA.currentTime+(event.key==='ArrowRight'?5:-5)));
+  };
+  b.onclick=event=>{
+   const m=CH[S.chat]?.m[ix],target=event.target.closest('.wf');
+   if(!m?.u)return;
+   if(target&&VNI===ix&&VA.duration){
+    const rect=target.getBoundingClientRect();
+    VA.currentTime=Math.max(0,Math.min(1,(event.clientX-rect.left)/rect.width))*VA.duration;
+    return;
+   }
+   if(VNI===ix&&!VA.paused){VA.pause();return}
+   if(VNI!==ix){VA.pause();VA.src=m.u;VNI=ix;VA.playbackRate=VR}
+   else if(VA.ended)VA.currentTime=0;
+   VA.play().catch(()=>toast('Can’t play this voice note here'));
+  };
+ });
+ vnPaint();
+}
 function recStop(send=true){
  if(!REC)return;
  const current=REC;current.send=send&&Date.now()-current.t0>=700;
@@ -224,10 +265,36 @@ function rpDraw(){
 }
 function setReply(i){const c=CH[S.chat],m=c.m[i];if(!m)return;S.rp={id:String(m.id||''),n:m.d==='o'?'You':(m.s||c.n),t:lbl(m),ref:m};rpDraw();$('#ci').focus()}
 {const ms=$('#msgs');let g=null,holdTimer=null;const clearHold=()=>{if(holdTimer)clearTimeout(holdTimer);holdTimer=null};
-ms.onpointerdown=e=>{const b=e.target.closest('.b[data-i]');if(!b||e.target.closest('button,.wf'))return;g={b,x:e.clientX,y:e.clientY,d:0,on:0,id:e.pointerId,held:false};holdTimer=setTimeout(()=>{if(!g||g.id!==e.pointerId)return;g.held=true;if(typeof window.openMessageMenuP==='function')window.openMessageMenuP(+b.dataset.i,b)},520)};
-ms.onpointermove=e=>{if(!g||e.pointerId!==g.id)return;const dx=e.clientX-g.x,dy=e.clientY-g.y;if(Math.abs(dx)>9||Math.abs(dy)>9)clearHold();if(g.held)return;if(!g.on){if(Math.abs(dy)>10&&Math.abs(dy)>Math.abs(dx)){g=null;return}if(dx>12&&dx>Math.abs(dy)*1.5){g.on=1;try{ms.setPointerCapture(e.pointerId)}catch(x){}g.b.style.transition='none';g.b.classList.add('sw')}else return}g.d=Math.max(0,Math.min(88,dx*.7));g.b.style.transform='translateX('+g.d+'px)';g.b.classList.toggle('rdy',g.d>=48)};
-const end=e=>{clearHold();if(!g||e.pointerId!==g.id)return;const b=g.b;b.style.transition='transform .18s';b.style.transform='';if(!g.held&&g.on&&g.d>=48){setReply(+b.dataset.i);try{navigator.vibrate&&navigator.vibrate(12)}catch(x){}}b.classList.remove('rdy','sw');g=null};
-ms.onpointerup=ms.onpointercancel=end;ms.oncontextmenu=e=>{if(e.button!==2)return;const b=e.target.closest('.b[data-i]');if(!b)return;e.preventDefault();if(typeof window.openMessageMenuP==='function')window.openMessageMenuP(+b.dataset.i,b)};ms.ondblclick=e=>{const b=e.target.closest('.b[data-i]');if(b&&!e.target.closest('button,.vn')&&typeof window.openMessageMenuP!=='function')setReply(+b.dataset.i)}}
+const rowBubble=target=>{const row=target.closest('.message-unit');return row?{row,b:row.querySelector('.b[data-i]')}:null};
+ms.onpointerdown=e=>{
+ const found=rowBubble(e.target);if(!found?.b||e.target.closest('button,.wf,.reaction-chips'))return;
+ g={row:found.row,b:found.b,x:e.clientX,y:e.clientY,d:0,on:0,id:e.pointerId,held:false};
+ holdTimer=setTimeout(()=>{if(!g||g.id!==e.pointerId)return;g.held=true;if(typeof window.openMessageMenuP==='function')window.openMessageMenuP(+g.b.dataset.i,g.b)},520);
+};
+ms.onpointermove=e=>{
+ if(!g||e.pointerId!==g.id)return;
+ const dx=e.clientX-g.x,dy=e.clientY-g.y;
+ if(Math.abs(dx)>9||Math.abs(dy)>9)clearHold();
+ if(g.held)return;
+ if(!g.on){
+  if(Math.abs(dy)>10&&Math.abs(dy)>Math.abs(dx)){g=null;return}
+  if(dx>12&&dx>Math.abs(dy)*1.5){g.on=1;try{ms.setPointerCapture(e.pointerId)}catch(x){}g.b.style.transition='none';g.b.classList.add('sw')}
+  else return;
+ }
+ g.d=Math.max(0,Math.min(88,dx*.7));
+ g.b.style.transform='translateX('+g.d+'px)';
+ g.b.classList.toggle('rdy',g.d>=48);
+};
+const end=e=>{
+ clearHold();if(!g||e.pointerId!==g.id)return;
+ const current=g;current.b.style.transition='transform .18s';current.b.style.transform='';
+ if(!current.held&&current.on&&current.d>=48){setReply(+current.b.dataset.i);try{navigator.vibrate&&navigator.vibrate(12)}catch(x){}}
+ current.b.classList.remove('rdy','sw');g=null;
+};
+ms.onpointerup=ms.onpointercancel=end;
+ms.oncontextmenu=e=>{if(e.button!==2)return;const found=rowBubble(e.target),b=found?.b;if(!b)return;e.preventDefault();if(typeof window.openMessageMenuP==='function')window.openMessageMenuP(+b.dataset.i,b)};
+ms.ondblclick=e=>{const found=rowBubble(e.target),b=found?.b;if(b&&!e.target.closest('button,.vn')&&typeof window.openMessageMenuP!=='function')setReply(+b.dataset.i)};
+}
 const CHS={private:null,public:null},mkPub=()=>[{n:'Tunde',on:1,un:1,m:[{d:'i',t:'Hi, is the blue sneaker still available?',ts:NW-50*6e4}]},{n:'Orders group',g:1,on:1,un:0,mem:['Ngozi','Sam'],m:[{d:'i',s:'Ngozi',t:'Order 1042 has been paid.',ts:NW-2*HR},{d:'o',t:'Thanks, packing it now.',ts:NW-2*HR+3e5,r:1}]},{n:'Bisi',on:0,un:0,m:[{d:'o',t:'Your order has shipped.',ts:NW-DY,r:1}]}];S.cacc='private';
 function switchChats(){const n=S.cacc==='private'?'public':'private';CHS[S.cacc]=CH.slice();if(!CHS[n])CHS[n]=mkPub();CH.splice(0,CH.length,...CHS[n]);S.cacc=n;S.cq='';S.fl='all';render();toast((n==='public'?'Public':'Private')+' account chats')}
 function openAp(){S.sub='ap';render();scrollTo(0,0)}
@@ -356,8 +423,8 @@ function bub(m,f,l,ix){
  const o=m.d==='o',direction=o?'outgoing':'incoming';
  const body=m.k==='once'?`${m.t?`<div>${esc(m.t)}</div>`:''}<button type="button" class="once-open" data-once="${ix}" ${m.viewed||m.unavailable||m.loading?'disabled':''}>${m.viewed?'Already opened':m.loading?'Opening…':m.unavailable?'Unavailable':'View once'}</button>`
   :m.mediaAvailable&&!m.u||m.mediaUnavailable?`<div class="media-pending">${m.mediaUnavailable?(m.k==='sticker'?'Sticker unavailable':'Media unavailable'):m.k==='vn'?'Voice note':m.k==='sticker'?'Sticker':m.k==='img'?'Photo':m.k==='vid'?'Video':esc(m.f||'Attachment')}</div>`
-  :m.k==='vn'?vnb(m,ix):m.k==='sticker'?(m.u?mth(m,ix):'<div class="sticker-placeholder" role="img" aria-label="Sticker">✦<span>Sticker</span></div>'):m.u?mth(m,ix):m.f?`<div class="att"><span class="ic">${ico('file')}</span><span class="grow"><div class="t">${esc(m.f)}</div><div class="d" style="color:inherit;opacity:.7">${m.z}</div></span></div>`:esc(m.t);
- return `<div class="message-unit ${direction}"><div class="b ${o?'o':''} ${f?'f':''} ${l?'l':''} ${m.k==='sticker'?'sticker-bubble':''}" data-i="${ix}" data-message-id="${esc(m.id||'')}"><button type="button" class="message-quick-actions" data-message-menu="${ix}" aria-label="More message actions">☺</button><button type="button" class="message-reply-quick" data-message-reply="${ix}" aria-label="Reply to message">↩</button>${!o&&f&&CH[S.chat].g&&m.s?`<div class="sn" style="color:${sCol(m.s)}">${esc(m.s)}</div>`:''}${m.q?qblk(m.q):''}${body}${m.mediaAvailable&&!m.u&&!m.dl&&m.k!=='once'?'<button type="button" class="media-download" data-download="'+ix+'">Download media</button>':''}<span class="mt">${fmtT(m.ts)}${o?' '+tick(m):''}</span></div>${reactionMarkup(m.reactions,ix)}</div>`;
+  :m.k==='vn'?vnb(m,ix):m.k==='sticker'?(m.u?mth(m,ix):'<div class="sticker-placeholder" role="img" aria-label="Sticker">✦</div>'):m.u?mth(m,ix):m.f?`<div class="att"><span class="ic">${ico('file')}</span><span class="grow"><div class="t">${esc(m.f)}</div><div class="d" style="color:inherit;opacity:.7">${m.z}</div></span></div>`:esc(m.t);
+ return `<div class="message-unit ${direction}"><div class="b ${o?'o':''} ${f?'f':''} ${l?'l':''} ${m.k==='sticker'?'sticker-bubble':''}" data-i="${ix}" data-message-id="${esc(m.id||'')}"><button type="button" class="message-quick-actions" data-message-menu="${ix}" aria-label="More message actions">☺</button>${!o&&f&&CH[S.chat].g&&m.s?`<div class="sn" style="color:${sCol(m.s)}">${esc(m.s)}</div>`:''}${m.q?qblk(m.q):''}${body}${m.mediaAvailable&&!m.u&&!m.dl&&m.k!=='once'?'<button type="button" class="media-download" data-download="'+ix+'">Download media</button>':''}<span class="mt">${fmtT(m.ts)}${o?' '+tick(m):''}</span></div>${reactionMarkup(m.reactions,ix)}</div>`;
 }
 function animateLatestChatMessage(direction){
  const rows=$('#msgs')?.querySelectorAll('.message-unit');
@@ -369,7 +436,7 @@ function animateLatestChatMessage(direction){
   if(event.target===unit)unit.classList.remove('chat-message-enter',motion);
  },{once:true});
 }
-function drawMsgs(){const c=CH[S.chat],m=$('#msgs');let h='',ld='';c.m.forEach((x,i)=>{const d=dayL(x.ts);if(d!==ld){h+=`<div class="day">${d}</div>`;ld=d}const p=c.m[i-1],n=c.m[i+1];h+=bub(x,!p||p.d!==x.d||p.s!==x.s||dayL(p.ts)!==d,!n||n.d!==x.d||n.s!==x.s||dayL(n.ts)!==d,i)});if(c.ty)h+='<div class="b ty f l" aria-label="Typing"><i></i><i></i><i></i></div>';m.innerHTML=h;m.querySelectorAll('[data-mv]').forEach(b=>b.onclick=()=>openChatMv(+b.dataset.mv));m.querySelectorAll('[data-once]').forEach(b=>b.onclick=()=>{if(typeof window.openViewOnceP==='function')window.openViewOnceP(+b.dataset.once)});m.querySelectorAll('[data-download]').forEach(b=>b.onclick=()=>{if(typeof window.downloadChatMediaP==='function')window.downloadChatMediaP(+b.dataset.download)});m.querySelectorAll('[data-message-menu]').forEach(b=>b.onclick=e=>{e.preventDefault();e.stopPropagation();const bubble=b.closest('.b[data-i]');if(typeof window.openMessageMenuP==='function')window.openMessageMenuP(+b.dataset.messageMenu,bubble);else setReply(+b.dataset.messageMenu)});m.querySelectorAll('[data-message-reply]').forEach(b=>b.onclick=e=>{e.preventDefault();e.stopPropagation();setReply(+b.dataset.messageReply)});vnBind();m.querySelectorAll('[data-qi]').forEach(b=>b.onclick=e=>{e.stopPropagation();const t=m.querySelector('.b[data-i="'+b.dataset.qi+'"]');if(t){t.scrollIntoView({block:'center',behavior:'smooth'});t.classList.add('flash');setTimeout(()=>t.classList.remove('flash'),1100)}});m.scrollTop=m.scrollHeight;$('#jump').classList.remove('on')}
+function drawMsgs(){const c=CH[S.chat],m=$('#msgs');let h='',ld='';c.m.forEach((x,i)=>{const d=dayL(x.ts);if(d!==ld){h+=`<div class="day">${d}</div>`;ld=d}const p=c.m[i-1],n=c.m[i+1];h+=bub(x,!p||p.d!==x.d||p.s!==x.s||dayL(p.ts)!==d,!n||n.d!==x.d||n.s!==x.s||dayL(n.ts)!==d,i)});if(c.ty)h+='<div class="b ty f l" aria-label="Typing"><i></i><i></i><i></i></div>';m.innerHTML=h;m.querySelectorAll('[data-mv]').forEach(b=>b.onclick=()=>openChatMv(+b.dataset.mv));m.querySelectorAll('[data-once]').forEach(b=>b.onclick=()=>{if(typeof window.openViewOnceP==='function')window.openViewOnceP(+b.dataset.once)});m.querySelectorAll('[data-download]').forEach(b=>b.onclick=()=>{if(typeof window.downloadChatMediaP==='function')window.downloadChatMediaP(+b.dataset.download)});m.querySelectorAll('[data-message-menu]').forEach(b=>b.onclick=e=>{e.preventDefault();e.stopPropagation();const bubble=b.closest('.b[data-i]');if(typeof window.openMessageMenuP==='function')window.openMessageMenuP(+b.dataset.messageMenu,bubble);else setReply(+b.dataset.messageMenu)});vnBind();m.querySelectorAll('[data-qi]').forEach(b=>b.onclick=e=>{e.stopPropagation();const t=m.querySelector('.b[data-i="'+b.dataset.qi+'"]');if(t){t.scrollIntoView({block:'center',behavior:'smooth'});t.classList.add('flash');setTimeout(()=>t.classList.remove('flash'),1100)}});m.scrollTop=m.scrollHeight;$('#jump').classList.remove('on')}
 function grow(){const t=$('#ci');t.style.height='auto';t.style.height=Math.min(t.scrollHeight,120)+'px';const has=!!t.value.trim();$('#cs').disabled=false;$('#cs').innerHTML=has?SENDI:MICI;$('#cs').setAttribute('aria-label',has?'Send message':'Record voice note');$('#jump').style.bottom=($('#cf').offsetHeight+$('#rpb').offsetHeight+10)+'px'}
 function sendMsg(m){const i=S.chat,c=CH[i];if(S.rp){m.q=S.rp;S.rp=null;rpDraw()}c.m.push(m);drawMsgs();animateLatestChatMessage('sending');clearTimeout(c.h1);clearTimeout(c.h2);c.h1=setTimeout(()=>{c.ty=true;if(S.chat===i)drawMsgs()},900);c.h2=setTimeout(()=>{c.ty=false;c.m.forEach(x=>{if(x.d==='o')x.r=1});const R=['Got it.','Okay, thanks.','Noted.','On it.','Sounds good.'];c.m.push({d:'i',t:m.f?'Received.':R[Math.floor(Math.random()*R.length)],ts:Date.now(),s:c.g?c.mem[Math.floor(Math.random()*c.mem.length)]:undefined});if(S.chat===i){drawMsgs();animateLatestChatMessage('receiving')}else c.un++},2600)}
 $('#cf').onsubmit=e=>{e.preventDefault();const t=$('#ci'),v=t.value.trim();if(!v)return;const before=t.value,result=sendMsg({d:'o',t:v,ts:Date.now()});if(result&&typeof result.then==='function'){result.then(()=>{if(t.value===before)t.value='';grow()}).catch(()=>{});}else{t.value='';grow()}t.focus()};
@@ -388,7 +455,7 @@ const svgUrl=s=>'data:image/svg+xml;charset=utf-8,'+encodeURIComponent(s);
 function openMedia(k,parts){const d=node(parts||S.path),names=sorted(d).filter(n=>isMed(d[n]));openMv(names.map(n=>{const m=medOf(d[n])||{};return{name:n,k:m.k,url:m.url,blob:m.blob,size:m.size}}),Math.max(0,names.indexOf(k)))}
 function openChatMv(ix){const ms=CH[S.chat].m.map((m,i)=>[m,i]).filter(([m])=>m.u);openMv(ms.map(([m])=>({name:m.f,k:m.k,url:m.u,blob:m.b,size:m.sz})),Math.max(0,ms.findIndex(x=>x[1]===ix)))}
 const mth=(m,ix)=>m.k==='sticker'
- ? `<button class="mth sticker-media" data-mv="${ix}" aria-label="Open sticker"><img src="${m.u}" alt="Sticker" loading="lazy"><span class="sticker-label">Sticker</span></button>`
+ ? `<button class="mth sticker-media" data-mv="${ix}" aria-label="Open sticker"><img src="${m.u}" alt="Sticker" loading="lazy"></button>`
  : `<button class="mth" data-mv="${ix}" aria-label="Open ${esc(m.f)}">${m.k==='vid'?`<video src="${m.u}#t=0.1" muted preload="metadata" playsinline></video><i class="pl"></i>`:`<img src="${m.u}" alt="${esc(m.f)}">`}</button><div class="cap2">${esc(m.f)}</div>`;
 function attach(f){const base={d:'o',f:f.name,z:fsz(f.size),ts:Date.now(),sz:f.size,b:f};if(f.type.startsWith('image/')){const r=new FileReader();r.onload=()=>sendMsg({...base,k:'img',u:r.result});r.readAsDataURL(f)}else if(f.type.startsWith('audio/')){const r=new FileReader();r.onload=()=>{const a=new Audio(r.result),go=d=>sendMsg({...base,k:'vn',u:r.result,dur:d});a.onloadedmetadata=()=>go(a.duration||0);a.onerror=()=>go(0)};r.readAsDataURL(f)}else if(f.type.startsWith('video/'))sendMsg({...base,k:'vid',u:URL.createObjectURL(f)});else sendMsg(base)}
 $('#cfile').onchange=e=>{[...e.target.files].forEach(attach);e.target.value=''};

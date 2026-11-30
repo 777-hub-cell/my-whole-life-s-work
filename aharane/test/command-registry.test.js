@@ -1,11 +1,12 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { loadCommandRegistry, dispatchCommand, parseCommand } from '../src/command-registry.js'
+import wikiCommand from '../commands/wiki.js'
 
 test('public and private command registries are separate namespaces', async () => {
   const publicRegistry = await loadCommandRegistry(new URL('../commands/', import.meta.url), { scope: 'public' })
   const privateRegistry = await loadCommandRegistry(new URL('../private-commands/', import.meta.url), { scope: 'private' })
-  assert.deepEqual([...publicRegistry.commands.keys()].sort(), ['help', 'ping'])
+  assert.deepEqual([...publicRegistry.commands.keys()].sort(), ['help', 'ping', 'wiki', 'wikipedia'])
   assert.equal(privateRegistry.commands.size, 0)
   assert.equal(publicRegistry.scope, 'public')
   assert.equal(privateRegistry.scope, 'private')
@@ -111,4 +112,61 @@ test('command parser preserves argument text and rejects malformed names', () =>
   assert.equal(parseCommand('hello'), null)
   assert.equal(parseCommand('!'), null)
   assert.equal(parseCommand('!bad/name'), null)
+})
+
+test('public wiki command provides usage without a query and fetches a short article summary', async () => {
+  const originalFetch = globalThis.fetch
+  const requests = []
+  const replies = []
+  globalThis.fetch = async input => {
+    const url = new URL(String(input))
+    requests.push(url)
+    if (url.searchParams.get('list') === 'search') {
+      return {
+        ok: true,
+        json: async () => ({ query: { search: [{ pageid: 42, title: 'Hello' }] } }),
+      }
+    }
+    if (url.searchParams.get('pageids') === '42') {
+      return {
+        ok: true,
+        json: async () => ({ query: { pages: [{
+          pageid: 42,
+          title: 'Hello',
+          extract: 'Hello is a greeting.',
+          fullurl: 'https://en.wikipedia.org/wiki/Hello',
+        }] } }),
+      }
+    }
+    throw new Error('Unexpected Wikipedia request.')
+  }
+  try {
+    await wikiCommand.run({ args: [], reply: async value => replies.push(value) })
+    assert.equal(replies[0], 'Usage: !wiki <topic>')
+    replies.length = 0
+    await wikiCommand.run({ args: ['hi'], reply: async value => replies.push(value) })
+    assert.match(replies[0], /Hello/)
+    assert.match(replies[0], /Hello is a greeting/)
+    assert.match(replies[0], /https:\/\/en\.wikipedia\.org\/wiki\/Hello/)
+    assert.equal(requests.length, 2)
+    assert.equal(requests[0].searchParams.get('srsearch'), 'hi')
+  } finally {
+    globalThis.fetch = originalFetch
+  }
+})
+
+test('wiki command reports no matching article and safely reports request failures', async () => {
+  const originalFetch = globalThis.fetch
+  const replies = []
+  try {
+    globalThis.fetch = async () => ({ ok: true, json: async () => ({ query: { search: [] } }) })
+    await wikiCommand.run({ args: ['no-such-topic'], reply: async value => replies.push(value) })
+    assert.match(replies[0], /could not find a Wikipedia article/)
+    replies.length = 0
+    globalThis.fetch = async () => ({ ok: false, status: 503, json: async () => ({}) })
+    await wikiCommand.run({ args: ['hi'], reply: async value => replies.push(value) })
+    assert.match(replies[0], /Wikipedia returned HTTP 503/)
+  } finally {
+    globalThis.fetch = originalFetch
+  }
 })

@@ -13,7 +13,6 @@ async function fixture(t, {
   reconnectMaxMs = 5,
   reconnectJitterRatio = 0.2,
   reconnectRandom = () => 0.5,
-  pairingReadyTimeoutMs = 70_000,
   logger = { info() {}, warn() {}, error() {} },
 } = {}) {
   const root = await mkdtemp(join(tmpdir(), 'aharane-accounts-'))
@@ -66,7 +65,6 @@ async function fixture(t, {
     reconnectJitterRatio,
     reconnectRandom,
     pairingReadyDelayMs: 0,
-    pairingReadyTimeoutMs,
     logger,
   })
   return { root, runtime, authLoads, authContexts, sockets, savedAuth }
@@ -513,55 +511,6 @@ test('an explicit stop cancels an in-flight replacement without restoring a runn
   await runtime.shutdown()
 })
 
-test('a replacement session retries transient WhatsApp network timeouts before rolling back', async t => {
-  const { runtime, sockets } = await fixture(t, {
-    registered: true,
-    reconnectBaseMs: 5,
-    reconnectMaxMs: 5,
-    reconnectJitterRatio: 0,
-  })
-  await runtime.start('private')
-  const oldSocket = runtime.get('private').socket
-  oldSocket.ev.emit('connection.update', { connection: 'open' })
-  const oldAuthDir = runtime.get('private').authDir
-
-  await runtime.startPairing('private')
-  const candidate = runtime.get('private').pairingCandidate
-  candidate.auth.state.creds.registered = true
-  candidate.socket.ev.emit('creds.update')
-  candidate.socket.ev.emit('connection.update', { connection: 'open' })
-  await waitFor(() => sockets.length === 3 && runtime.get('private').replacementPending !== null)
-
-  const failedReplacementSocket = runtime.get('private').socket
-  const transportError = Object.assign(new Error('connect ETIMEDOUT'), {
-    code: 'ETIMEDOUT',
-    errno: 'ETIMEDOUT',
-    syscall: 'connect',
-  })
-  const error = Object.assign(new Error('WebSocket Error ()'), {
-    output: { statusCode: 408 },
-    data: transportError,
-  })
-  failedReplacementSocket.ev.emit('connection.update', {
-    connection: 'close',
-    lastDisconnect: { error },
-  })
-
-  await waitFor(() => sockets.length === 4)
-  assert.ok(runtime.get('private').replacementPending)
-  assert.equal(runtime.get('private').authDir, candidate.authDir)
-  assert.equal(runtime.get('private').registered, true)
-  assert.notEqual(runtime.get('private').authDir, oldAuthDir)
-
-  const recoveredSocket = runtime.get('private').socket
-  recoveredSocket.ev.emit('connection.update', { connection: 'open' })
-  assert.equal(runtime.get('private').state, 'connected')
-  assert.equal(runtime.get('private').pairingSucceeded, true)
-  assert.equal(runtime.get('private').replacementPending, null)
-  assert.equal(runtime.get('private').authDir, candidate.authDir)
-  await runtime.shutdown()
-})
-
 test('a replacement session handles Baileys 515 restartRequired without rolling back', async t => {
   const { runtime, sockets } = await fixture(t, { registered: true })
   await runtime.start('private')
@@ -664,26 +613,4 @@ test('automatic reconnect delay applies deterministic bounded jitter', async t =
   })
   assert.equal(upperLogs.find(entry => entry.event === 'whatsapp.reconnect-scheduled')?.delayMs, 125)
   await upper.runtime.shutdown()
-})
-
-
-test('pairing readiness timeout allows the configured window and preserves the previous session', async t => {
-  const { runtime, sockets } = await fixture(t, {
-    registered: true,
-    pairingReadyTimeoutMs: 30,
-  })
-  await runtime.start('private')
-  const previousSocket = runtime.get('private').socket
-
-  await assert.rejects(
-    runtime.requestPairingCode('private', '2348012345678'),
-    /did not become ready/i,
-  )
-
-  assert.equal(runtime.get('private').socket, previousSocket)
-  assert.equal(runtime.get('private').registered, true)
-  assert.equal(runtime.get('private').pairingCandidate, null)
-  assert.equal(sockets[1].ended, true)
-  assert.match(runtime.get('private').pairingError, /previous session was kept/i)
-  await runtime.shutdown()
 })

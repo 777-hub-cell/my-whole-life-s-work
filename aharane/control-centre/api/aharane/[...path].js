@@ -8,6 +8,8 @@ const ROUTES = new Map([
   ['owners', '/api/owners'],
   ['env', '/api/env'],
   ['metrics', '/api/metrics'],
+  ['analytics/messages', '/api/analytics/messages'],
+  ['commands/catalog', '/api/commands/catalog'],
   ['activity', '/api/activity'],
   ['storage', '/api/storage'],
   ['chat-appearance', '/api/chat-appearance'],

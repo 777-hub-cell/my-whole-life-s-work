@@ -1,3 +1,4 @@
+import { prepareVoiceNote } from './voice-note.js'
 import { appendFile, cp, lstat, mkdir, open, readFile, realpath, readdir, rename, rm, stat, statfs, symlink, writeFile } from 'node:fs/promises'
 import { constants as fsConstants, createReadStream } from 'node:fs'
 import { createHash, createHmac, randomBytes, randomUUID, scrypt, timingSafeEqual } from 'node:crypto'
@@ -19,6 +20,7 @@ import {
 } from './policy.js'
 import { scheduledDestinationError } from './schedule-destination.js'
 import { createAccountRuntime } from './account-runtime.js'
+import { resolveWhatsAppConnectTimeoutMs } from './whatsapp-connection-settings.js'
 import {
   WHATSAPP_LIBRARY,
   WHATSAPP_TRANSPORT_CONTRACT_VERSION,
@@ -65,10 +67,11 @@ const OWNER_CONFIG_FILE = join(DATA_DIR, 'owner-config.json')
 const ADMIN_AUTH_FILE = join(DATA_DIR, 'admin-auth.json')
 const ADMIN_SETUP_CODE_FILE = join(DATA_DIR, 'admin-setup-code')
 const ADMIN_TOKEN = String(process.env.AHARANE_ADMIN_TOKEN || '')
+const WHATSAPP_CONNECT_TIMEOUT_MS = resolveWhatsAppConnectTimeoutMs(process.env.AHARANE_WHATSAPP_CONNECT_TIMEOUT_MS)
 const LEGACY_PRIVATE_OWNER_NUMBER = String(process.env.AHARANE_PRIVATE_OWNER_NUMBER || '')
 const LEGACY_PUBLIC_OWNER_NUMBER = String(process.env.AHARANE_PUBLIC_OWNER_NUMBER || process.env.AHARANE_OWNER_NUMBER || '')
 const LEGACY_PUBLIC_BOT_NUMBER = String(process.env.AHARANE_PUBLIC_BOT_NUMBER || '')
-const APP_BASE = resolve('/opt/aharane')
+const APP_BASE = resolve(process.env.AHARANE_APP_BASE || '/opt/aharane')
 const CURRENT_RELEASE = join(APP_BASE, 'current')
 const RELEASES_DIR = join(APP_BASE, 'releases')
 const UPDATE_DIR = join(DATA_DIR, 'updates')
@@ -78,8 +81,10 @@ const UPDATE_STATE_FILE = join(UPDATE_DIR, 'state.json')
 const MANUAL_EDIT_STATE_FILE = join(UPDATE_DIR, 'manual-edit-state.json')
 const UPDATE_CHUNK_BYTES = 1024 * 1024
 const MAX_SOURCE_FILE_BYTES = 512 * 1024
-const SOURCE_DIRS = new Set(['src', 'public', 'scripts', 'test', 'examples', 'commands', 'private-commands', 'plugins', 'lib', 'control-centre'])
-const SOURCE_ROOT_FILES = new Set(['README.md', 'UPDATE-PACKAGE.md', 'LICENSE', 'AGENTS.md', 'package.json'])
+const SOURCE_DIRS = new Set(['src', 'public', 'scripts', 'test', 'examples', 'commands', 'private-commands', 'plugins', 'lib', 'control-centre', 'docs', 'dev', 'e2e'])
+const SOURCE_ASSET_EXTENSIONS = new Set(['.woff2','.png'])
+const isSourceAsset = path => String(path).startsWith('control-centre/') && SOURCE_ASSET_EXTENSIONS.has(extname(path).toLowerCase())
+const SOURCE_ROOT_FILES = new Set(['README.md', 'UPDATE-PACKAGE.md', 'LICENSE', 'AGENTS.md', 'package.json', 'package-lock.json', 'playwright.config.mjs'])
 const SOURCE_EXTENSIONS = new Set(['.js', '.mjs', '.cjs', '.json', '.md', '.html', '.css', '.txt', '.yml', '.yaml', '.svg', '.webmanifest'])
 const execFileAsync = promisify(execFile)
 const scryptAsync = promisify(scrypt)
@@ -107,7 +112,7 @@ let ownerConfig = await loadOwnerConfig(OWNER_CONFIG_FILE, {
   publicOwnerNumber: LEGACY_PUBLIC_OWNER_NUMBER,
   publicBotNumber: LEGACY_PUBLIC_BOT_NUMBER,
 })
-const chatStore = createChatStore({ dataDir: DATA_DIR, logger })
+const chatStore = createChatStore({ dataDir: DATA_DIR, logger, onChange: data => publishStudioEvent('chat.changed', data) })
 const activityStore = createActivityStore({ dataDir: DATA_DIR })
 const visualCommandStore = createVisualCommandStore(join(DATA_DIR, 'visual-commands.json'))
 const engineStore = createEngineStore({ dataDir: DATA_DIR })
@@ -152,7 +157,7 @@ async function executeScheduledWorkflow(schedule) {
   const visualWorkflowSocket = {
     sendMessage: async (...args) => {
       const sent = await currentSocket.sendMessage(...args)
-      if (sent?.key?.id) await chatStore.recordMessage({ sessionId: schedule.account, message: sent, socket: currentSocket })
+      if (sent?.key?.id) await chatStore.recordMessage({ sessionId: schedule.account, message: sent, socket: currentSocket, origin: 'bot' })
       return sent
     },
   }
@@ -254,7 +259,7 @@ function studioRuntimeSnapshot() {
 }
 
 function publishStudioEvent(type, data = {}) {
-  void activityStore.append({ level: type.includes('failed') || type.includes('error') ? 'error' : 'info', source: 'runtime', message: type, details: data }).catch(() => {})
+  if (type !== 'chat.changed') void activityStore.append({ level: type.includes('failed') || type.includes('error') ? 'error' : 'info', source: 'runtime', message: type, details: data }).catch(() => {})
   const event = {
     id: ++studioEventSequence,
     type,
@@ -264,6 +269,7 @@ function publishStudioEvent(type, data = {}) {
   const payload = JSON.stringify(event)
   for (const client of studioClients) {
     if (client.readyState === WebSocket.OPEN) {
+      if (client.bufferedAmount > 1024 * 1024) { client.close(1013, 'Resynchronise'); continue }
       try { client.send(payload) } catch {}
     }
   }
@@ -523,7 +529,7 @@ async function safeSourceTarget(value, { allowMissing = false } = {}) {
       sourcePathError(400, 'NOT_A_FOLDER', 'A parent path is not a folder.')
     }
   }
-  if (info?.isFile() && parts.length > 1 && !SOURCE_EXTENSIONS.has(extname(parts.at(-1)).toLowerCase())) {
+  if (info?.isFile() && parts.length > 1 && !SOURCE_EXTENSIONS.has(extname(parts.at(-1)).toLowerCase()) && !isSourceAsset(parts.join('/'))) {
     sourcePathError(403, 'FILE_TYPE_NOT_ALLOWED', 'Only approved text and source files are available in the editor.')
   }
   const relativePathFromRoot = relative(base, full)
@@ -579,7 +585,7 @@ async function listSourceFiles(relativePath = '') {
     if (!target?.info || target.info.isSymbolicLink()) continue
     if (target.info.isDirectory()) {
       children.push({ name: row.name, path: childPath, type: 'folder', size: null, modified: target.info.mtime.toISOString(), readOnly: false })
-    } else if (target.info.isFile() && SOURCE_EXTENSIONS.has(extname(row.name).toLowerCase())) {
+    } else if (target.info.isFile() && (SOURCE_EXTENSIONS.has(extname(row.name).toLowerCase()) || isSourceAsset(target.path))) {
       children.push({
         name: row.name,
         path: childPath,
@@ -1124,8 +1130,34 @@ function groupSystemNotificationText(message) {
   return participantName + ' ' + action + '.'
 }
 
+// Metadata requests never hold the incoming persistence path. A bounded TTL
+// prevents repeated fetches during bursts while groups.update remains authoritative.
+const groupMetadataRequests = new Map()
+function refreshGroupSubject(sessionId, socket, jid) {
+  if (!jid.endsWith('@g.us') || typeof socket?.groupMetadata !== 'function') return
+  const key = sessionId + '|' + jid, now = Date.now()
+  if (now - (groupMetadataRequests.get(key) || 0) < 300000) return
+  if (groupMetadataRequests.size > 2000) groupMetadataRequests.delete(groupMetadataRequests.keys().next().value)
+  groupMetadataRequests.set(key, now)
+  void socket.groupMetadata(jid).then(meta => chatStore.updateGroupMetadata(sessionId, [{ ...meta, id: jid }]))
+    .catch(() => groupMetadataRequests.delete(key))
+}
+
 async function handleMessages(sessionId, currentSocket, event) {
   if (!isSafeMessageUpsert(event)) return
+  // Persist the complete batch before potentially slow command execution.
+  // No network/media/metadata work is awaited here.
+  const receivedAt = Number(event.receivedAt) || Date.now()
+  for (const message of event.messages) {
+    const jid = String(message?.key?.remoteJid || '')
+    if (!message?.key?.id || !isPrivateVisibleChatJid(jid) || jid === 'status@broadcast') continue
+    if (!message.message && !groupSystemNotificationText(message)) continue
+    if (findPollUpdate(message)) continue
+    // Public own-device events are retained as unclassified outbound activity;
+    // they must not be processed as incoming bot commands.
+    await chatStore.recordMessage({ sessionId, message, receivedAt, systemText: groupSystemNotificationText(message) })
+    refreshGroupSubject(sessionId, currentSocket, jid)
+  }
   for (const message of event.messages) {
     if (!message?.key?.id) continue
 
@@ -1139,7 +1171,7 @@ async function handleMessages(sessionId, currentSocket, event) {
         isPrivateVisibleChatJid(remoteJid) &&
         (sessionId === 'private' || (sessionId === 'public' && message.key.fromMe !== true))
       if (shouldPersistSystem) {
-        await chatStore.recordMessage({ sessionId, message, socket: currentSocket, systemText })
+        // System notification persisted with the batch above.
       }
       continue
     }
@@ -1176,7 +1208,7 @@ async function handleMessages(sessionId, currentSocket, event) {
     const shouldPersist =
       (sessionId === 'private' && isPrivateVisibleChatJid(remoteJid)) ||
       (sessionId === 'public' && message.key.fromMe !== true && isPrivateVisibleChatJid(remoteJid))
-    if (shouldPersist) await chatStore.recordMessage({ sessionId, message, socket: currentSocket })
+    // Persistence precedes automation for the whole incoming batch.
     if (markMessageSeen(sessionId + ':' + message.key.id)) continue
 
     const messageText = textFromMessage(message)
@@ -1205,7 +1237,7 @@ async function handleMessages(sessionId, currentSocket, event) {
 
     if (sessionId === 'private') {
       if (!isPrivateVisibleChatJid(remoteJid)) continue
-      await chatStore.recordMessage({ sessionId, message, socket: currentSocket })
+      // Already persisted before authorization.
       if (!privileges.privateControl) continue
       const visualCommandNames = new Set(visualCommandStore.list('private')
         .filter(workflow => workflow.enabled)
@@ -1229,22 +1261,10 @@ async function handleMessages(sessionId, currentSocket, event) {
       const allowedVisualSender = privileges.allowedPublicSender
       const firstConversationMessage = allowedToUseCommands && !await chatStore.hasConversation(sessionId, remoteJid)
       if (studioSettings.public.autoRead) await currentSocket.readMessages([message.key]).catch(() => {})
-      if (!allowedVisualSender) {
-        if (messageText.startsWith(PUBLIC_COMMAND_PREFIX)) {
-          const reason = privileges.decisions.publicCommand.reason
-          logger.info({ event: 'whatsapp.command.ignored', sessionId, reason })
-          publishStudioEvent('whatsapp.command.ignored', { sessionId, reason })
-        }
-        continue
-      }
-      if (!allowedToUseCommands && messageText.startsWith(PUBLIC_COMMAND_PREFIX)) {
-        const reason = privileges.decisions.publicCommand.reason
-        logger.info({ event: 'whatsapp.command.ignored', sessionId, reason })
-        publishStudioEvent('whatsapp.command.ignored', { sessionId, reason })
-      }
+      if (!allowedVisualSender) continue
       if (allowedToUseCommands && firstConversationMessage && studioSettings.public.welcomeMessage) {
         const welcome = await currentSocket.sendMessage(remoteJid, { text: studioSettings.public.welcomeMessage })
-        await chatStore.recordMessage({ sessionId, message: welcome, socket: currentSocket })
+        await chatStore.recordMessage({ sessionId, message: welcome, socket: currentSocket, origin: 'bot' })
       }
       allowedForAutomation = true
       if (allowedToUseCommands) registry = publicCommandRegistry
@@ -1256,7 +1276,7 @@ async function handleMessages(sessionId, currentSocket, event) {
     const visualWorkflowSocket = {
       sendMessage: async (...args) => {
         const sent = await currentSocket.sendMessage(...args)
-        if (sent?.key?.id) await chatStore.recordMessage({ sessionId, message: sent, socket: currentSocket })
+        if (sent?.key?.id) await chatStore.recordMessage({ sessionId, message: sent, socket: currentSocket, origin: 'bot' })
         return sent
       },
     }
@@ -1332,6 +1352,8 @@ async function handleMessages(sessionId, currentSocket, event) {
 
     const visualWorkflows = visualCommandStore.findCommand(sessionId, parsedCommand.name)
     if (visualWorkflows.length) {
+      await chatStore.setCommandOutcome(sessionId, remoteJid, message.key.id, 'pending')
+      let commandSucceeded = true
       for (const workflow of visualWorkflows) {
         try {
           const result = await executeVisualWorkflow(workflow, {
@@ -1346,25 +1368,23 @@ async function handleMessages(sessionId, currentSocket, event) {
             },
           })
           if (!result.ok) {
+            commandSucceeded = false
             logger.warn({ event: 'visual-workflow.failed', workflowId: workflow.id, account: sessionId, command, error: result.error })
             publishStudioEvent('visual-workflow.failed', { workflowId: workflow.id, account: sessionId, command, error: result.error })
           } else {
             publishStudioEvent('visual-workflow.completed', { workflowId: workflow.id, account: sessionId, command })
           }
         } catch (error) {
+          commandSucceeded = false
           logger.warn({ event: 'visual-workflow.failed', workflowId: workflow.id, account: sessionId, command, error: String(error?.message || error) })
         }
       }
+      await chatStore.setCommandOutcome(sessionId, remoteJid, message.key.id, commandSucceeded ? 'succeeded' : 'failed')
       publishStudioEvent('whatsapp.command.received', { sessionId, scope: sessionId, command, visual: true })
       continue
     }
-    if (!registry?.commands?.has(parsedCommand.name)) {
-      if (sessionId === 'public') {
-        logger.info({ event: 'whatsapp.command.ignored', sessionId, command, reason: 'unknown-command' })
-        publishStudioEvent('whatsapp.command.ignored', { sessionId, command, reason: 'unknown-command' })
-      }
-      continue
-    }
+    if (!registry?.commands?.has(parsedCommand.name)) continue
+    await chatStore.setCommandOutcome(sessionId, remoteJid, message.key.id, 'pending')
 
     try {
       const handled = await dispatchCommand({
@@ -1380,7 +1400,7 @@ async function handleMessages(sessionId, currentSocket, event) {
             if (studioSettings[sessionId].showTyping) await currentSocket.sendPresenceUpdate('composing', remoteJid).catch(() => {})
             try {
               const sent = await currentSocket.sendMessage(remoteJid, { text: String(value) }, { quoted: message })
-              await chatStore.recordMessage({ sessionId, message: sent, socket: currentSocket })
+              await chatStore.recordMessage({ sessionId, message: sent, socket: currentSocket, origin: 'bot' })
               return sent
             } finally {
               if (studioSettings[sessionId].showTyping) await currentSocket.sendPresenceUpdate('paused', remoteJid).catch(() => {})
@@ -1388,17 +1408,13 @@ async function handleMessages(sessionId, currentSocket, event) {
           },
         },
       })
-      if (!handled) {
-        if (sessionId === 'public') {
-          publishStudioEvent('whatsapp.command.ignored', { sessionId, command, reason: 'authorization-denied' })
-        }
-        continue
-      }
+      if (!handled) { await chatStore.setCommandOutcome(sessionId, remoteJid, message.key.id, 'failed'); continue }
+      await chatStore.setCommandOutcome(sessionId, remoteJid, message.key.id, 'succeeded')
       publishStudioEvent('whatsapp.command.received', { sessionId, scope: sessionId, command })
       publishStudioEvent('whatsapp.command.replied', { sessionId, scope: sessionId, command })
-    } catch (error) {
-      logger.warn({ event: 'message.command-failed', sessionId, command, error: String(error?.message || error).slice(0, 180) })
-      publishStudioEvent('whatsapp.command.failed', { sessionId, command, error: 'Command handler failed.' })
+    } catch {
+      await chatStore.setCommandOutcome(sessionId, remoteJid, message.key.id, 'failed')
+      logger.warn({ event: 'message.command-failed', sessionId, command })
     }
   }
 }
@@ -1406,10 +1422,11 @@ async function handleMessages(sessionId, currentSocket, event) {
 publicCommandRegistry = await loadCommandRegistry(new URL('../commands/', import.meta.url), { scope: 'public' })
 privateCommandRegistry = await loadCommandRegistry(new URL('../private-commands/', import.meta.url), { scope: 'private' })
 
+logger.info({ event: 'whatsapp.transport-configured', connectTimeoutMs: WHATSAPP_CONNECT_TIMEOUT_MS, readinessTimeoutMs: WHATSAPP_CONNECT_TIMEOUT_MS + 10_000 })
 accountRuntime = createAccountRuntime({
   authDirs: { public: AUTH_DIR, private: PRIVATE_AUTH_DIR },
   loadAuthState: useMultiFileAuthState,
-  pairingReadyTimeoutMs: 70_000,
+  socketConnectTimeoutMs: WHATSAPP_CONNECT_TIMEOUT_MS,
   makeSocket: ({ auth }) => {
     // The pinned Baileys fork prefers Node's built-in Undici WebSocket on
     // Node 22+, which currently hides useful handshake failure details.
@@ -1420,12 +1437,8 @@ accountRuntime = createAccountRuntime({
       return makeWASocket({
         auth,
         logger,
+        connectTimeoutMs: WHATSAPP_CONNECT_TIMEOUT_MS,
         browser: Browsers.macOS('Chrome'),
-        // Allow Azure's outbound WebSocket handshake enough time to complete.
-        // The account runtime's readiness wait is longer than this timeout.
-        connectTimeoutMs: 60_000,
-        defaultQueryTimeoutMs: 60_000,
-        keepAliveIntervalMs: 15_000,
         markOnlineOnConnect: false,
         syncFullHistory: false,
         // Keep Baileys' default selective history policy. Disabling all sync
@@ -1440,6 +1453,13 @@ accountRuntime = createAccountRuntime({
     }
   },
   loggedOutCode: DisconnectReason.loggedOut,
+  onGroupMetadata: ({ sessionId, updates }) => chatStore.updateGroupMetadata(sessionId, updates),
+  onHistoryMessages: async ({sessionId,socket,messages,receivedAt}) => {
+    // Library history is persistence-only: it never enters command dispatch.
+    const safe=messages.filter(message=>isPrivateVisibleChatJid(message?.key?.remoteJid)&&!findPollUpdate(message))
+    await chatStore.recordHistoryMessages({sessionId,messages:safe,receivedAt})
+    for(const jid of new Set(safe.map(message=>message.key.remoteJid)))refreshGroupSubject(sessionId,socket,jid)
+  },
   onMessages: ({ sessionId, socket: currentSocket, event }) =>
     handleMessages(sessionId, currentSocket, event),
   onMessageUpdates: async ({ sessionId, socket, updates }) => {
@@ -1538,6 +1558,12 @@ accountRuntime = createAccountRuntime({
 const app = express()
 app.set('trust proxy', 'loopback')
 app.disable('x-powered-by')
+app.use((_req,res,next)=>{
+  res.set('X-Content-Type-Options','nosniff')
+  res.set('Referrer-Policy','no-referrer')
+  res.set('Content-Security-Policy', "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: blob:; media-src 'self' blob: data:; connect-src 'self'; worker-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'")
+  next()
+})
 app.use(express.json({ limit: '2mb', strict: true }))
 app.use('/api', (req, res, next) => {
   res.set('Cache-Control', 'no-store, max-age=0')
@@ -2792,11 +2818,12 @@ app.get('/api/chats/:accountId/:jid/messages', requireAdmin, async (req, res) =>
     const jid = decodeURIComponent(String(req.params.jid || ''))
     if ((!authorizedChat(accountId, jid) || !isChatVisible(studioSettings[accountId], jid)) || !await chatStore.hasConversation(accountId, jid)) return res.status(404).json({ ok: false, error: 'Conversation not found.' })
     const messages = await chatStore.getMessages(accountId, jid, {
-      limit: req.query.limit, before: req.query.before,
+      limit: req.query.limit, before: req.query.before, beforeId: req.query.beforeId,
       pollActorKey: currentPollActorKey(accountId),
     })
     await chatStore.markRead(accountId, jid)
-    res.json({ ok: true, messages })
+    const deletedMessageIds = await chatStore.listDeletedMessageIds(accountId,jid)
+    res.json({ ok: true, messages, deletedMessageIds, hasOlder: messages.length >= Math.max(1, Math.min(500, Number(req.query.limit) || 200)), nextBefore: messages[0] ? { timestamp: messages[0].timestamp, id: messages[0].id } : null })
   } catch (error) {
     res.status(error?.status || 400).json({ ok: false, error: String(error?.message || 'Could not read messages.') })
   }
@@ -2849,7 +2876,7 @@ app.post('/api/chats/:accountId/:jid/forward', requireAdmin, async (req, res) =>
     const session = accountRuntime.get(accountId), socket = session.socket
     if (!socket || session.state !== 'connected') return res.status(503).json({ ok: false, error: 'This WhatsApp account is not connected.' })
     const sent = await socket.sendMessage(targetJid, { forward: original.sourceMessage })
-    await chatStore.recordMessage({ sessionId: accountId, message: sent, socket })
+    await chatStore.recordMessage({ sessionId: accountId, message: sent, socket, origin: 'owner' })
     publishStudioEvent('whatsapp.message.forwarded', { accountId, jid: targetJid })
     res.json({ ok: true })
   } catch (error) {
@@ -2917,7 +2944,7 @@ app.post('/api/chats/:accountId/:jid/polls', requireAdmin, async (req, res) => {
         canAddOption: false,
       },
     })
-    await chatStore.recordMessage({ sessionId: accountId, message: sent, socket })
+    await chatStore.recordMessage({ sessionId: accountId, message: sent, socket, origin: 'owner' })
     publishStudioEvent('whatsapp.poll.created', { accountId, jid, messageId: String(sent?.key?.id || '') })
     res.json({ ok: true, message: String(sent?.key?.id || '') })
   } catch (error) {
@@ -2988,7 +3015,7 @@ app.post('/api/chats/:accountId/:jid/send', requireAdmin, async (req, res) => {
       }
     }
     const sent = await socket.sendMessage(jid, { text }, quoted?.sourceMessage ? { quoted: quoted.sourceMessage } : undefined)
-    await chatStore.recordMessage({ sessionId: accountId, message: sent, socket })
+    await chatStore.recordMessage({ sessionId: accountId, message: sent, socket, origin: 'owner' })
     const messageId = sent?.key?.id || ''
     if (clientMessageId) await chatStore.completeIdempotentSend(accountId, clientMessageId, messageId)
     publishStudioEvent('whatsapp.message.sent', { accountId, jid, type: 'text' })
@@ -3006,10 +3033,12 @@ app.post('/api/chats/:accountId/:jid/media', requireAdmin, express.raw({ type: '
     if (!socket || session.state !== 'connected') return res.status(503).json({ ok: false, error: 'This WhatsApp account is not connected.' })
     if (!Buffer.isBuffer(req.body) || !req.body.length || req.body.length > 24 * 1024 * 1024) return res.status(400).json({ ok: false, error: 'Choose a file up to 24 MB.' })
     const mime = String(req.get('x-media-type') || 'application/octet-stream').split(';')[0].toLowerCase()
-    const filename = String(req.get('x-file-name') || 'attachment').slice(0, 100).replace(/[\u0000-\u001f/\\]/g, '_')
+    let decodedFilename;try{decodedFilename=decodeURIComponent(String(req.get('x-file-name')||'attachment'))}catch{return res.status(400).json({ok:false,error:'Attachment filename is not valid UTF-8.'})}
+    const filename = decodedFilename.slice(0, 100).replace(/[\u0000-\u001f/\\]/g, '_')
     const caption = String(req.get('x-caption') || '').slice(0, 1000)
     const isVoiceNote = req.get('x-voice-note') === 'true'
     const durationSeconds = Math.max(0, Math.min(3600, Number(req.get('x-duration-seconds')) || 0))
+    const prepared=isVoiceNote?await prepareVoiceNote(req.body,{mimeType:mime}):{buffer:req.body,mimeType:mime}
     const clientMessageId = String(req.get('x-client-message-id') || '')
     const mediaDigest = createHash('sha256').update(req.body).digest('hex')
     if (clientMessageId) {
@@ -3030,11 +3059,11 @@ app.post('/api/chats/:accountId/:jid/media', requireAdmin, express.raw({ type: '
     let content
     if (mime.startsWith('image/') && mime !== 'image/webp') content = { image: req.body, caption }
     else if (mime.startsWith('video/')) content = { video: req.body, caption }
-    else if (mime.startsWith('audio/')) content = { audio: req.body, mimetype: mime, ptt: req.get('x-voice-note') === 'true' }
+    else if (mime.startsWith('audio/')) content = { audio: prepared.buffer, mimetype: prepared.mimeType, ptt: req.get('x-voice-note') === 'true' }
     else if (mime === 'image/webp') content = { sticker: req.body }
     else content = { document: req.body, mimetype: mime, fileName: filename, caption }
     const sent = await socket.sendMessage(jid, content)
-    await chatStore.recordOutgoingMedia({ sessionId: accountId, jid, buffer: req.body, mimeType: mime, fileName: filename, sendResult: sent, text: caption, ptt: isVoiceNote, duration: durationSeconds })
+    await chatStore.recordOutgoingMedia({ sessionId: accountId, jid, buffer: prepared.buffer, mimeType: prepared.mimeType, fileName: filename, sendResult: sent, text: caption, ptt: isVoiceNote, duration: durationSeconds })
     const messageId = sent?.key?.id || ''
     if (clientMessageId) await chatStore.completeIdempotentSend(accountId, clientMessageId, messageId)
     publishStudioEvent('whatsapp.message.sent', { accountId, jid, type: 'media' })
@@ -3048,6 +3077,7 @@ app.get('/api/chats/:accountId/media/:messageId', requireAdmin, async (req, res)
     const accountId = chatAccount(req.params.accountId)
     const media = await chatStore.getMedia(accountId, req.params.messageId)
     if (!media || !authorizedChat(accountId, media.jid) || !isChatVisible(studioSettings[accountId], media.jid)) return res.status(404).json({ ok: false, error: 'Attachment not found.' })
+    res.set('Content-Security-Policy',"default-src 'none'; sandbox; style-src 'unsafe-inline'")
     res.set('Content-Type', media.mimeType)
     res.set('Content-Length', String(media.size))
     const inlineMedia = ['image/', 'video/', 'audio/'].some(prefix => String(media.mimeType || '').startsWith(prefix))
@@ -3080,6 +3110,7 @@ app.post('/api/chats/:accountId/media/:messageId/view-once', requireAdmin, async
     if (!authorizedChat(accountId, media.jid) || !isChatVisible(studioSettings[accountId], media.jid)) {
       return res.status(404).json({ ok: false, error: 'View-once media not found.' })
     }
+    res.set('Content-Security-Policy',"default-src 'none'; sandbox; style-src 'unsafe-inline'")
     res.set('Content-Type', media.mimeType)
     res.set('Content-Length', String(media.size))
     res.set('Content-Disposition', 'inline')
@@ -3092,6 +3123,19 @@ app.post('/api/chats/:accountId/media/:messageId/view-once', requireAdmin, async
     res.status(error?.status || 400).json({ ok: false, error: String(error?.message || 'Could not open view-once media.') })
   }
 })
+app.get('/api/commands/catalog', requireAdmin, (req, res) => {
+  try {
+    const account = chatAccount(req.query.account || 'public')
+    const registry = account === 'private' ? privateCommandRegistry : publicCommandRegistry
+    res.json({ ok: true, account, prefix: account === 'private' ? '.' : '!', commands: registry.canonical.filter(command => !command.hidden).map(command => ({ name: command.name, description: command.description || '', aliases: command.aliases || [], usage: command.usage || '', ownerOnly: command.ownerOnly === true })) })
+  } catch (error) { res.status(400).json({ ok: false, error: error.message }) }
+})
+
+app.get('/api/analytics/messages', requireAdmin, async (req, res) => {
+  try { res.json({ ok: true, ...(await chatStore.analytics({ month: req.query.month, period: req.query.period || 'month', account: req.query.account || 'all' })) }) }
+  catch (error) { res.status(error.status || 500).json({ ok: false, error: error.status ? error.message : 'Activity report unavailable.' }) }
+})
+
 app.get('/api/metrics', requireAdmin, async (_req, res) => {
   res.json({ ok: true, ...(await chatStore.metrics()) })
 })
@@ -3217,7 +3261,7 @@ app.post('/api/files/export-selection', requireAdmin, async (req, res) => {
       if (seen.has(path)) return
       const target = await safeSourceTarget(path)
       if (!target.info?.isFile() || target.info.isSymbolicLink()) return
-      if (!SOURCE_EXTENSIONS.has(extname(path).toLowerCase()) && !SOURCE_ROOT_FILES.has(target.parts[0])) {
+      if (!SOURCE_EXTENSIONS.has(extname(path).toLowerCase()) && !isSourceAsset(path) && !SOURCE_ROOT_FILES.has(target.parts[0])) {
         sourcePathError(403, 'EXPORT_TYPE_BLOCKED', 'This file type is not available for export: ' + path)
       }
       if (target.info.size > 8 * 1024 * 1024) sourcePathError(413, 'EXPORT_FILE_TOO_LARGE', 'A selected file is too large: ' + path)
@@ -3282,7 +3326,7 @@ app.get('/api/files/download', requireAdmin, async (req, res) => {
     if (!target.info?.isFile()) return res.status(400).json({ ok: false, error: 'Choose a source file to download.' })
     const extension = extname(target.path).toLowerCase()
     const isUpdateArchive = extension === '.zip'
-    if (!SOURCE_EXTENSIONS.has(extension) && !SOURCE_ROOT_FILES.has(target.parts[0]) && !isUpdateArchive) {
+    if (!SOURCE_EXTENSIONS.has(extension) && !isSourceAsset(target.path) && !SOURCE_ROOT_FILES.has(target.parts[0]) && !isUpdateArchive) {
       return res.status(403).json({ ok: false, error: 'This file type is not available for download.' })
     }
     const MAX_DOWNLOAD_BYTES = isUpdateArchive ? 50 * 1024 * 1024 : 25 * 1024 * 1024
@@ -3482,6 +3526,7 @@ app.put('/api/files/content', requireAdmin, async (req, res) => {
   try {
     if (updateInProgress) return res.status(409).json({ ok: false, error: 'Aharane is currently deploying. File changes are disabled.' })
     let target = await safeSourceTarget(req.body?.path)
+    if(isSourceAsset(target.path))return res.status(400).json({ok:false,error:'Binary assets can be downloaded or replaced through a ZIP update, not edited as text.'})
     if (!target.info?.isFile()) return res.status(400).json({ ok: false, error: 'Choose an existing source file.' })
     const content = String(req.body?.content ?? '')
     // Autosave must preserve temporarily incomplete JS/JSON drafts while the user types.
@@ -3983,7 +4028,13 @@ server.on('upgrade', async (req, transport, head) => {
   }
 })
 
-studioWss.on('connection', client => {
+studioWss.on('connection', (client, req) => {
+  const candidate=String(req.headers.authorization||'').replace(/^Bearer\s+/i,'')||requestCookie(req, ADMIN_SESSION_COOKIE)
+  const revalidate=setInterval(async()=>{
+    try{const auth=await readJsonFile(ADMIN_AUTH_FILE);if(!((!auth?.passwordHash&&tokenMatches(candidate))||adminSessionMatches(candidate,auth)))client.close(1008,'Session expired')}catch{client.close(1011,'Session check failed')}
+  },30000)
+  revalidate.unref?.()
+  client.once('close',()=>clearInterval(revalidate))
   studioClients.add(client)
   client.send(JSON.stringify({
     id: ++studioEventSequence,

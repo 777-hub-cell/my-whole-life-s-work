@@ -1328,6 +1328,7 @@ async function handleMessages(sessionId, currentSocket, event) {
     const prefix = sessionId === 'private' ? PRIVATE_COMMAND_PREFIX : PUBLIC_COMMAND_PREFIX
     const parsedCommand = parseCommand(messageText, prefix)
     if (!parsedCommand) continue
+    const command = parsedCommand.name.slice(0, 40)
     const commandIdentity = sessionId === 'private'
       ? ownerConfig.privateOwnerNumber
       : (senderNumberFromJid(senderJid) || senderJid || remoteJid)
@@ -1339,7 +1340,6 @@ async function handleMessages(sessionId, currentSocket, event) {
       continue
     }
 
-    const command = parsedCommand.name.slice(0, 40)
     const visualWorkflows = visualCommandStore.findCommand(sessionId, parsedCommand.name)
     if (visualWorkflows.length) {
       for (const workflow of visualWorkflows) {

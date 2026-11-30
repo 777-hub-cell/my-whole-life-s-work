@@ -7,7 +7,7 @@ const pack=JSON.stringify;
 // Shared preview callbacks replaced by the live production bridge. Keep these
 // bindings declared inside this strict-mode closure before installBridgeP assigns them.
 let filesBase, openFileBase, actBase, moreBase, homeBase, bubBase, openChatBase, bindBase, openPairBaseP, drawMsgsBaseP;
-const P={runtime:null,snapshot:null,owners:{},env:[],metrics:{},activity:[],packages:[],packageError:'',filesError:'',fileMeta:new Map(),fileData:new Map(),pending:false,stale:false,changedCount:0,uploadProgress:null,chatTimer:null,chatRefreshBusy:false,chatSearchTimer:null,chatSearchQuery:'',chatSearchResults:[],chatSearchLoading:false,chatSearchError:'',messageFingerprints:new Map(),qrTimer:null,statusTimer:null,chatJid:'',chatLoaded:false,visibility:null,visibilityChats:[],selectedMessageIds:new Set(),bulkMode:false,chatAppearance:null,chatAppearanceVersion:1,chatAnimationKey:'',chatAnimationSeen:new Set(),chatAnimationBaseline:true,chatOffline:false,chatCacheError:'',chatLoadStates:new Map(),chatPagination:new Map(),chatOutboxUrls:new Map(),chatReconnectBusy:false,chatHistoryLoading:new Set(),autoMediaObserver:null,autoMediaDownloads:new Set(),autoMediaRetryAt:new Map(),chatMemorySyncedAt:new Map(),chatMediaUrls:new Map(),renderedChatKey:'',renderedChatSignature:''};
+const P={runtime:null,snapshot:null,owners:{},env:[],metrics:{},activity:[],packages:[],packageError:'',filesError:'',fileMeta:new Map(),fileData:new Map(),pending:false,stale:false,changedCount:0,uploadProgress:null,chatTimer:null,chatRefreshBusy:false,chatSearchTimer:null,chatSearchQuery:'',chatSearchResults:[],chatSearchLoading:false,chatSearchError:'',messageFingerprints:new Map(),qrTimer:null,statusTimer:null,chatJid:'',chatLoaded:false,visibility:null,visibilityChats:[],selectedMessageIds:new Set(),bulkMode:false,chatAppearance:null,chatAppearanceVersion:1,chatAnimationKey:'',chatAnimationSeen:new Set(),chatAnimationBaseline:true,chatOffline:false,chatCacheError:'',chatLoadStates:new Map(),chatPagination:new Map(),chatOutboxUrls:new Map(),chatReconnectBusy:false,chatHistoryLoading:new Set(),autoMediaObserver:null,autoMediaDownloads:new Set(),autoMediaRetryAt:new Map(),chatMemorySyncedAt:new Map(),chatMediaUrls:new Map(),renderedChatKey:'',renderedChatSignature:'',pairReturn:null};
 const fileAutosaveTimersP=new Map(),fileAutosaveBusyP=new Set(),fileAutosaveQueuedP=new Map();
 const fileLocalDraftsP=new Map(),fileAutosaveConflictsP=new Set();
 const FILE_LOCAL_DRAFTS_KEY='aharane-files-local-drafts-v1';
@@ -761,27 +761,68 @@ async function refreshPairViewAfterFailureP(){
 }
 function pairViewP(){
  const id=accts[S.pi]?.slot==='public'?'public':'private',a=P.runtime?.accounts?.[id]||{};
+ const accountLabel=id==='public'?'Public':'Private';
  const number=id==='private'?(P.owners.ownerNumber||P.owners.privateOwnerNumber):P.owners.publicBotNumber;
- const label=id==='private'?'Owner number':'Public bot WhatsApp number';
- let panel='';
+ const phone=String(number||'').replace(/\D/g,'');
+ const isQr=S.pm==='qr';
+ const active=Boolean(a.pairingInProgress||S.pin||S.qrRequested);
+ const statusKind=a.pairingError?'error':(a.pairingSucceeded||a.connected)?'connected':active?'waiting':'idle';
+ const statusLabel=a.pairingSucceeded?'Connected':pairStatusLabelP(a);
+ const steps=isQr
+  ?['Open WhatsApp on the phone you want to link.','Go to Settings, then Linked devices.','Choose Link a device and scan the QR code shown here.']
+  :['Open WhatsApp on the phone you want to link.','Go to Settings, then Linked devices.','Choose Link with phone number and enter the pairing code.'];
+ const stepMarkup=steps.map((step,index)=>'<li><span class="wa-pair-step-number">'+(index+1)+'</span><span>'+step+'</span></li>').join('');
+ let notice='';
  if(a.pairingSucceeded){
-  panel+='<div class="empty" style="margin-bottom:12px"><strong>Replacement link connected</strong><p class="d" style="white-space:normal">The new WhatsApp session is active. The previous authentication was retained.</p></div>';
+  notice='<div class="wa-pair-notice success" role="status"><span class="wa-pair-notice-icon" aria-hidden="true">✓</span><div><strong>WhatsApp is connected</strong><p>The new WhatsApp session is active. The previous authentication was retained.</p></div></div>';
  }else if(a.pairingError){
-  panel+='<div class="note" style="margin-bottom:12px">'+escP(a.pairingError)+'</div>';
+  notice='<div class="wa-pair-notice error" role="alert"><span class="wa-pair-notice-icon" aria-hidden="true">!</span><div><strong>Pairing needs attention</strong><p>'+escP(a.pairingError)+'</p></div></div>';
  }else if(a.registered){
-  panel+='<div class="empty" style="margin-bottom:12px"><strong>'+(a.connected?'Current session connected':'Previously linked session')+'</strong><p class="d" style="white-space:normal">The current WhatsApp session stays available until the replacement link has connected successfully.</p></div>';
- }else{
-  panel+='<p class="d" style="white-space:normal">Link this WhatsApp account using a pairing code or QR code.</p>';
+  notice='<div class="wa-pair-notice connected" role="status"><span class="wa-pair-notice-icon" aria-hidden="true">✓</span><div><strong>'+(a.connected?'Your current session is connected':'This account was linked before')+'</strong><p>Your current WhatsApp session stays available until the replacement link has connected successfully.</p></div></div>';
  }
- if(!number){
-  panel+='<div class="empty" style="padding:8px 0 16px">Add the '+label+' in Configuration first. The pairing screen will use that saved number automatically.</div><button class="btn p" id="pair-open-config" style="width:100%">Open Configuration</button>';
- }else if(S.pm==='qr'){
-  panel+='<div class="d" style="text-align:center;margin-bottom:12px">Account number · +'+escP(number)+'</div>'+(S.qrRequested?'<div class="empty" id="prod-qr-panel">Requesting QR code…</div>':'<div class="empty" id="prod-qr-panel" style="padding:14px 0">No QR code requested. Aharane will only request one when you tap the button.</div>')+'<p class="d" style="white-space:normal">Open WhatsApp on the phone you want to link → Linked devices → Link a device.</p><button class="btn p" id="prod-qr-request" style="width:100%" '+(a.pairingInProgress||S.qrRequested?'disabled':'')+'>'+(S.qrRequested?'Request fresh QR code':'Get QR code')+'</button>';
+ let methodPanel='';
+ if(!phone){
+  methodPanel='<div class="wa-pair-empty"><span class="wa-pair-empty-icon" aria-hidden="true">＋</span><strong>Add the WhatsApp number first</strong><p>Save the '+(id==='private'?'Private Owner':'Public bot')+' number in Configuration. Aharane will use that saved number for pairing.</p><button class="btn p" id="pair-open-config" type="button">Open Configuration</button></div>';
+ }else if(a.pairingSucceeded){
+  methodPanel='<div class="wa-pair-success-panel"><span class="wa-pair-success-mark" aria-hidden="true">✓</span><strong>Connection complete</strong><p>Your '+accountLabel.toLowerCase()+' WhatsApp account is now linked to Aharane.</p><button class="btn p" type="button" id="prod-pair-back">Back to accounts</button></div>';
+ }else if(isQr){
+  const qrContent=S.qrRequested
+   ?'<span class="wa-pair-spinner" aria-hidden="true"></span><span>Preparing your QR code…</span>'
+   :'<span class="wa-pair-qr-placeholder">Your QR code will appear here after you request it.</span>';
+  methodPanel='<div class="wa-pair-method-copy"><span class="wa-pair-kicker">SCAN WITH WHATSAPP</span><p>On the phone you want to link, open WhatsApp → Linked devices → Link a device.</p></div>'+
+   '<div class="wa-pair-qr-frame" id="prod-qr-panel" role="status" aria-live="polite">'+qrContent+'</div>'+
+   '<button class="btn p wa-pair-primary" id="prod-qr-request" type="button">'+(S.qrRequested?'Request fresh QR code':'Get QR code')+'</button>'+
+   '<p class="wa-pair-footnote">Keep this QR code private. Only scan it from the WhatsApp account you want to connect.</p>';
  }else{
-  panel+='<div class="d" style="text-align:center;margin-bottom:12px">'+label+' · +'+escP(number)+'</div>'+(S.pin?'<div class="pin" style="text-align:center;margin:18px 0"><b>'+escP(S.pin)+'</b></div><p class="d" style="text-align:center;white-space:normal">Enter this code in WhatsApp → Linked devices → Link with phone number.</p><div class="btns" style="justify-content:center"><button class="btn" id="prod-copy-code">Copy code</button><button class="btn" id="prod-pair-code">Request new code</button></div>':'<p class="d" style="text-align:center;white-space:normal">A pairing code will only be requested when you tap below.</p><button class="btn p" id="prod-pair-code" style="width:100%" '+(a.pairingInProgress?'disabled':'')+'>Get pairing code</button>');
+  const code=String(S.pin||'').trim();
+  const codePanel=code
+   ?'<div class="wa-pair-code-display" role="group" aria-label="Pairing code"><strong>'+escP(code)+'</strong></div>'+
+    '<div class="wa-pair-code-actions"><button class="btn" id="prod-copy-code" type="button">Copy code</button><button class="btn" id="prod-pair-code" type="button">Request new code</button></div>'
+   :'<button class="btn p wa-pair-primary" id="prod-pair-code" type="button">Get pairing code</button>';
+  methodPanel='<div class="wa-pair-method-copy"><span class="wa-pair-kicker">LINK WITH PHONE NUMBER</span><p>On the phone you want to link, open WhatsApp → Linked devices → Link with phone number.</p></div>'+
+   (code?'<div class="wa-pair-code-label">Enter this code in WhatsApp</div>':'<div class="wa-pair-code-prompt">A pairing code is only requested when you tap the button below.</div>')+
+   codePanel+
+   '<p class="wa-pair-footnote">Do not share your pairing code. Enter it only on your own WhatsApp phone.</p>';
  }
- if(a.pairingInProgress||S.pin||S.qrRequested)panel+='<button class="btn" id="prod-cancel-pairing" style="width:100%;margin-top:10px">Cancel pairing attempt</button>';
- return '<button class="btn sm" id="prod-pair-back">Back to Home</button><h1 style="margin-top:14px">Link '+(id==='public'?'Public':'Private')+' account</h1><p class="sub">'+pairStatusLabelP(a)+'</p><div class="seg" style="margin-bottom:16px"><button type="button" class="'+(S.pm==='pin'?'on':'')+'" data-pm="pin">Pairing code</button><button type="button" class="'+(S.pm==='qr'?'on':'')+'" data-pm="qr">QR code</button></div><div class="card" style="padding:16px">'+panel+'</div>';
+ const progress=active&&!a.pairingSucceeded
+  ?'<div class="wa-pair-progress" role="status"><span class="wa-pair-spinner" aria-hidden="true"></span><span>Waiting for you to confirm the link in WhatsApp…</span></div>'
+  :'';
+ const cancel=active&&!a.pairingSucceeded
+  ?'<button class="btn wa-pair-cancel" id="prod-cancel-pairing" type="button">Cancel pairing attempt</button>'
+  :'';
+ const numberMarkup=phone
+  ?'<div class="wa-pair-number"><span>WhatsApp number</span><strong>+'+escP(phone)+'</strong></div>'
+  :'';
+ return '<main class="wa-pair-page" aria-labelledby="wa-pair-title">'+
+  '<div class="wa-pair-topbar"><button class="wa-pair-back" id="prod-pair-back" type="button"><span aria-hidden="true">‹</span><span>Back</span></button><span class="wa-pair-top-label">WHATSAPP LINK</span></div>'+
+  '<section class="wa-pair-intro"><span class="wa-pair-brand-mark" aria-hidden="true">'+ico('home')+'</span><div class="wa-pair-intro-copy"><h1 id="wa-pair-title">Link '+accountLabel+' account</h1><p>Connect your WhatsApp account to Aharane.</p></div><span class="wa-pair-status '+statusKind+'"><i aria-hidden="true"></i>'+escP(statusLabel)+'</span></section>'+
+  numberMarkup+
+  notice+
+  (a.pairingSucceeded?'':'<div class="wa-pair-method-switch" role="tablist" aria-label="Choose a pairing method"><button type="button" role="tab" aria-selected="'+(!isQr)+'" class="'+(isQr?'':'active')+'" data-pm="pin">Pairing code</button><button type="button" role="tab" aria-selected="'+isQr+'" class="'+(isQr?'active':'')+'" data-pm="qr">QR code</button></div>')+
+  '<div class="wa-pair-layout"><section class="card wa-pair-code-card" aria-label="'+(isQr?'QR code pairing':'Pairing code connection')+'">'+methodPanel+progress+cancel+'</section>'+
+  '<section class="card wa-pair-steps"><div class="wa-pair-steps-heading"><span class="wa-pair-kicker">FOLLOW THESE STEPS</span><h2>Finish on your phone</h2><p>Keep WhatsApp open while you complete the link.</p></div><ol>'+stepMarkup+'</ol><div class="wa-pair-security"><span aria-hidden="true">◇</span><p>Only approve a pairing request that you started. Never share a QR code or pairing code with anyone.</p></div></section></div>'+
+  (a.pairingSucceeded?'<div class="wa-pair-bottom-action"><button class="btn p wa-pair-primary" type="button" id="prod-pair-back">Back to accounts</button></div>':'')+
+  '</main>';
 }
 
 async function getPairCodeP(){
@@ -829,13 +870,41 @@ function startPairMonitorP(){
  P.qrTimer=setInterval(()=>{if(!document.hidden)void readQrP()},1800);
 }
 function startQrP(){startPairMonitorP()}
-async function cancelPairingP(){
+function pairAttemptActiveP(){
+ const id=accts[S.pi]?.slot==='public'?'public':'private',account=P.runtime?.accounts?.[id]||{};
+ return Boolean(S.pin||S.qrRequested||account.pairingInProgress);
+}
+async function cancelPairingP(options={}){
  const id=accts[S.pi]?.slot==='public'?'public':'private';
  if(P.qrTimer){clearInterval(P.qrTimer);P.qrTimer=null}
- try{await apiP('accounts/'+id+'/cancel-pairing',{method:'POST',body:pack({})})}
- catch(error){notifyP(error.message)}
+ if(pairAttemptActiveP()){
+  try{await apiP('accounts/'+id+'/cancel-pairing',{method:'POST',body:pack({})})}
+  catch(error){notifyP(error.message)}
+ }
  S.pin=null;S.qrRequested=false;qrSeenP='';
- await refreshRuntimeP();render();
+ if(!options.silent){await refreshRuntimeP();render()}
+}
+async function selectPairMethodP(method){
+ if(!['pin','qr'].includes(method)||method===S.pm)return;
+ if(pairAttemptActiveP())await cancelPairingP({silent:true});
+ else{
+  if(P.qrTimer){clearInterval(P.qrTimer);P.qrTimer=null}
+  S.pin=null;S.qrRequested=false;qrSeenP='';
+ }
+ S.pm=method;render();
+}
+async function leavePairingP(){
+ const target=P.pairReturn||{tab:'home',sub:null};
+ if(pairAttemptActiveP())await cancelPairingP({silent:true});
+ else{
+  if(P.qrTimer){clearInterval(P.qrTimer);P.qrTimer=null}
+  S.pin=null;S.qrRequested=false;qrSeenP='';
+ }
+ if(target.tab==='home'){S.tab='home';S.sub=target.sub??null}
+ else{S.tab=target.tab;S.sub=target.sub??null}
+ P.pairReturn=null;
+ try{await refreshRuntimeP()}catch(error){notifyP('Could not refresh account status: '+error.message)}
+ render();
 }
 
 async function requestQrP(){
@@ -1805,6 +1874,7 @@ async function openChatSearchHitP(jid,before){
 }
 async function accountActionP(id,action){try{await apiP('accounts/'+id+'/'+action,{method:'POST',body:pack({})});await refreshRuntimeP();render();notifyP('Account '+action+' requested')}catch(error){notifyP(error.message)}}
 function bindProductionP(){
+ document.body.classList.toggle('aharane-pairing-open',S.tab==='home'&&S.sub==='pair');
  bindChatAppearancePageP();
  const exportSource=Q('#export-bot-source');if(exportSource)exportSource.onclick=()=>exportBotSourceP(exportSource);
  document.querySelectorAll('[data-open]').forEach(b=>b.onclick=async()=>{const name=b.dataset.open;if(typeof node(S.path)[name]==='object'){S.path.push(name);S.sel={};try{await loadTreeP(currentPathP())}catch(e){notifyP(e.message)}render()}else openLiveFileP(name).catch(e=>notifyP(e.message))});
@@ -1856,7 +1926,7 @@ function bindProductionP(){
  const pair=Q('#prod-pair-code');if(pair)pair.onclick=getPairCodeP;
  const qr=Q('#prod-qr-request');if(qr)qr.onclick=requestQrP;
  const cancelPair=Q('#prod-cancel-pairing');if(cancelPair)cancelPair.onclick=cancelPairingP;
- const pairBack=Q('#prod-pair-back');if(pairBack)pairBack.onclick=()=>{void cancelPairingP();S.sub=null;render()};
+ const pairBack=Q('#prod-pair-back');if(pairBack)pairBack.onclick=leavePairingP;
  const repair=Q('#prod-pair-repair');if(repair)repair.onclick=repairPairP;
  const reconnect=Q('#prod-pair-reconnect');if(reconnect)reconnect.onclick=reconnectPairP;
  const openConfig=Q('#pair-open-config');if(openConfig)openConfig.onclick=()=>{
@@ -1865,10 +1935,7 @@ function bindProductionP(){
   C0=JSON.stringify(C);C0S[S.cprof]=C0;cfgD=false;DS[S.cprof]=false;openCfg();
  };
  const copy=Q('#prod-copy-code');if(copy)copy.onclick=()=>navigator.clipboard?.writeText(S.pin||'').then(()=>notifyP('Pairing code copied')).catch(()=>notifyP('Select and copy the code'));
- document.querySelectorAll('[data-pm]').forEach(b=>b.onclick=()=>{
-  void cancelPairingP();
-  S.pm=b.dataset.pm;S.pin=null;S.qrRequested=false;render();
- });
+ document.querySelectorAll('[data-pm]').forEach(b=>b.onclick=()=>selectPairMethodP(b.dataset.pm));
  const clear=Q('#lcl');if(clear)clear.onclick=clearActivityP;
  const starred=Q('#chat-starred');if(starred)starred.onclick=()=>openStarredMessagesP();
  const appearanceList=Q('#chat-appearance-list');if(appearanceList)appearanceList.remove();
@@ -2363,7 +2430,14 @@ function installBridgeP(){
   const paths=Object.keys(source||{}).map(name=>[...S.path,name].filter(Boolean).join('/'));
   exportSelectionZipP(paths,filename).catch(error=>notifyP(error.message));
  };
- openPairBaseP=openPair;openPair=async function(i){if(P.qrTimer){clearInterval(P.qrTimer);P.qrTimer=null}S.pin=null;S.qrRequested=false;try{await refreshRuntimeP()}catch(error){notifyP('Could not refresh account status: '+error.message)}openPairBaseP(i)};
+ openPairBaseP=openPair;openPair=async function(i){
+  const returnTab=S.tab||'home',returnSub=S.sub??null;
+  P.pairReturn={tab:returnTab,sub:returnSub};
+  if(P.qrTimer){clearInterval(P.qrTimer);P.qrTimer=null}
+  S.pin=null;S.qrRequested=false;S.tab='home';S.sub='pair';S.pi=i;
+  try{await refreshRuntimeP()}catch(error){notifyP('Could not refresh account status: '+error.message)}
+  openPairBaseP(i);
+ };
  const chatsBaseP=chatsV;chatsV=function(){
   let html=chatsBaseP().replace('</button></div><p class="sub">','</button><button class="modeb" id="chat-list-more" aria-label="More chat options" aria-haspopup="menu" aria-expanded="false" title="More"><svg viewBox="0 0 24 24" aria-hidden="true" fill="currentColor"><circle cx="12" cy="5" r="1.7"/><circle cx="12" cy="12" r="1.7"/><circle cx="12" cy="19" r="1.7"/></svg></button></div><p class="sub">');
   const accountId=S.cacc==='public'?'public':'private';

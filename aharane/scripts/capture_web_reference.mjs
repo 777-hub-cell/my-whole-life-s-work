@@ -89,6 +89,18 @@ try {
     else if (path === "studio/snapshot") body = { ok: true, uptimeSeconds: 0 };
     else if (path === "owners") body = { ok: true, owners: { privateOwnerNumber: "2348000000001", publicBotNumber: "2348000000002", publicOwnerNumber: "2348000000001" } };
     else if (path === "env") body = { ok: true, env: [] };
+    else if (path === "analytics/messages") {
+      const today = new Date().toISOString().slice(0, 10);
+      const totals = { owner: 0, bot: 0, personal: 0, commands: 0, succeeded: 0, failed: 0, unknownOutbound: 0, received: 0 };
+      body = {
+        ok: true, timeZone: "UTC", period: "last30", month: today.slice(0, 7), account: "all",
+        start: new Date(Date.parse(today) - 29 * 86400000).toISOString(),
+        end: new Date(Date.parse(today) + 86400000).toISOString(),
+        availableSince: null, availableMonths: [],
+        days: [{ date: today, ...totals }], totals,
+        provenanceNote: "Synthetic browser fixture; no production activity is represented."
+      };
+    }
     else if (path === "metrics") body = { ok: true, hourlyMessages: [] };
     else if (path.startsWith("activity")) body = { ok: true, entries: [] };
     else if (path === "update/status") body = {

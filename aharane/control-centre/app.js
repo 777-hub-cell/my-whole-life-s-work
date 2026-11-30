@@ -233,7 +233,7 @@ function chatClose(){VA.pause();VNI=null;$('#chat').classList.remove('open');$('
 function restore(n){const m=n.match(/^([a-z]+)(?:-(\d+))?$/)||[],b=m[1]||n,k=m[2]==null?null:+m[2];closeSheet();closePop();if(MV)closeMv();S.ed=false;S.sub=null;if(S.chat!=null&&b!=='chat')chatClose();
 if(T[b]){S.tab=b;if(b==='files')S.path=k==null?[]:S.path.slice(0,k)}else if(b==='configuration'){S.tab='home';S.sub='cfg'}else if(b==='pair'){S.tab='home';S.sub='pair';S.pi=k||0}else if(b==='accounts'){S.tab='home';S.sub='acc'}else if(b==='appearance'){S.tab='more';S.sub='ap'}else if(b==='chat-appearance'){S.tab='more';S.sub='chatappearance'}else if(b==='activity'){S.tab='more';S.sub='act'}else if(b==='storage'){S.tab='more';S.sub='stor'}else if(b==='editor'){S.tab='files';S.ed=true}else if(b==='chat'){S.tab='chats';if(S.chat!==k){if(S.chat!=null)chatClose();openChat(k)}}else S.tab='home';render()}
 addEventListener('popstate',()=>{if(SKIP){SKIP=0;syncHS();syncNav();return}if(closeTop()){try{history.pushState(null,'','#'+HS[HS.length-1])}catch(e){}return}syncHS();restore(hname())});
-const lbl=m=>m.t||({img:'Photo',vid:'Video',vn:'Voice note',sticker:'Sticker'}[m.k])||('File · '+(m.f||''));
+const lbl=m=>m.t||({img:'Photo',vid:'Video',vn:'Voice note'}[m.k])||(m.k==='sticker'?'':('File · '+(m.f||'')));
 const qblk=q=>{
  const messages=CH[S.chat]?.m||[],qid=String(q?.id||q?.ref?.id||'');
  const i=qid?messages.findIndex(item=>String(item.id||'')===qid):messages.indexOf(q?.ref);

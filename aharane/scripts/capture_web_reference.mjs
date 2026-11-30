@@ -342,10 +342,13 @@ try {
   await page.mouse.up();
   await page.waitForSelector("#chat-message-pop [data-message-emoji-more]", { timeout: 5000 });
   await shot("20-chat-reaction-picker-mobile");
-  await page.locator('#chat-message-pop [data-message-action="reply"]').click();
-  await page.locator("#rpx").click();
-  await page.evaluate(() => window.openMessageMenuP(4, document.querySelector('#msgs .b[data-i="4"]')));
-  await page.locator('#chat-message-pop [data-message-action="reply"]').click();
+  const replyRow = page.locator('#msgs .message-unit').filter({ has: page.locator('#msgs .b[data-i="4"]') });
+  const replyRowBox = await replyRow.boundingBox();
+  if (!replyRowBox) throw new Error("The full-width message row is not available for swipe-to-reply.");
+  await page.mouse.move(replyRowBox.x + replyRowBox.width - 115, replyRowBox.y + replyRowBox.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(replyRowBox.x + replyRowBox.width - 25, replyRowBox.y + replyRowBox.height / 2, { steps: 8 });
+  await page.mouse.up();
   await page.waitForSelector("#rpb.on", { timeout: 5000 });
   await delay(120);
   await shot("21-chat-reply-composer-mobile");

@@ -999,7 +999,7 @@ function mapMessageBatchP(rows,chat){
   const id=message.quotedMessageId;if(!id)continue;
   const original=byId.get(id);
   const name=original?(original.d==='o'?'You':(original.s||chat?.n||'Contact')):'Original message';
-  const preview=original?(original.t||({img:'Photo',vid:'Video',vn:'Voice note',sticker:'Sticker'}[original.k]||('File · '+(original.f||'')))):(message.quotedMessageText||'Message');
+  const preview=original?(original.t||({img:'Photo',vid:'Video',vn:'Voice note'}[original.k]||(original.k==='sticker'?'':('File · '+(original.f||''))))):(message.quotedMessageText||'Message');
   message.q={id,ref:original||{id},n:name,t:preview};
  }
  return mapped;
@@ -1523,7 +1523,7 @@ window.openMessageMenuP=function(index,anchor){
  menu.innerHTML='<div class="message-emoji-row">'+quickEmojis.map(emojiButton).join('')+
   '<button type="button" data-message-emoji-more aria-label="More emojis" aria-expanded="false">＋</button></div>'+
   '<div class="message-emoji-more" hidden>'+moreEmojis.map(emojiButton).join('')+'</div>'+
-  '<button type="button" data-message-action="reply">Reply</button><button type="button" data-message-action="copy">Copy</button><button type="button" data-message-action="forward">Forward</button><button type="button" data-message-action="star">'+(message.starred?'Unstar':'Star')+'</button><button type="button" data-message-action="select">Select messages</button><button type="button" data-message-action="delete" class="del">Delete</button>';
+  '<button type="button" data-message-action="copy">Copy</button><button type="button" data-message-action="forward">Forward</button><button type="button" data-message-action="star">'+(message.starred?'Unstar':'Star')+'</button><button type="button" data-message-action="select">Select messages</button><button type="button" data-message-action="delete" class="del">Delete</button>';
  document.body.appendChild(menu);
  const placeMenu=()=>{
   const rect=anchor?.getBoundingClientRect?.()||{left:12,right:220,top:100,bottom:150};
@@ -1549,7 +1549,6 @@ window.openMessageMenuP=function(index,anchor){
 };
 async function messageActionP(action,index,emoji=''){
  const chat=CH[S.chat],message=chat?.m?.[index];if(!chat?.jid||!message?.id)return;
- if(action==='reply'){setReply(index);return}
  if(action==='select'){P.bulkMode=true;P.selectedMessageIds.add(message.id);drawMsgs();updateBulkBarP();return}
  if(action==='copy'){
   const text=message.t||message.f||({img:'Photo',vid:'Video',vn:'Voice note',sticker:'Sticker'}[message.k]||'Attachment');

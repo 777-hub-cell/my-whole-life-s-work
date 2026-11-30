@@ -432,6 +432,17 @@ try {
   if (await page.locator("#nav").evaluate(el => getComputedStyle(el).display === "none")) {
     throw new Error("Returning from pairing should restore the Chats navigation.");
   }
+  await activateNav("Home");
+  await page.locator('[data-pair-account="public"]').click();
+  await page.waitForSelector(".wa-pair-page", { timeout: 10000 });
+  if (!(await page.locator(".wa-pair-number strong").innerText()).includes("2348000000002")) {
+    throw new Error("The Public pairing page did not use its own saved WhatsApp number.");
+  }
+  await shot("31-whatsapp-public-pairing-mobile");
+  await page.locator("#prod-pair-back").click();
+  if (await page.locator("#nav").evaluate(el => getComputedStyle(el).display === "none")) {
+    throw new Error("Returning from Public pairing should restore the Home navigation.");
+  }
   forceEmptyChats = false;
   pairingRequested = false;
   await page.reload({ waitUntil: "domcontentloaded" });

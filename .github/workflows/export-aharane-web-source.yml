@@ -160,7 +160,15 @@ jobs:
       - name: Check JavaScript syntax
         shell: bash
         run: |
-          find dist/aharane-web-source/aharane -type f \\( -name '*.js' -o -name '*.mjs' -o -name '*.cjs' \\) -print0 | while IFS= read -r -d '' file; do node --check "$file"; done
+          python3 - <<'PY'
+          from pathlib import Path
+          import subprocess
+
+          root = Path("dist/aharane-web-source/aharane")
+          for path in root.rglob("*"):
+              if path.is_file() and path.suffix in {".js", ".mjs", ".cjs"}:
+                  subprocess.run(["node", "--check", str(path)], check=True)
+          PY
       - name: Upload sanitized ZIP
         uses: actions/upload-artifact@v4
         with:

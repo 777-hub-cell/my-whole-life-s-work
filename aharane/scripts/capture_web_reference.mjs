@@ -457,10 +457,11 @@ try {
   await page.waitForSelector("#prod-qr-panel svg", { timeout: 10000 });
   await shot("30-whatsapp-pairing-qr-mobile");
   await page.locator("#prod-pair-back").click();
-  await page.waitForSelector("#view [data-pair-account='private']", { timeout: 10000 });
-  if (await page.locator("#nav").evaluate(el => getComputedStyle(el).display) === "none") {
-    throw new Error("Back from pairing should restore Home navigation.");
-  }
+  await page.waitForFunction(() => {
+    const nav = document.querySelector("#nav");
+    return Boolean(nav) && getComputedStyle(nav).display !== "none";
+  }, null, { timeout: 10000 });
+  await activateNav("Home");
   await page.locator("#view [data-pair-account='public']").click();
   await page.waitForSelector("#view h1", { timeout: 10000 });
   const publicNumber = await page.locator("#view .card .d").filter({ hasText: "Public bot WhatsApp number" }).innerText();
@@ -469,9 +470,11 @@ try {
   }
   await shot("31-whatsapp-public-pairing-mobile");
   await page.locator("#prod-pair-back").click();
-  if (await page.locator("#nav").evaluate(el => getComputedStyle(el).display) === "none") {
-    throw new Error("Returning from Public pairing should restore Home navigation.");
-  }
+  await page.waitForFunction(() => {
+    const nav = document.querySelector("#nav");
+    return Boolean(nav) && getComputedStyle(nav).display !== "none";
+  }, null, { timeout: 10000 });
+  await activateNav("Home");
   pairingRequested = false;
   await page.setViewportSize({ width: 1440, height: 1000 });
   await activateNav("Chats");

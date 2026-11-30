@@ -804,6 +804,7 @@ async function leavePairingP(){
  }
  // Return to Home immediately; refreshing the account state must not delay navigation.
  S.tab='home';S.sub=null;render();
+ const bottomNav=Q('.nav');if(bottomNav)bottomNav.style.display='';
  try{
   await refreshRuntimeP();
   if(S.tab==='home'&&!S.sub)render();
@@ -1891,6 +1892,8 @@ function installBridgeP(){
   S.pin=null;S.qrRequested=false;S.pm='pin';qrSeenP='';S.tab='home';S.sub='pair';S.pi=i;
   try{await refreshRuntimeP()}catch(error){notifyP('Could not refresh account status: '+error.message)}
   openPairBaseP(i);
+  // Pairing is a dedicated full-screen route, matching the native app.
+  const bottomNav=Q('.nav');if(bottomNav)bottomNav.style.display='none';
  };
  const chatsBaseP=chatsV;chatsV=function(){
   let html=chatsBaseP().replace('</button></div><p class="sub">','</button><button class="modeb" id="chat-visibility" aria-label="Configure chat visibility">'+ico('cfg')+'</button><button class="modeb" id="inbox-tools" aria-label="Inbox tools">•••</button></div><p class="sub">');

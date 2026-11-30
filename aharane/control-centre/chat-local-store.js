@@ -8,6 +8,8 @@
   const MAX_OUTBOX_ITEMS = 100;
   const MAX_OUTBOX_BYTES = 80 * 1024 * 1024;
   const MAX_ATTACHMENT_BYTES = 24 * 1024 * 1024;
+  const MAX_MEDIA_CACHE_BYTES = 80 * 1024 * 1024;
+  const MAX_MEDIA_CACHE_ITEMS = 300;
   const encoder = new TextEncoder();
   const decoder = new TextDecoder();
   let databasePromise = null;
@@ -218,6 +220,72 @@
     }
   }
 
+  async function pruneMedia(scope) {
+    const rows = (await getAll('records'))
+      .filter(row => row.scope === scope && row.type === 'media')
+      .sort((a, b) => (Number(b.updatedAt) || 0) - (Number(a.updatedAt) || 0));
+    let bytes = 0, count = 0;
+    const removeIds = [];
+    for (const row of rows) {
+      const size = Number(row.sizeBytes) || Number(row.ciphertext?.byteLength) || 0;
+      if (count < MAX_MEDIA_CACHE_ITEMS && bytes + size <= MAX_MEDIA_CACHE_BYTES) { count++; bytes += size; }
+      else removeIds.push(row.id);
+    }
+    if (!removeIds.length) return;
+    const db = await openDatabase();
+    await new Promise((resolve, reject) => {
+      const tx = db.transaction('records', 'readwrite'), records = tx.objectStore('records');
+      for (const id of removeIds) records.delete(id);
+      tx.oncomplete = resolve;
+      tx.onerror = () => reject(tx.error || new Error('Old encrypted media cache could not be pruned.'));
+      tx.onabort = () => reject(tx.error || new Error('Encrypted media cache pruning was interrupted.'));
+    });
+  }
+
+  async function writeMedia(account, ownerIdentity, messageId, blob, metadata = {}) {
+    const scope = await resolveScope(account, ownerIdentity);
+    if (!scope) return false;
+    if (!(blob instanceof Blob) || !blob.size) throw new Error('The downloaded attachment is empty.');
+    if (blob.size > MAX_ATTACHMENT_BYTES) throw new Error('This attachment is too large to cache on this device.');
+    const identity = String(messageId || '').trim();
+    if (!identity) throw new Error('A message ID is required to cache downloaded media.');
+    const header = encoder.encode(JSON.stringify({
+      mimeType: String(metadata.mimeType || blob.type || 'application/octet-stream'),
+      fileName: String(metadata.fileName || 'attachment'),
+      sizeBytes: blob.size,
+    }));
+    const body = new Uint8Array(await blob.arrayBuffer());
+    const frame = new Uint8Array(4 + header.byteLength + body.byteLength);
+    new DataView(frame.buffer).setUint32(0, header.byteLength, false);
+    frame.set(header, 4);
+    frame.set(body, 4 + header.byteLength);
+    const encrypted = await encryptBytes(scope, frame, true);
+    const id = scope + ':media:' + await digest(identity);
+    await put('records', { id, scope, type: 'media', iv: encrypted.iv, ciphertext: encrypted.ciphertext, sizeBytes: body.byteLength, updatedAt: Date.now() });
+    await pruneMedia(scope);
+    return true;
+  }
+
+  async function readMedia(account, ownerIdentity, messageId) {
+    const scope = await resolveScope(account, ownerIdentity);
+    if (!scope) return null;
+    const identity = String(messageId || '').trim();
+    if (!identity) return null;
+    const id = scope + ':media:' + await digest(identity);
+    const record = await get('records', id);
+    if (!record) return null;
+    if (record.scope !== scope || record.type !== 'media') throw new Error('Saved media belongs to a different account scope.');
+    const clear = new Uint8Array(await decryptBytes(scope, record));
+    if (clear.byteLength < 4) throw new Error('The encrypted media record is incomplete.');
+    const headerLength = new DataView(clear.buffer, clear.byteOffset, clear.byteLength).getUint32(0, false);
+    if (!headerLength || headerLength > clear.byteLength - 4) throw new Error('The encrypted media record has an invalid header.');
+    let metadata;
+    try { metadata = JSON.parse(decoder.decode(clear.subarray(4, 4 + headerLength))); }
+    catch { throw new Error('The encrypted media details could not be read.'); }
+    const bytes = clear.slice(4 + headerLength);
+    return { blob: new Blob([bytes], { type: String(metadata.mimeType || 'application/octet-stream') }), mimeType: String(metadata.mimeType || 'application/octet-stream'), fileName: String(metadata.fileName || 'attachment'), sizeBytes: bytes.byteLength };
+  }
+
   function packOutbox(item) {
     const metadata = { ...item };
     delete metadata.blob;
@@ -342,6 +410,8 @@
     resolveScope,
     readRecord,
     writeRecord,
+    readMedia,
+    writeMedia,
     enqueueOutbox,
     listOutbox,
     updateOutbox,

@@ -7,7 +7,7 @@ const pack=JSON.stringify;
 // Shared preview callbacks replaced by the live production bridge. Keep these
 // bindings declared inside this strict-mode closure before installBridgeP assigns them.
 let filesBase, openFileBase, actBase, moreBase, homeBase, bubBase, openChatBase, bindBase, openPairBaseP, drawMsgsBaseP;
-const P={runtime:null,snapshot:null,owners:{},env:[],metrics:{},activity:[],packages:[],packageError:'',filesError:'',fileMeta:new Map(),fileData:new Map(),pending:false,stale:false,changedCount:0,uploadProgress:null,chatTimer:null,chatRefreshBusy:false,chatSearchTimer:null,chatSearchQuery:'',chatSearchResults:[],chatSearchLoading:false,chatSearchError:'',messageFingerprints:new Map(),qrTimer:null,statusTimer:null,chatJid:'',chatLoaded:false,visibility:null,visibilityChats:[],selectedMessageIds:new Set(),bulkMode:false,chatAppearance:null,chatAppearanceVersion:1,chatAnimationKey:'',chatAnimationSeen:new Set(),chatAnimationBaseline:true,chatOffline:false,chatCacheError:'',chatLoadStates:new Map(),chatPagination:new Map(),chatOutboxUrls:new Map(),chatReconnectBusy:false,chatHistoryLoading:new Set(),autoMediaObserver:null,autoMediaDownloads:new Set(),autoMediaRetryAt:new Map(),chatMemorySyncedAt:new Map()};
+const P={runtime:null,snapshot:null,owners:{},env:[],metrics:{},activity:[],packages:[],packageError:'',filesError:'',fileMeta:new Map(),fileData:new Map(),pending:false,stale:false,changedCount:0,uploadProgress:null,chatTimer:null,chatRefreshBusy:false,chatSearchTimer:null,chatSearchQuery:'',chatSearchResults:[],chatSearchLoading:false,chatSearchError:'',messageFingerprints:new Map(),qrTimer:null,statusTimer:null,chatJid:'',chatLoaded:false,visibility:null,visibilityChats:[],selectedMessageIds:new Set(),bulkMode:false,chatAppearance:null,chatAppearanceVersion:1,chatAnimationKey:'',chatAnimationSeen:new Set(),chatAnimationBaseline:true,chatOffline:false,chatCacheError:'',chatLoadStates:new Map(),chatPagination:new Map(),chatOutboxUrls:new Map(),chatReconnectBusy:false,chatHistoryLoading:new Set(),autoMediaObserver:null,autoMediaDownloads:new Set(),autoMediaRetryAt:new Map(),chatMemorySyncedAt:new Map(),chatMediaUrls:new Map(),renderedChatKey:'',renderedChatSignature:''};
 const fileAutosaveTimersP=new Map(),fileAutosaveBusyP=new Set(),fileAutosaveQueuedP=new Map();
 const fileLocalDraftsP=new Map(),fileAutosaveConflictsP=new Set();
 const FILE_LOCAL_DRAFTS_KEY='aharane-files-local-drafts-v1';
@@ -1081,6 +1081,30 @@ function cacheableChatMessageP(message){
  if(!message?.viewOnce)return message;
  return{id:String(message.id||''),fromMe:message.fromMe===true,timestamp:Number(message.timestamp)||0,type:String(message.type||''),viewOnce:true,viewOnceViewed:message.viewOnceViewed===true,status:String(message.status||''),reactions:Array.isArray(message.reactions)?message.reactions.slice(0,10):[]};
 }
+function chatDomSignatureP(chat){
+ return JSON.stringify((chat?.m||[]).map(message=>[
+  message?.id||'',message?.ts||0,message?.d||'',message?.t||'',message?.k||'',message?.u||'',message?.dl||'',
+  message?.mediaAvailable===true,message?.mediaUnavailable||'',message?.loading===true,message?.r===true,
+  message?.starred===true,message?.reactions||[],message?.localOutboxState||'',message?.q?.id||'',message?.q?.t||''
+ ]));
+}
+async function restoreLocalChatMediaP(account,jid,chat){
+ const messages=Array.isArray(chat?.m)?chat.m:[];
+ for(const message of messages){
+  if(!message?.id||(!['sticker','vn','img','vid'].includes(message.k)&&!message.dl))continue;
+  const key=account+'|'+jid+'|'+String(message.id);
+  let url=P.chatMediaUrls.get(key);
+  if(!url){
+   try{
+    const saved=await chatStoreP().readMedia(account,chatIdentityP(account),message.id);
+    if(!saved?.blob?.size)continue;
+    url=URL.createObjectURL(saved.blob);P.chatMediaUrls.set(key,url);
+   }catch(error){P.chatCacheError=String(error?.message||error);continue}
+  }
+  if(['sticker','vn','img','vid'].includes(message.k))message.u=url;
+  else message.dl=url;
+ }
+}
 async function writeChatCacheP(account,type,identity,value){
  try{
   const result=await chatStoreP().writeRecord(account,chatIdentityP(account),type,identity,value);
@@ -1222,7 +1246,9 @@ async function loadMessagesP(index=S.chat,before=0,beforeId=''){
  let rows=Array.isArray(cached?.messages)?cached.messages.slice():[];
  if(!before){
   if(cached&&Array.isArray(cached.messages)){
+   const cachedSignature=chatDomSignatureP(c);
    c.m=mapMessageBatchP(rows,c);
+   await restoreLocalChatMediaP(account,jid,c);
    const oldest=cached.oldest||rows.reduce((best,row)=>!best||Number(row.timestamp)<Number(best.timestamp)||(Number(row.timestamp)===Number(best.timestamp)&&String(row.id)<String(best.id))?row:best,null);
    P.chatPagination.set(chatStateKeyP(account,jid),{
     hasOlder:Boolean(cached.hasOlder||cached.hasMore),
@@ -1231,7 +1257,7 @@ async function loadMessagesP(index=S.chat,before=0,beforeId=''){
    });
    await applyOutboxToChatP(c,account);
    setChatLoadStateP(account,jid,rows.length?'cached':'empty');
-   if(S.chat===index)drawMsgs();
+   if(S.chat===index&&cachedSignature!==chatDomSignatureP(c))drawMsgs();
   }else{
    // A chat-list preview is not a saved message. Never render it as a
    // conversation bubble when no local history record exists.
@@ -1286,6 +1312,7 @@ async function loadMessagesP(index=S.chat,before=0,beforeId=''){
     rounds++;
    }
   }
+  const previousViewSignature=chatDomSignatureP(c);
   rows=mergeChatRowsP(rows,incoming);
   const deletedSet=new Set(deleted.map(String));
   if(deletedSet.size)rows=rows.filter(row=>!deletedSet.has(String(row.id||'')));
@@ -1308,13 +1335,14 @@ async function loadMessagesP(index=S.chat,before=0,beforeId=''){
   await writeChatCacheP(account,'messages',jid,nextCache);
   P.chatPagination.set(chatStateKeyP(account,jid),{hasOlder,oldest:nextCache.oldest,cursor});
   c=CH[index];c.m=mapMessageBatchP(rows,c);
+  await restoreLocalChatMediaP(account,jid,c);
   if(before&&P.chatAnimationKey===account+'|'+jid)for(const message of c.m)if(message?.id)P.chatAnimationSeen.add(String(message.id));
   await applyOutboxToChatP(c,account);
   P.messageFingerprints.set(fingerprintKey,JSON.stringify(rows.map(m=>[m.id,m.timestamp,m.type,m.text,m.status,m.mediaUrl,m.viewOnceViewed,m.reactions,m.mediaAvailable,m.ptt,m.quotedMessageId,m.quotedMessageText,m.deletedByRemote])));
   P.chatOffline=false;
   if(!before)P.chatMemorySyncedAt.set(account+'|'+jid,Date.now());
   setChatLoadStateP(account,jid,c.m.length?'ready':'empty');
-  if(S.chat===index)drawMsgs();
+  if(S.chat===index&&previousViewSignature!==chatDomSignatureP(c))drawMsgs();
   if(!before&&P.chatAnimationKey===account+'|'+jid)P.chatAnimationBaseline=false;
   return c.m;
  }catch(error){
@@ -1575,9 +1603,20 @@ async function downloadChatMediaP(index,automatic=false){
  const endpoint='chats/'+account+'/'+encodeURIComponent(chat.jid)+'/media/'+encodeURIComponent(message.id)+'/download';
  try{
   await apiP(endpoint,{method:'POST',body:pack({})});
+  try{
+   const response=await fetch(API+'/chats/'+account+'/media/'+encodeURIComponent(message.id),{credentials:'same-origin',cache:'no-store'});
+   if(!response.ok)throw new Error('Downloaded media could not be read from Aharane storage.');
+   const blob=await response.blob();
+   if(blob.size){
+    await chatStoreP().writeMedia(account,chatIdentityP(account),message.id,blob,{mimeType:blob.type,fileName:message.f||'attachment'});
+    const localUrl=URL.createObjectURL(blob),previous=P.chatMediaUrls.get(key);
+    if(previous)URL.revokeObjectURL(previous);
+    P.chatMediaUrls.set(key,localUrl);
+   }
+  }catch(cacheError){P.chatCacheError=String(cacheError?.message||cacheError)}
   P.messageFingerprints.delete(account+'|'+chat.jid+'|latest');
   await loadMessagesP(S.chat,0);
-  if(!automatic)notifyP('Media downloaded');
+  if(!automatic)notifyP(P.chatMediaUrls.has(key)?'Media downloaded and saved on this device':'Media downloaded');
  }catch(error){
   const current=CH[S.chat]?.jid===chat.jid?CH[S.chat].m.find(item=>item.id===message.id):null;
   if(current)current.loading=false;else message.loading=false;
@@ -1641,7 +1680,7 @@ function observeVisibleAutoChatMediaP(){
  if(!root||S.chat===null||S.tab!=='chats'||!navigator.onLine||P.chatOffline||typeof IntersectionObserver==='undefined')return;
  const account=S.cacc==='private'?'private':'public';
  const eligible=message=>message&&message.mediaAvailable===true&&!message.mediaUnavailable&&!message.u&&!message.loading&&
-  (message.k==='sticker'||(message.k==='vn'&&message.ptt===true));
+  (message.k==='sticker'||message.k==='vn');
  P.autoMediaObserver=new IntersectionObserver(entries=>{
   for(const entry of entries){
    if(!entry.isIntersecting)continue;
@@ -1688,6 +1727,7 @@ function preserveChatScrollDrawP(){
   }
  }
  if(el&&!wasNearBottom){el.scrollTop=top;Q('#jump')?.classList.add('on')}
+ if(chat){P.renderedChatKey=chatKey;P.renderedChatSignature=chatDomSignatureP(chat)}
 }
 function renderKeepingChatSearchP(){
  const old=Q('#cq'),focused=old===document.activeElement,start=old?.selectionStart,end=old?.selectionEnd;
@@ -2351,6 +2391,19 @@ function installBridgeP(){
   if(Q('#chat-searchbar'))Q('#chat-searchbar').hidden=true;
   if(Q('#chat-search-input'))Q('#chat-search-input').value='';
   bindConversationSearchP();
+  const reuseRenderedDom=P.renderedChatKey===memoryKey&&P.renderedChatSignature===chatDomSignatureP(target)&&Boolean(Q('#msgs')?.children.length);
+  if(reuseRenderedDom){
+   const draw=drawMsgs;drawMsgs=function(){};
+   try{openChatBase(i)}finally{drawMsgs=draw}
+   renderChatSyncStateP();observeVisibleAutoChatMediaP();
+  }else openChatBase(i);
+  ensureChatToolsP();updateBulkBarP();
+  if(P.chatAppearance)applyChatAppearanceP(P.chatAppearance);else void loadChatAppearanceP();
+  P.openChatSearchResults=[];P.openChatQuery='';
+  if(Q('#chat-searchbar'))Q('#chat-searchbar').hidden=true;
+  if(Q('#chat-search-input'))Q('#chat-search-input').value='';
+  bindConversationSearchP();
+  P.renderedChatKey=memoryKey;P.renderedChatSignature=chatDomSignatureP(target);
   if(!memoryFresh)loadMessagesP(i).catch(error=>notifyP(error.message));
  };
  switchChats=switchChatsP;sendMsg=msg=>sendChatP(msg).catch(e=>{notifyP(e.message);throw e});attach=attachLiveP;

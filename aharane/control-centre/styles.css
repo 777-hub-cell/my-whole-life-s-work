@@ -825,10 +825,10 @@ body.aharane-workspace-open .app{height:100dvh;min-height:100dvh;overflow:hidden
 .sticker-tray-tabs button{flex:none;min-height:32px;padding:5px 10px;border:1px solid var(--line);border-radius:99px;background:var(--bg);color:var(--mut);font-size:11px}
 .sticker-tray-tabs button.active{border-color:var(--acc);background:var(--soft);color:var(--ink)}
 .sticker-tray-grid{display:grid;grid-template-columns:repeat(8,minmax(0,1fr));gap:5px}
-.sticker-tray-grid button{display:grid;place-items:center;min-width:0;min-height:48px;border:1px solid transparent;border-radius:12px;background:transparent;font-family:"Apple Color Emoji","Segoe UI Emoji","Noto Color Emoji",sans-serif;font-size:29px;line-height:1;cursor:pointer}
+.sticker-tray-grid button{display:grid;place-items:center;min-width:0;min-height:48px;border:1px solid transparent;border-radius:12px;background:transparent;font-family:"Segoe UI Emoji","Apple Color Emoji","Noto Color Emoji",sans-serif;font-size:29px;line-height:1;cursor:pointer}
 .sticker-tray-grid button:active,.sticker-tray-grid button:hover{background:var(--soft);border-color:var(--line)}
 .sticker-tray-grid button:disabled{opacity:.45}
-.sticker-tray-toggle{font-family:"Apple Color Emoji","Segoe UI Emoji","Noto Color Emoji",sans-serif;font-size:24px;line-height:1}
+.sticker-tray-toggle{font-family:"Segoe UI Emoji","Apple Color Emoji","Noto Color Emoji",sans-serif;font-size:24px;line-height:1}
 @media(max-width:420px){.sticker-tray-grid{grid-template-columns:repeat(6,minmax(0,1fr))}}
 
 /* Keep native text-selection callouts away from message bubbles so a custom long press can open actions. */

@@ -490,12 +490,21 @@ function fitCanvas(){
  });
 }
 function renderWorkspace(){
+ const priorViewport=document.getElementById('wb-viewport');
+ const priorScrollLeft=priorViewport?.scrollLeft||0,priorScrollTop=priorViewport?.scrollTop||0;
  nav();if(typeof pill==='function')pill();
  const view=document.getElementById('view');if(!view)return;
  document.body.classList.add('aharane-workspace-open');view.className='pg wb-view';
  if(S.sub==='web-builder'){
   view.innerHTML=W.draft?renderBuilderPage():'<main class="wb-workspace"><div class="wb-topbar"><button class="wb-back" data-wb-back>‹ Home</button><h1>Visual command builder</h1></div><div class="wb-loading">Loading your command library…</div></main>';
-  bindBuilder();if(W.draft){applyPaneSplit();updateZoom();requestAnimationFrame(drawWires)}if(!W.builderReady&&!W.loading)void loadBuilder();
+  bindBuilder();if(W.draft){
+   applyPaneSplit();updateZoom();
+   requestAnimationFrame(()=>{
+    const viewport=document.getElementById('wb-viewport');
+    if(viewport){viewport.scrollLeft=Math.min(priorScrollLeft,Math.max(0,viewport.scrollWidth-viewport.clientWidth));viewport.scrollTop=Math.min(priorScrollTop,Math.max(0,viewport.scrollHeight-viewport.clientHeight))}
+    drawWires();
+   });
+  }if(!W.builderReady&&!W.loading)void loadBuilder();
  }else if(S.sub==='web-engines'){
   view.innerHTML='<main class="wb-workspace wb-engine-screen">'+renderEnginePage()+'</main>';
   bindEnginePage();if(!W.enginesReady&&!W.engineBusy)void loadEngines();
@@ -510,7 +519,7 @@ function connectSockets(button){
  if(!output||!input||output.type!==input.type||output.nodeId===input.nodeId){note('Connect an output to a matching input on a different node.','error');W.pendingSocket=null;return}
  if(W.draft.edges.some(edge=>edge.from===output.nodeId&&edge.fromSocket===output.socketId&&edge.to===input.nodeId&&edge.toSocket===input.socketId)){note('That connection already exists.','error');W.pendingSocket=null;return}
  W.draft.edges.push({id:uid(),from:output.nodeId,fromSocket:output.socketId,to:input.nodeId,toSocket:input.socketId});
- W.pendingSocket=null;markDirty();W.message='Connection added.';renderWorkspace();
+ W.pendingSocket=null;markDirty();W.message='Connected '+portLabel(output.nodeId,output.socketId,'out')+' → '+portLabel(input.nodeId,input.socketId,'in')+'.';renderWorkspace();
 }
 function updateConfigField(target){
  if(!W.configDraft)return;

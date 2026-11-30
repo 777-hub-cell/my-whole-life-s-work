@@ -843,3 +843,7 @@ body.aharane-workspace-open .app{height:100dvh;min-height:100dvh;overflow:hidden
 .wb-command-screen .wb-wire-label{pointer-events:none}
 .wb-command-screen .wb-wire-label rect{fill:#171F1D;stroke:#557267}
 .wb-command-screen .wb-wire-label text{fill:#E5EEEA;font-size:11px;font-weight:600;letter-spacing:.01em}
+
+/* Data-output sockets are anchored to the right edge; input sockets stay left. */
+.wb-command-screen .wb-node-port-list.outputs .wb-port-row.out .wb-socket{margin-left:auto}
+.wb-command-screen .wb-node-port-list.outputs .wb-port-row.out{justify-content:flex-end}

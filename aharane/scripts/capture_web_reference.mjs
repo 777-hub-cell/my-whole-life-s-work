@@ -227,8 +227,10 @@ try {
   }
   const dataOut = page.locator('.wb-node-card').filter({ hasText: "Command trigger" }).locator('[data-wb-socket][data-direction="out"][data-socket="messageText"]').first();
   const dataIn = page.locator('.wb-node-card').filter({ hasText: "Send text" }).locator('[data-wb-socket][data-direction="in"][data-socket="text"]').first();
-  await dataOut.click();
-  await dataIn.click();
+  await dataOut.locator(".wb-socket").click();
+  await page.waitForFunction(() => document.querySelectorAll(".wb-node-port-list.outputs .wb-port-row.pending").length === 1, null, { timeout: 5000 });
+  await dataIn.locator(".wb-socket").click();
+  await page.waitForFunction(() => [...document.querySelectorAll("#wb-wires .wb-wire-label text")].some(node => node.textContent.includes("Message text") && node.textContent.includes("Text")), null, { timeout: 5000 });
   const typedLabels = await page.locator("#wb-wires .wb-wire-label text").allTextContents();
   if (!typedLabels.some(label => label.includes("Message text") && label.includes("Text"))) {
     throw new Error("The string wire must identify Message text → Text: " + JSON.stringify(typedLabels));

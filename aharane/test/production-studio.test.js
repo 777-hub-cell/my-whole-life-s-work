@@ -755,6 +755,8 @@ test('web chat appearance, first-open loading, stickers and quick reply stay con
  assert.ok(css.includes('.chat-loading-spinner'))
  assert.ok(bridge.includes("Date.now()-Number(cached.syncedAt)<30000"), 'Fresh encrypted chat records should skip an immediate network reload.')
  assert.ok(bridge.includes("hasLocalMessages?'ready':'loading'"), 'Reopening an in-memory conversation should not show a loading state.')
+ assert.ok(bridge.includes('chatMemorySyncedAt:new Map()'), 'The current page should keep a short-lived in-memory freshness marker.')
+ assert.ok(bridge.includes('if(!memoryFresh)loadMessagesP(i)'), 'Fresh in-memory chats should reopen without another cache read or network sync.')
  assert.ok(bridge.includes('function ensureStickerTrayP()'))
  assert.ok(bridge.includes('function renderStickerTrayP()'))
  assert.ok(bridge.includes("blob.type!=='image/webp'"), 'Emoji stickers must be sent as real WebP stickers.')

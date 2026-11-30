@@ -7,7 +7,7 @@ const pack=JSON.stringify;
 // Shared preview callbacks replaced by the live production bridge. Keep these
 // bindings declared inside this strict-mode closure before installBridgeP assigns them.
 let filesBase, openFileBase, actBase, moreBase, homeBase, bubBase, openChatBase, bindBase, openPairBaseP, drawMsgsBaseP;
-const P={runtime:null,snapshot:null,owners:{},env:[],metrics:{},activity:[],packages:[],packageError:'',filesError:'',fileMeta:new Map(),fileData:new Map(),pending:false,stale:false,changedCount:0,uploadProgress:null,chatTimer:null,chatRefreshBusy:false,chatSearchTimer:null,chatSearchQuery:'',chatSearchResults:[],chatSearchLoading:false,chatSearchError:'',messageFingerprints:new Map(),qrTimer:null,statusTimer:null,chatJid:'',chatLoaded:false,visibility:null,visibilityChats:[],selectedMessageIds:new Set(),bulkMode:false,chatAppearance:null,chatAppearanceVersion:1,chatAnimationKey:'',chatAnimationSeen:new Set(),chatAnimationBaseline:true,chatOffline:false,chatCacheError:'',chatLoadStates:new Map(),chatPagination:new Map(),chatOutboxUrls:new Map(),chatReconnectBusy:false,chatHistoryLoading:new Set(),autoMediaObserver:null,autoMediaDownloads:new Set(),autoMediaRetryAt:new Map()};
+const P={runtime:null,snapshot:null,owners:{},env:[],metrics:{},activity:[],packages:[],packageError:'',filesError:'',fileMeta:new Map(),fileData:new Map(),pending:false,stale:false,changedCount:0,uploadProgress:null,chatTimer:null,chatRefreshBusy:false,chatSearchTimer:null,chatSearchQuery:'',chatSearchResults:[],chatSearchLoading:false,chatSearchError:'',messageFingerprints:new Map(),qrTimer:null,statusTimer:null,chatJid:'',chatLoaded:false,visibility:null,visibilityChats:[],selectedMessageIds:new Set(),bulkMode:false,chatAppearance:null,chatAppearanceVersion:1,chatAnimationKey:'',chatAnimationSeen:new Set(),chatAnimationBaseline:true,chatOffline:false,chatCacheError:'',chatLoadStates:new Map(),chatPagination:new Map(),chatOutboxUrls:new Map(),chatReconnectBusy:false,chatHistoryLoading:new Set(),autoMediaObserver:null,autoMediaDownloads:new Set(),autoMediaRetryAt:new Map(),chatMemorySyncedAt:new Map()};
 const fileAutosaveTimersP=new Map(),fileAutosaveBusyP=new Set(),fileAutosaveQueuedP=new Map();
 const fileLocalDraftsP=new Map(),fileAutosaveConflictsP=new Set();
 const FILE_LOCAL_DRAFTS_KEY='aharane-files-local-drafts-v1';
@@ -1242,6 +1242,7 @@ async function loadMessagesP(index=S.chat,before=0,beforeId=''){
   }
  }
   if(!before&&cached&&Number(cached.syncedAt)>0&&Date.now()-Number(cached.syncedAt)<30000){
+   P.chatMemorySyncedAt.set(account+'|'+jid,Number(cached.syncedAt));
    await applyOutboxToChatP(c,account);
    P.chatOffline=!navigator.onLine;
    setChatLoadStateP(account,jid,c.m.length?'ready':'empty');
@@ -1311,6 +1312,7 @@ async function loadMessagesP(index=S.chat,before=0,beforeId=''){
   await applyOutboxToChatP(c,account);
   P.messageFingerprints.set(fingerprintKey,JSON.stringify(rows.map(m=>[m.id,m.timestamp,m.type,m.text,m.status,m.mediaUrl,m.viewOnceViewed,m.reactions,m.mediaAvailable,m.ptt,m.quotedMessageId,m.quotedMessageText,m.deletedByRemote])));
   P.chatOffline=false;
+  if(!before)P.chatMemorySyncedAt.set(account+'|'+jid,Date.now());
   setChatLoadStateP(account,jid,c.m.length?'ready':'empty');
   if(S.chat===index)drawMsgs();
   if(!before&&P.chatAnimationKey===account+'|'+jid)P.chatAnimationBaseline=false;
@@ -2334,7 +2336,23 @@ function installBridgeP(){
  unlink=function(i){accountActionP(accts[i]?.slot,'stop')};
  pinPane=pairViewP;qrPane=pairViewP;newQr=startQrP;
  svc=async action=>{try{await Promise.all(['private','public'].map(id=>apiP('accounts/'+id+'/'+(action==='start'?'reconnect':action),{method:'POST',body:pack({})})));await refreshRuntimeP();render()}catch(e){notifyP(e.message)}};
- openChatBase=openChat;openChat=function(i){const target=CH[i],animationAccount=S.cacc==='private'?'private':'public';if(target?.jid){const hasLocalMessages=Array.isArray(target.m)&&target.m.length>0;setChatLoadStateP(animationAccount,target.jid,hasLocalMessages?'ready':'loading');if(!hasLocalMessages)target.m=[]}P.chatAnimationKey=animationAccount+'|'+String(target?.jid||target?.n||i);P.chatAnimationSeen=new Set((target?.m||[]).filter(message=>message?.id).map(message=>String(message.id)));P.chatAnimationBaseline=true;P.bulkMode=false;P.selectedMessageIds.clear();openChatBase(i);ensureChatToolsP();updateBulkBarP();if(P.chatAppearance)applyChatAppearanceP(P.chatAppearance);else void loadChatAppearanceP();P.openChatSearchResults=[];P.openChatQuery='';if(Q('#chat-searchbar'))Q('#chat-searchbar').hidden=true;if(Q('#chat-search-input'))Q('#chat-search-input').value='';bindConversationSearchP();loadMessagesP(i).catch(e=>notifyP(e.message))};
+ openChatBase=openChat;openChat=function(i){
+  const target=CH[i],animationAccount=S.cacc==='private'?'private':'public',memoryKey=target?.jid?animationAccount+'|'+target.jid:'';
+  const hasLocalMessages=Array.isArray(target?.m)&&target.m.some(message=>message?.id||message?.localOutboxClientId);
+  const lastMemorySync=Number(P.chatMemorySyncedAt.get(memoryKey)||0);
+  const memoryFresh=hasLocalMessages&&lastMemorySync>0&&Date.now()-lastMemorySync<30000;
+  if(target?.jid){setChatLoadStateP(animationAccount,target.jid,hasLocalMessages?'ready':'loading');if(!hasLocalMessages)target.m=[]}
+  P.chatAnimationKey=animationAccount+'|'+String(target?.jid||target?.n||i);
+  P.chatAnimationSeen=new Set((target?.m||[]).filter(message=>message?.id).map(message=>String(message.id)));
+  P.chatAnimationBaseline=true;P.bulkMode=false;P.selectedMessageIds.clear();
+  openChatBase(i);ensureChatToolsP();updateBulkBarP();
+  if(P.chatAppearance)applyChatAppearanceP(P.chatAppearance);else void loadChatAppearanceP();
+  P.openChatSearchResults=[];P.openChatQuery='';
+  if(Q('#chat-searchbar'))Q('#chat-searchbar').hidden=true;
+  if(Q('#chat-search-input'))Q('#chat-search-input').value='';
+  bindConversationSearchP();
+  if(!memoryFresh)loadMessagesP(i).catch(error=>notifyP(error.message));
+ };
  switchChats=switchChatsP;sendMsg=msg=>sendChatP(msg).catch(e=>{notifyP(e.message);throw e});attach=attachLiveP;
  bub=function(msg,first,last,index){
   const starred=msg.starred?'<span class="star-indicator" aria-label="Starred">★</span>':'';

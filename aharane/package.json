@@ -3,14 +3,17 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "Aharane — an independently deployed WhatsApp bot runtime",
+  "description": "Aharane \u2014 an independently deployed WhatsApp bot runtime",
   "engines": {
     "node": ">=24"
   },
   "scripts": {
     "start": "node src/index.js",
     "test": "node --test --test-timeout=60000 --test-force-exit",
-    "check": "node --check scripts/diagnose-whatsapp-transport.mjs && node --check src/index.js && node --check src/whatsapp-contract.js && node --check src/engine-runtime.js && node --check src/engine-invocation.js && node --check src/engine-contract.js && node --check src/ai-reply.js && node --check src/visual-command-builder.js && node --check src/policy.js && node --check src/update-manager.js && node --check src/account-runtime.js && node --check src/command-cooldown.js && node --check src/command-registry.js && node --check src/command-parser.js && node --check src/authorization.js && node --check src/owner-config.js && node --check src/activity-store.js && node --check src/chat-store.js && node --check src/studio-settings.js && node --check src/source-export.js && node --check control-centre/app.js && node --check 'control-centre/api/aharane/[...path].js' && node --check control-centre/chat-local-store.js && node --check control-centre/library-local-store.js && node --check control-centre/web-workspace.js && node --check control-centre/production-bridge.js && node --check control-centre/sw.js && node --check scripts/create-admin-setup-code.mjs && node scripts/check.mjs && node --test --test-timeout=60000 --test-force-exit"
+    "check": "node --check scripts/diagnose-whatsapp-transport.mjs && node --check src/index.js && node --check src/whatsapp-contract.js && node --check src/engine-runtime.js && node --check src/engine-invocation.js && node --check src/engine-contract.js && node --check src/ai-reply.js && node --check src/visual-command-builder.js && node --check src/policy.js && node --check src/update-manager.js && node --check src/account-runtime.js && node --check src/command-cooldown.js && node --check src/command-registry.js && node --check src/command-parser.js && node --check src/authorization.js && node --check src/owner-config.js && node --check src/activity-store.js && node --check src/chat-store.js && node --check src/studio-settings.js && node --check src/source-export.js && node --check control-centre/app.js && node --check 'control-centre/api/aharane/[...path].js' && node --check control-centre/chat-local-store.js && node --check control-centre/library-local-store.js && node --check control-centre/web-workspace.js && node --check control-centre/production-bridge.js && node --check control-centre/sw.js && node --check scripts/create-admin-setup-code.mjs && node --check src/voice-note.js && node --check src/message-analytics.js && node --check control-centre/product-core.js && node --check control-centre/product-ui.js && node --check public/pairing.js && node --check src/whatsapp-connection-settings.js && node scripts/check.mjs && node --test --test-timeout=60000 --test-force-exit",
+    "test:e2e": "playwright test",
+    "dev": "node dev/serve.mjs",
+    "benchmark": "node dev/benchmark.mjs"
   },
   "dependencies": {
     "express": "^4.21.2",
@@ -19,5 +22,14 @@
     "ws": "8.23.0",
     "quickjs-emscripten": "0.32.0",
     "@itsliaaa/baileys": "0.5.6"
+  },
+  "devDependencies": {
+    "@axe-core/playwright": "^4.11.0",
+    "@fontsource/bricolage-grotesque": "^5.2.8",
+    "@fontsource/instrument-sans": "^5.2.8",
+    "@playwright/test": "^1.57.0",
+    "@sparticuz/chromium": "^143.0.4",
+    "jszip": "^3.10.1",
+    "qrcode-generator": "^1.4.4"
   }
 }

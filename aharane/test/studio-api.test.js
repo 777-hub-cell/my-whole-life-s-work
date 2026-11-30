@@ -162,12 +162,12 @@ test('the app source editor works on-device and can safely reset its overrides',
  const recovery=await read('../control-centre/recover.html')
  for(const file of ['index.html','styles.css','app.js','production-bridge.js','manifest.webmanifest'])assert.ok(bridge.includes(file))
  for(const marker of ["id=\"open-local-source\"","indexedDB.open('aharane-local-studio',2)","objectStore('appOverrides').put","objectStore('appOverrides').clear","function openAppSourceP","function saveAppSourceP","function resetAppSourceP"])assert.ok(bridge.includes(marker),marker)
- assert.ok(worker.includes('aharane-local-studio-shell-v17'))
+ assert.ok(worker.includes('aharane-local-studio-shell-v16'))
  assert.ok(worker.includes("k.startsWith('aharane-local-studio-shell-')&&k!==CACHE_NAME"))
  assert.ok(worker.includes('SOURCE_PATHS'))
- assert.ok(worker.includes("['/aharane/studio/production-bridge.js','production-bridge.js']"))
- assert.ok(worker.includes("['/aharane/studio/web-workspace.js','web-workspace.js']"))
- assert.ok(worker.includes("p==='web-workspace.js'"))
+ assert.ok(worker.includes('"/aharane/studio/production-bridge.js","production-bridge.js"'))
+ assert.ok(worker.includes('"/aharane/studio/web-workspace.js","web-workspace.js"'))
+ assert.ok(worker.includes("p.endsWith('.js')"))
  assert.ok(worker.includes("u.pathname.startsWith('/aharane/api/')"))
  assert.ok(recovery.includes("objectStore('appOverrides').clear()"))
  assert.ok(html.includes('href="/aharane/studio/manifest.webmanifest"'))
@@ -236,7 +236,7 @@ test('new and existing file writes are checked against their on-disk contents be
  assert.ok(update.includes('if (savedContent !== content)'))
 })
 
-test('server media uploads accept stable idempotency keys and persist send outcomes', async () => {
+test('media uploads use stable idempotency keys and preserve uncertain-send feedback', async () => {
  const runtime=await read('../src/index.js')
  const store=await read('../src/chat-store.js')
  assert.ok(runtime.includes("req.get('x-client-message-id')"))
@@ -244,7 +244,6 @@ test('server media uploads accept stable idempotency keys and persist send outco
  assert.ok(runtime.includes('chatStore.completeIdempotentSend(accountId, clientMessageId, messageId)'))
  assert.ok(runtime.includes('This attachment send already started'))
  assert.ok(store.includes('async function beginIdempotentMediaSend'))
- // Android client header and encrypted local outbox are verified in the separate mobile-app rollout.
 })
 
 test('poll voting uses the pinned Baileys encrypted poll-vote helper and server routes', async () => {

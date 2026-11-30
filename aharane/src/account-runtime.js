@@ -2,6 +2,7 @@ import { chmod, lstat, mkdir, readFile, realpath, rename, rm, stat, writeFile } 
 import { dirname, join, resolve, sep } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { normalizeConnectionUpdate } from './whatsapp-contract.js'
+import { DEFAULT_WHATSAPP_CONNECT_TIMEOUT_MS, resolveWhatsAppReadyTimeoutMs } from './whatsapp-connection-settings.js'
 
 const SESSION_IDS = Object.freeze(['private', 'public'])
 
@@ -25,6 +26,8 @@ export function createAccountRuntime({
   loadAuthState,
   makeSocket,
   onMessages = async () => {},
+  onGroupMetadata = async () => {},
+  onHistoryMessages = async () => {},
   onMessageUpdates = async () => {},
   onMessageDeletes = async () => {},
   onCalls = async () => {},
@@ -38,8 +41,7 @@ export function createAccountRuntime({
   reconnectJitterRatio = 0.2,
   reconnectRandom = Math.random,
   pairingReadyDelayMs = 1500,
-  pairingReadyTimeoutMs = 70_000,
-  replacementReconnectTimeoutMs = 210000,
+  socketConnectTimeoutMs = DEFAULT_WHATSAPP_CONNECT_TIMEOUT_MS,
 }) {
   if (typeof loadAuthState !== 'function' || typeof makeSocket !== 'function') {
     throw new TypeError('Account runtime requires auth-state and socket factories.')
@@ -49,10 +51,7 @@ export function createAccountRuntime({
     ? Math.min(0.5, Math.max(0, jitterRatioValue))
     : 0.2
   const randomValue = typeof reconnectRandom === 'function' ? reconnectRandom : Math.random
-  const pairingReadyTimeoutValue = Number(pairingReadyTimeoutMs)
-  const effectivePairingReadyTimeoutMs = Number.isFinite(pairingReadyTimeoutValue)
-    ? Math.max(10, Math.min(180_000, Math.round(pairingReadyTimeoutValue)))
-    : 70_000
+  const connectionReadyTimeoutMs = resolveWhatsAppReadyTimeoutMs(socketConnectTimeoutMs)
 
   const privatePath = String(authDirs?.private || '').trim()
   const publicPath = String(authDirs?.public || '').trim()
@@ -342,20 +341,6 @@ export function createAccountRuntime({
           }
           if (replacement) {
             session.qr = ''
-            if (isTransientNetworkFailure(disconnectError) && session.reconnectAttempts < reconnectLimit) {
-              logger.warn?.({
-                event: 'whatsapp.replacement-network-retry',
-                accountId: id,
-                nextAttempt: session.reconnectAttempts + 1,
-                reconnectLimit,
-                disconnect: disconnectDetails(disconnectError),
-              })
-              // Keep the candidate credentials active while a short-lived
-              // transport failure is retried. The previous authentication
-              // remains available for rollback until the replacement opens.
-              scheduleReconnect(id)
-              return
-            }
             logger.error?.({
               event: 'whatsapp.replacement-session-restart-failed',
               accountId: id,
@@ -418,9 +403,18 @@ export function createAccountRuntime({
         Promise.resolve(onCalls({ sessionId: id, socket: currentSocket, calls })).catch(error => logger.warn?.({ event: 'whatsapp.call-hook-failed', accountId: id, error: String(error?.message || error) }))
       })
 
+      for (const name of ['groups.update', 'groups.upsert']) currentSocket.ev.on(name, updates => {
+        if (session.socket !== currentSocket || session.manuallyStopped || shuttingDown) return
+        Promise.resolve(onGroupMetadata({ sessionId: id, updates })).catch(() => logger.warn?.({ event: 'group.metadata-failed', accountId: id }))
+      })
+      currentSocket.ev.on('messaging-history.set', history => {
+        if (session.socket !== currentSocket || session.manuallyStopped || shuttingDown) return
+        Promise.resolve(onGroupMetadata({ sessionId: id, updates: (history?.chats || []).filter(chat => chat.id?.endsWith('@g.us')).map(chat => ({ id: chat.id, subject: chat.name })) })).catch(() => {})
+        Promise.resolve(onHistoryMessages({ sessionId: id, socket: currentSocket, messages: history?.messages || [], receivedAt: Date.now() })).catch(() => logger.warn?.({ event: 'history.sync-failed', accountId: id }))
+      })
       currentSocket.ev.on('messages.upsert', event => {
         if (session.socket !== currentSocket || session.manuallyStopped || shuttingDown) return
-        Promise.resolve(onMessages({ sessionId: id, socket: currentSocket, event })).catch(() => {
+        Promise.resolve(onMessages({ sessionId: id, socket: currentSocket, event: { ...event, receivedAt: Date.now() } })).catch(() => {
           logger.warn?.({ event: 'message.handler-failed', accountId: id })
         })
       })
@@ -514,25 +508,6 @@ export function createAccountRuntime({
       cause: error?.cause?.message ? String(error.cause.message).slice(0, 240) : null,
       responseHeaders: Object.keys(safeHeaders).length ? safeHeaders : null,
     }
-  }
-
-  function isTransientNetworkFailure(error) {
-    const details = disconnectDetails(error)
-    const codes = [details.code, details.errno].filter(Boolean).map(value => String(value).toUpperCase())
-    const transientCodes = new Set([
-      'ETIMEDOUT', 'ESOCKETTIMEDOUT', 'ECONNRESET', 'ECONNREFUSED',
-      'ECONNABORTED', 'EHOSTUNREACH', 'ENETUNREACH', 'EHOSTDOWN',
-      'EAI_AGAIN', 'EPIPE',
-    ])
-    if (codes.some(code => transientCodes.has(code))) return true
-
-    const responseStatus = Number(details.explicitResponseStatus ?? details.statusCode)
-    if ([408, 502, 503, 504].includes(responseStatus)) return true
-
-    const message = [details.message, details.transportMessage, details.cause]
-      .filter(Boolean)
-      .join(' | ')
-    return /timed?\s*out|opening handshake has timed out|socket hang up|network is unreachable|connection reset/i.test(message)
   }
 
   function isPairingRateLimit(error) {
@@ -683,16 +658,13 @@ export function createAccountRuntime({
         session.socket = null
         try { previousSocket.end?.(undefined) } catch {}
       }
-      const replacementWindow = Number.isFinite(Number(replacementReconnectTimeoutMs)) && Number(replacementReconnectTimeoutMs) > 0
-        ? Math.min(300000, Math.round(Number(replacementReconnectTimeoutMs)))
-        : 210000
       replacement.timeoutTimer = setTimeout(() => {
         void serializeSessionOperation(id, () => rollbackReplacementInternal(
           id,
           replacement,
-          new Error('The newly linked WhatsApp session did not reconnect before the bounded network-retry window ended.')
+          new Error('The newly linked WhatsApp session did not reconnect in time.')
         )).catch(error => logger.error?.({ event: 'whatsapp.replacement-rollback-failed', accountId: id, error: String(error?.message || error) }))
-      }, replacementWindow)
+      }, 30000)
       replacement.timeoutTimer.unref?.()
       try { candidate.socket?.end?.(undefined) } catch {}
       session.state = 'connecting'
@@ -842,7 +814,7 @@ export function createAccountRuntime({
     }
   }
 
-  async function waitUntilReady(id, timeoutMs = effectivePairingReadyTimeoutMs) {
+  async function waitUntilReady(id, timeoutMs = connectionReadyTimeoutMs) {
     const session = get(id)
     let timer
     try {
@@ -902,7 +874,7 @@ export function createAccountRuntime({
     }
   }
 
-  async function waitUntilCandidateReady(candidate, timeoutMs = effectivePairingReadyTimeoutMs) {
+  async function waitUntilCandidateReady(candidate, timeoutMs = connectionReadyTimeoutMs) {
     let timer
     try {
       await Promise.race([

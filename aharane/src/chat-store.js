@@ -1,3 +1,4 @@
+import { aggregateMessageActivity } from './message-analytics.js'
 import { appendFile, chmod, mkdir, readFile, rename, stat, unlink, writeFile } from 'node:fs/promises'
 import { createHash, randomUUID } from 'node:crypto'
 import { basename, extname, join } from 'node:path'
@@ -136,7 +137,7 @@ function messageContent(message) {
     } else {
       text = String(value.text || value.caption || value.name || value.selectedDisplayText || value.comment || '')
     }
-    const mimeType = String(value.mimetype || '')
+    const mimeType = String(value.mimetype || (type === 'sticker' ? 'image/webp' : '')).trim().toLowerCase()
     const fileName = String(value.fileName || '')
     const size = Number(value.fileLength?.toString?.() || value.fileLength || 0) || 0
     return {
@@ -163,7 +164,7 @@ function safeName(value) {
   return base || 'attachment'
 }
 function mediaExtension(mimeType, fileName) {
-  const known = EXTENSIONS.get(String(mimeType || '').toLowerCase())
+  const known = EXTENSIONS.get(String(mimeType || '').split(';')[0].trim().toLowerCase())
   if (known) return known
   const extension = extname(safeName(fileName)).toLowerCase()
   return /^\.[a-z0-9]{1,8}$/.test(extension) ? extension : '.bin'
@@ -172,7 +173,7 @@ function mediaUrl(account, id) {
   return '/aharane/api/chats/' + account + '/media/' + encodeURIComponent(id)
 }
 
-export function createChatStore({ dataDir, logger = console } = {}) {
+export function createChatStore({ dataDir, logger = console, onChange = () => {} } = {}) {
   if (!dataDir) throw new TypeError('Chat store requires a persistent data directory.')
   const root = join(dataDir, 'chats')
   const mediaRoot = join(dataDir, 'chat-media')
@@ -181,6 +182,43 @@ export function createChatStore({ dataDir, logger = console } = {}) {
   const deletedFiles = Object.fromEntries(['private', 'public'].map(id => [id, join(root, id + '.deleted.jsonl')]))
   const sendKeyFiles = Object.fromEntries(['private', 'public'].map(id => [id, join(root, id + '.send-keys.json')]))
   const queues = new Map()
+  const mediaDownloads = new Map()
+  const metadata = new Map()
+  const metadataFile = join(root, 'group-subjects.json')
+  let metadataReady, metadataVersion
+  let metadataTail = Promise.resolve()
+  const changed = data => { try { onChange({ ...data, publishedAt: Date.now() }) } catch {} }
+  async function loadMetadata() {
+    const info=await stat(metadataFile).catch(error=>{if(error.code==='ENOENT')return null;throw error})
+    const version=info?info.mtimeMs+':'+info.size:'missing'
+    if(version!==metadataVersion){metadataVersion=version;metadataReady=null}
+    if (!metadataReady) metadataReady = readFile(metadataFile, 'utf8').then(JSON.parse).then(rows => {
+      metadata.clear()
+      for (const [key, value] of Object.entries(rows)) if (value && typeof value.subject === 'string') metadata.set(key, value)
+    }).catch(error => { if (error.code !== 'ENOENT') throw error })
+    return metadataReady
+  }
+  async function updateGroupMetadata(id, updates) {
+    const account = accountId(id)
+    await ensureReady(account); await loadMetadata()
+    const changedJids=[]
+    for (const value of updates || []) {
+      const jid = safeJid(value.id || value.jid)
+      if (!jid.endsWith('@g.us') || typeof value.subject !== 'string' || !value.subject.trim()) continue
+      const key = account + '|' + jid, subject = value.subject.trim().slice(0, 256)
+      if (metadata.get(key)?.subject === subject) continue
+      metadata.set(key, { subject, updatedAt: Date.now() })
+      changedJids.push(jid)
+    }
+    metadataTail = metadataTail.catch(() => {}).then(async () => {
+      const temp = metadataFile + '.' + randomUUID() + '.tmp'
+      await writeFile(temp, JSON.stringify(Object.fromEntries(metadata)), { mode: 0o600 })
+      await rename(temp, metadataFile)
+    })
+    await metadataTail
+    for(const jid of changedJids)changed({accountId:account,jid,metadata:true})
+  }
+
   const ready = new Set()
   const initializing = new Map()
   const knownMessageKeys = new Map([...ACCOUNTS].map(id => [id, new Set()]))
@@ -435,7 +473,7 @@ export function createChatStore({ dataDir, logger = console } = {}) {
   }
 
   async function persist(id, record) {
-    const account = accountId(id)
+    const account = accountId(id), persistStartedAt=Date.now()
     await ensureReady(account)
     return enqueue(account, async () => {
       const key = record.jid + '|' + record.id
@@ -453,6 +491,10 @@ export function createChatStore({ dataDir, logger = console } = {}) {
             ...previous,
             ...record,
             status: record.status || previous.status || '',
+            origin: record.origin || previous.origin || '',
+            receivedAt: previous.receivedAt || record.receivedAt,
+            commandInvocation: previous.commandInvocation || record.commandInvocation,
+            commandOutcome: previous.commandOutcome || '',
             reactions: Array.isArray(previous.reactions) ? previous.reactions : [],
             pollOptions: Array.isArray(record.pollOptions) && record.pollOptions.length
               ? record.pollOptions : (Array.isArray(previous.pollOptions) ? previous.pollOptions : []),
@@ -482,13 +524,14 @@ export function createChatStore({ dataDir, logger = console } = {}) {
       }
       await appendFile(files[account], JSON.stringify(record) + String.fromCharCode(10), { encoding: 'utf8', mode: 0o600 })
       await chmod(files[account], 0o600)
+      changed({ accountId: account, jid: record.jid, messageId: record.id, receivedAt: record.receivedAt, processingStartedAt: record.processingStartedAt, persistStartedAt, persistedAt: Date.now(), persistDurationMs: Date.now()-persistStartedAt })
       known.add(key)
       if (known.size > MAX_KNOWN_MESSAGE_KEYS) known.delete(known.values().next().value)
       return record
     })
   }
 
-  async function recordMessage({ sessionId, message, socket, systemText = '' } = {}) {
+  async function recordMessage({ sessionId, message, socket, systemText = '', origin = '', receivedAt = Date.now() } = {}) {
     const account = accountId(sessionId)
     const key = message?.key || {}
     const jid = safeJid(key.remoteJid)
@@ -517,7 +560,8 @@ export function createChatStore({ dataDir, logger = console } = {}) {
     const record = {
       id, jid, fromMe, directionKnown, participant: String(key.participant || ''),
       pushName: String(message.pushName || '').slice(0, 120),
-      system: isSystem,
+      commandInvocation: false,
+      system: isSystem, receivedAt, processingStartedAt: Date.now(), origin: ['owner','bot'].includes(origin) ? origin : '',
       timestamp: ts, type: extracted.type, text: extracted.text,
       mimeType: extracted.mimeType, fileName: extracted.fileName ? safeName(extracted.fileName) : '',
       size: extracted.size, duration: extracted.duration || 0, ptt: extracted.ptt === true,
@@ -537,8 +581,22 @@ export function createChatStore({ dataDir, logger = console } = {}) {
       record.mediaUnavailable = 'This older or unsupported media message cannot be downloaded on demand.'
     }
 
-    await persist(account, record)
-    return record
+    return persist(account, record)
+  }
+
+  async function recordHistoryMessages({sessionId,messages,receivedAt=Date.now()}={}) {
+    const account=accountId(sessionId)
+    // Snapshot the complete persisted identity set once per historical batch.
+    // Old history must neither duplicate nor downgrade a newer live record.
+    const known=new Set((await readRows(account)).map(row=>row.jid+'|'+row.id))
+    let added=0
+    for(const message of Array.isArray(messages)?messages:[]){
+      const jid=safeJid(message?.key?.remoteJid),id=String(message?.key?.id||''),key=jid+'|'+id
+      if(!jid||!id||!message.message||known.has(key))continue
+      const row=await recordMessage({sessionId:account,message,receivedAt})
+      if(row){known.add(key);added++}
+    }
+    return {added}
   }
 
   async function listChats(id, { limit = 200, query = '' } = {}) {
@@ -547,13 +605,14 @@ export function createChatStore({ dataDir, logger = console } = {}) {
       readRows(account),
       readFile(readMarkers[account], 'utf8').then(JSON.parse).catch(() => ({})),
     ])
+    await loadMetadata()
     const lastByJid = new Map()
     const nameByJid = new Map()
     const unread = new Map()
     for (const row of rows) {
       const old = lastByJid.get(row.jid)
       if (!old || row.timestamp >= old.timestamp) lastByJid.set(row.jid, row)
-      if (row.pushName && (!nameByJid.has(row.jid) || row.timestamp >= nameByJid.get(row.jid).timestamp)) nameByJid.set(row.jid, { name: row.pushName, timestamp: row.timestamp })
+      if (!row.jid.endsWith('@g.us') && !row.fromMe && row.pushName && (!nameByJid.has(row.jid) || row.timestamp >= nameByJid.get(row.jid).timestamp)) nameByJid.set(row.jid, { name: row.pushName, timestamp: row.timestamp })
       if (!row.fromMe && row.timestamp > Number(markersRaw[row.jid] || 0)) {
         unread.set(row.jid, (unread.get(row.jid) || 0) + 1)
       }
@@ -561,12 +620,14 @@ export function createChatStore({ dataDir, logger = console } = {}) {
     const term = String(query || '').trim().toLowerCase()
     return [...lastByJid.values()]
       .filter(row => !term || row.jid.toLowerCase().includes(term) ||
-        row.pushName.toLowerCase().includes(term) || row.text.toLowerCase().includes(term))
+        (metadata.get(account + '|' + row.jid)?.subject || '').toLowerCase().includes(term) || row.pushName.toLowerCase().includes(term) || row.text.toLowerCase().includes(term))
       .sort((a, b) => b.timestamp - a.timestamp)
       .slice(0, Math.max(1, Math.min(500, Number(limit) || 200)))
       .map(row => ({
         jid: row.jid,
-        name: nameByJid.get(row.jid)?.name || row.jid.replace(/@.*$/, ''),
+        name: row.jid.endsWith('@g.us') ? metadata.get(account + '|' + row.jid)?.subject || 'WhatsApp group' : nameByJid.get(row.jid)?.name || row.jid.replace(/@.*$/, ''),
+        subjectKnown: !row.jid.endsWith('@g.us') || metadata.has(account + '|' + row.jid),
+        lastParticipant: row.jid.endsWith('@g.us') && !row.fromMe ? row.pushName || row.participant : '',
         group: row.jid.endsWith('@g.us'),
         lastMessage: row.viewOnce ? 'View once · ' + (row.type === 'video' ? 'Video' : 'Photo') : row.text || (row.type === 'unsupported' ? 'Message' : 'Attachment · ' + row.type),
         lastMessageType: row.type, timestamp: row.timestamp,
@@ -687,52 +748,45 @@ export function createChatStore({ dataDir, logger = console } = {}) {
     if (!jid || !/^[A-Za-z0-9_-]{1,256}$/.test(key) || typeof downloadMedia !== 'function') {
       throw Object.assign(new Error('Invalid media request.'), { status: 400 })
     }
-    return enqueue(account, async () => {
-      const rows = await readRows(account), row = rows.find(item => item.jid === jid && item.id === key)
+    const identity = account + '|' + jid + '|' + key
+    if (mediaDownloads.has(identity)) return mediaDownloads.get(identity)
+    const task = (async () => {
+      const row = (await readRows(account)).find(item => item.jid === jid && item.id === key)
       if (!row || !MEDIA_TYPES.has(row.type) || row.viewOnceViewed) return null
       if (row.mediaFile && /^[a-f0-9]{64}\.[a-z0-9]{1,8}$/.test(row.mediaFile)) {
-        const cachedPath = join(mediaRoot, account, row.mediaFile)
-        const cachedInfo = await stat(cachedPath).catch(() => null)
-        if (cachedInfo?.isFile() && cachedInfo.size <= MAX_MEDIA_BYTES) {
-          return { id: row.id, mediaUrl: row.viewOnce ? '' : row.mediaUrl || mediaUrl(account, key), viewOnce: row.viewOnce === true }
-        }
-        row.mediaFile = ''
-        row.mediaUrl = ''
+        const info = await stat(join(mediaRoot, account, row.mediaFile)).catch(() => null)
+        if (info?.isFile() && info.size <= MAX_MEDIA_BYTES) return { id: key, mediaUrl: row.mediaUrl || mediaUrl(account, key), viewOnce: row.viewOnce === true }
       }
-      if (!row.sourceMessage) return null
-      if (row.size > MAX_MEDIA_BYTES) return null
+      if (!row.sourceMessage || row.size > MAX_MEDIA_BYTES) return null
       let source
       try { source = reviveMessage(JSON.parse(row.sourceMessage)) } catch { return null }
+      let buffer
       try {
         const data = await downloadMedia(source, socket)
-        const buffer = Buffer.isBuffer(data) ? data : Buffer.from(data || [])
-        if (!buffer.length || buffer.length > MAX_MEDIA_BYTES) {
-          row.mediaUnavailable = 'Media exceeded the supported size limit.'
-          row.sourceMessage = ''
-          await rewriteRows(account, rows)
-          return null
-        }
-        const digest = createHash('sha256').update(account + ':' + key).digest('hex')
-        const extension = mediaExtension(row.mimeType, row.fileName)
-        const storedName = digest + extension
-        const full = join(mediaRoot, account, storedName)
-        const temp = full + '.' + randomUUID() + '.tmp'
-        await writeFile(temp, buffer, { flag: 'wx', mode: 0o600 })
-        await rename(temp, full)
-        row.mediaFile = storedName; row.size = buffer.length
-        row.mediaUrl = row.viewOnce ? '' : mediaUrl(account, key)
-        row.sourceMessage = ''
-        if (!row.fileName) row.fileName = 'WhatsApp ' + row.type + extension
-        await rewriteRows(account, rows)
-        return { id: row.id, mediaUrl: row.mediaUrl, viewOnce: row.viewOnce === true }
-      } catch (error) {
-        logger.warn?.({ event: 'chat-media.download-failed', accountId: account, messageId: key, error: String(error?.message || error).slice(0, 160) })
-        row.mediaUnavailable = 'WhatsApp media is no longer available to download.'
-        row.sourceMessage = ''
-        await rewriteRows(account, rows)
-        throw Object.assign(new Error(row.mediaUnavailable), { status: 410 })
+        buffer = Buffer.isBuffer(data) ? data : Buffer.from(data || [])
+      } catch {
+        // A transport/reupload failure is retryable. Retain encrypted source metadata.
+        logger.warn?.({ event: 'chat-media.download-failed', accountId: account, messageId: key })
+        throw Object.assign(new Error('Attachment could not be retrieved. Check this account’s connection and retry.'), { status: 502 })
       }
-    })
+      if (!buffer.length || buffer.length > MAX_MEDIA_BYTES) throw Object.assign(new Error('Attachment is empty or exceeds the 24 MB limit.'), { status: 413 })
+      return enqueue(account, async () => {
+        const rows = await readRows(account), latest = rows.find(item => item.jid === jid && item.id === key)
+        if (!latest || latest.viewOnceViewed) return null
+        const extension = mediaExtension(latest.mimeType, latest.fileName)
+        const storedName = createHash('sha256').update(account + ':' + key).digest('hex') + extension
+        const full = join(mediaRoot, account, storedName), temp = full + '.' + randomUUID() + '.tmp'
+        await writeFile(temp, buffer, { flag: 'wx', mode: 0o600 }); await rename(temp, full)
+        latest.mediaFile = storedName; latest.size = buffer.length
+        latest.mediaUrl = latest.viewOnce ? '' : mediaUrl(account, key)
+        latest.mediaUnavailable = ''; latest.sourceMessage = ''
+        if (!latest.fileName) latest.fileName = 'WhatsApp ' + latest.type + extension
+        await rewriteRows(account, rows)
+        return { id: key, mediaUrl: latest.mediaUrl, viewOnce: latest.viewOnce === true }
+      })
+    })().finally(() => mediaDownloads.delete(identity))
+    mediaDownloads.set(identity, task)
+    return task
   }
 
   async function applyPollVote(id, jidValue, pollMessageId, actorKey, selectedOptionHashes) {
@@ -1017,6 +1071,7 @@ export function createChatStore({ dataDir, logger = console } = {}) {
       await writeFile(temporary, content, { encoding: 'utf8', mode: 0o600, flag: 'wx' })
       await rename(temporary, files[account])
       await chmod(files[account], 0o600)
+      changed({ accountId: account, invalidated: true })
     } finally {
       await unlink(temporary).catch(() => {})
     }
@@ -1083,13 +1138,12 @@ export function createChatStore({ dataDir, logger = console } = {}) {
       : String(mimeType || '').startsWith('video/') ? 'video'
       : String(mimeType || '').startsWith('audio/') ? 'audio' : 'document'
     const record = {
-      id, jid, fromMe: true, participant: '', pushName: 'You', timestamp: Date.now(),
+      id, jid, fromMe: true, origin: 'owner', participant: '', pushName: 'You', timestamp: Date.now(),
       type, text: String(text || '').slice(0, MAX_TEXT), mimeType: String(mimeType || ''),
       fileName: safeName(fileName), size: buffer.length, duration: Math.max(0, Number(duration) || 0), mediaFile: storedName,
       mediaUrl: mediaUrl(account, id), status: 'sent', ptt: ptt === true, reactions: [],
     }
-    await persist(account, record)
-    return record
+    return persist(account, record)
   }
 
   async function metrics() {
@@ -1140,6 +1194,23 @@ export function createChatStore({ dataDir, logger = console } = {}) {
     }
   }
 
+  async function analytics(options) {
+    const records = []
+    for (const id of ACCOUNTS) for (const row of await readRows(id)) records.push({ ...row, accountId: id })
+    return aggregateMessageActivity(records, options)
+  }
+  async function setCommandOutcome(id, jid, messageId, outcome) {
+    const account = accountId(id)
+    if (!['pending','succeeded','failed'].includes(outcome)) throw new TypeError('Invalid command outcome.')
+    return enqueue(account, async () => {
+      const rows = await readRows(account), row = rows.find(item => item.jid === jid && item.id === messageId)
+      if (!row) return false
+      row.commandInvocation = true; row.commandOutcome = outcome
+      await rewriteRows(account, rows)
+      return true
+    })
+  }
+
   async function mediaUsage() {
     await init()
     let total = 0, count = 0
@@ -1160,5 +1231,5 @@ export function createChatStore({ dataDir, logger = console } = {}) {
     return { bytes: total, files: count }
   }
 
-  return { init, recordMessage, recordOutgoingMedia, listChats, getMessages, searchMessages, getMessage, downloadMessageMedia, applyReaction, applyPollVote, updateMessageStatus, markMessageDeletedRemotely, markMessageDeletedByOther, markConversationIncomingMessagesDeletedRemotely, listRemoteDeletedMessages, setStarred, listStarredMessages, getMediaGallery, exportConversation, markUnread, deleteMessage, deleteConversationMessages, listDeletedMessageIds, beginIdempotentSend, beginIdempotentMediaSend, completeIdempotentSend, getIdempotentSend, hasConversation, getMedia, getViewOnceInfo, consumeViewOnceMedia, markRead, mediaUsage, metrics }
+  return { init, recordHistoryMessages, analytics, setCommandOutcome, updateGroupMetadata, recordMessage, recordOutgoingMedia, listChats, getMessages, searchMessages, getMessage, downloadMessageMedia, applyReaction, applyPollVote, updateMessageStatus, markMessageDeletedRemotely, markMessageDeletedByOther, markConversationIncomingMessagesDeletedRemotely, listRemoteDeletedMessages, setStarred, listStarredMessages, getMediaGallery, exportConversation, markUnread, deleteMessage, deleteConversationMessages, listDeletedMessageIds, beginIdempotentSend, beginIdempotentMediaSend, completeIdempotentSend, getIdempotentSend, hasConversation, getMedia, getViewOnceInfo, consumeViewOnceMedia, markRead, mediaUsage, metrics }
 }

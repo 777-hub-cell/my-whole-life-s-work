@@ -1,9 +1,9 @@
-# Aharane Local Studio
+# Aharane Control Centre
 
-The complete Aharane Control Centre as an installable Android-first PWA, built with editable HTML, CSS and JavaScript.
+Buildless HTML, CSS and JavaScript. Serve from the existing same-origin `/aharane/studio/` nginx mount; API and WebSocket remain `/aharane/api/*` and `/aharane/ws`.
 
-On the existing HTTPS host, open `/aharane/studio/`. Nginx forwards this isolated prefix to Aharane and strips it before the request reaches the service. The browser uses same-origin `/aharane/api/*` and `/aharane/ws`; no Vercel function, ngrok tunnel, relay, or second web server is required. Aharane remains bound to `127.0.0.1:8790`; never expose port 8790 directly. See [../infra/DIRECT-HTTPS.md](../infra/DIRECT-HTTPS.md).
+`styles.css` retains the existing tokens and full workspace styles. `design.css` provides the refined theme, layout and local font declarations. `product-core.js` supplies identity, message merging/keyed DOM updates and reconnect coordination; `product-ui.js` handles charts, modal keyboard behavior and PWA update feedback. The production bridge connects the existing UI to actual backend endpoints and encrypted local caches. `web-workspace.js` retains the real command graph and Engine library.
 
-On Android Chrome, open the HTTPS URL and install it or use Add to Home screen. The service worker caches the app shell; local workspace and source editing work offline after first load. Remote bot controls require internet and sign-in.
+Libraries and WOFF2 fonts are under `vendor/` and `fonts/`; no runtime CDN requests are needed. Keep added editable paths in `APP_SOURCE_PATHS` and the worker's override map, and all shell assets in `APP_SHELL`. Worker/recovery files are intentionally not editable through local overrides. WOFF2 and PNG files are downloadable source assets, not text-editor documents.
 
-Choose **Edit this app** in Local Studio to edit its own `index.html`, `styles.css`, `app.js` and manifest. Drafts stay in an IndexedDB store on this phone; Apply reloads the app using those local source overrides. Export a source backup first. These edits affect this phone only. Use `/aharane/studio/recover.html` to clear broken overrides without deleting project files.
+New workers wait for user activation. Device source edits stay on that device. `/aharane/studio/recover.html` clears those edits without removing chat or project data. See the root README and `docs/` for setup, tests, limits and evidence.

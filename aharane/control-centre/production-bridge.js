@@ -2454,7 +2454,7 @@ function installBridgeP(){
   // The native app always launches pairing from Home's Private/Public account rows.
   // Keep the same navigation contract on web, regardless of the current tab.
   if(P.qrTimer){clearInterval(P.qrTimer);P.qrTimer=null}
-  S.pin=null;S.qrRequested=false;S.tab='home';S.sub='pair';S.pi=i;
+  S.pin=null;S.qrRequested=false;S.pm='pin';qrSeenP='';S.tab='home';S.sub='pair';S.pi=i;
   try{await refreshRuntimeP()}catch(error){notifyP('Could not refresh account status: '+error.message)}
   openPairBaseP(i);
  };

@@ -283,12 +283,17 @@ test('Web Chat supports persistent chat preferences, per-conversation search, qu
 })
 
 
-test('rate limits use only the trusted loopback reverse proxy and command cooldown is command-only', async () => {
+test('rate limits use only the trusted loopback proxy and isolate each sender command', async () => {
  const source=await read('../src/index.js')
+ const cooldown=await read('../src/command-cooldown.js')
  assert.ok(source.includes("app.set('trust proxy', 'loopback')"))
  const handler=source.slice(source.indexOf('async function handleMessages'),source.indexOf("publicCommandRegistry = await loadCommandRegistry"))
- assert.ok(handler.indexOf('parseCommand(text, prefix)')<handler.indexOf('allowCommand(sessionId +'))
+ const parsed=handler.indexOf('parseCommand(messageText, prefix)')
+ const limited=handler.indexOf('allowCommand(sessionId, commandIdentity, parsedCommand.name)')
+ assert.ok(parsed>=0&&limited>parsed, 'Command text must be parsed before its sender-and-command cooldown is checked.')
  assert.ok(handler.includes('!registry?.commands?.has(parsedCommand.name)'))
+ assert.ok(handler.includes('senderNumberFromJid(senderJid) || senderJid || remoteJid'), 'LID-only senders must get a stable isolated cooldown identity.')
+ assert.ok(cooldown.includes('JSON.stringify([account, identity, command])'), 'Different commands from one sender must not share a cooldown bucket.')
 })
 
 test('legacy public pairing cannot override the configured Public bot number', async () => {

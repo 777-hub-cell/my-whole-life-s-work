@@ -35,7 +35,7 @@ test('new commands are registered in media, info and ai categories with usage me
   }
 })
 
-test('services only reach fixed HTTPS hosts and never follow redirects', async () => {
+test('services only reach fixed HTTPS hosts and reject redirects that carry no usable location', async () => {
   const services = createCommandServices({ fetchImpl: async () => json({}) })
   for (const url of ['http://api.qrserver.com/x', 'https://evil.example/x', 'https://api.qrserver.com:8443/x', 'https://user:pw@api.qrserver.com/x', 'https://127.0.0.1/x', 'not a url']) {
     await assert.rejects(services.fetchJson(url), { name: 'ServiceError' }, url)
@@ -43,6 +43,28 @@ test('services only reach fixed HTTPS hosts and never follow redirects', async (
   assert.ok(COMMAND_API_HOSTS.every(host => !host.includes('/') && host === host.toLowerCase()))
   const redirecting = createCommandServices({ fetchImpl: async () => ({ ok: false, status: 302, headers: { get: () => null } }) })
   await assert.rejects(redirecting.fetchJson('https://api.qrserver.com/x'), /redirected/)
+})
+
+test('services follow at most two redirects and only to allowed HTTPS hosts', async () => {
+  const redirect = location => ({ ok: false, status: 302, headers: { get: name => name === 'location' ? location : null } })
+  const seen = []
+  const follows = createCommandServices({ fetchImpl: async url => {
+    seen.push(url)
+    return url.endsWith('/lagos') ? redirect('/api/rest_v1/page/summary/Lagos') : json({ title: 'Lagos' })
+  } })
+  assert.deepEqual(await follows.fetchJson('https://en.wikipedia.org/api/rest_v1/page/summary/lagos'), { title: 'Lagos' })
+  assert.deepEqual(seen, ['https://en.wikipedia.org/api/rest_v1/page/summary/lagos', 'https://en.wikipedia.org/api/rest_v1/page/summary/Lagos'])
+
+  for (const target of ['https://evil.example/x', 'http://en.wikipedia.org/x', 'https://127.0.0.1/x', 'https://user:pw@en.wikipedia.org/x', 'https://en.wikipedia.org:8443/x']) {
+    const bad = createCommandServices({ fetchImpl: async () => redirect(target) })
+    await assert.rejects(bad.fetchJson('https://en.wikipedia.org/x'), /redirected/, target)
+  }
+  let calls = 0
+  const loop = createCommandServices({ fetchImpl: async () => { calls += 1; return redirect('/again') } })
+  await assert.rejects(loop.fetchJson('https://en.wikipedia.org/x'), /redirected/)
+  assert.equal(calls, 3)
+  const noLocation = createCommandServices({ fetchImpl: async () => redirect(null) })
+  await assert.rejects(noLocation.fetchJson('https://en.wikipedia.org/x'), /redirected/)
 })
 
 test('services enforce size limits, image validity, timeouts and unreachable hosts', async () => {

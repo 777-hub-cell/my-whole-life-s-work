@@ -162,6 +162,21 @@ fun AharaneApp(
     var localChatStorageError by remember { mutableStateOf("") }
     var syncingAllChats by remember { mutableStateOf(false) }
     var mediaOutboxRevision by remember { mutableIntStateOf(0) }
+    // A network failure leaves messages queued. This tick re-runs the outbox flush after a pause so they
+    // retry on their own even when nothing else changes (connection state and chat list can stay the same).
+    var outboxRetryTick by remember { mutableIntStateOf(0) }
+    val outboxRetryScheduled = remember { java.util.concurrent.atomic.AtomicBoolean(false) }
+    fun scheduleOutboxRetry() {
+        if (!outboxRetryScheduled.compareAndSet(false, true)) return
+        connectionScope.launch {
+            try {
+                delay(15_000)
+            } finally {
+                outboxRetryScheduled.set(false)
+            }
+            outboxRetryTick += 1
+        }
+    }
 
     LaunchedEffect(context) {
         try {
@@ -583,6 +598,7 @@ fun AharaneApp(
                     conversation.key, clientMessageId, "PENDING",
                     "Waiting for a connection. This message will send automatically."
                 )
+                scheduleOutboxRetry()
                 if (activeConversation?.key == conversation.key) {
                     publishMessages(conversation.key, local.messages(conversation.key))
                 }
@@ -661,6 +677,7 @@ fun AharaneApp(
                     conversation.key, clientMessageId, "PENDING",
                     "Waiting for a connection. This attachment will send automatically."
                 )
+                scheduleOutboxRetry()
                 if (activeConversation?.key == conversation.key) publishMessages(conversation.key, local.messages(conversation.key))
                 return
             }
@@ -1729,7 +1746,7 @@ fun AharaneApp(
         ChatAccount.PUBLIC -> runtime?.publicAccount
     }
 
-    LaunchedEffect(connected, selectedAccount, currentAccountState?.connected, localChatRepository, chatsByAccount[selectedAccount], mediaOutboxRevision) {
+    LaunchedEffect(connected, selectedAccount, currentAccountState?.connected, localChatRepository, chatsByAccount[selectedAccount], mediaOutboxRevision, outboxRetryTick) {
         if (!connected || currentAccountState?.connected != true) return@LaunchedEffect
         val local = localChatRepository ?: return@LaunchedEffect
         val conversations = chatsByAccount[selectedAccount].orEmpty()

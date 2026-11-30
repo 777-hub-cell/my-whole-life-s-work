@@ -186,3 +186,23 @@ test('structured configuration is bounded in depth and size and never becomes "[
   assert.ok(config.big.length <= 50)
   assert.ok(!JSON.stringify(config).includes('[object Object]'))
 })
+
+test('built-in nodes never store records, so executors only ever see plain values', () => {
+  const config = normalizeWorkflow({ nodes: [
+    { id: 'a', type: 'message.sendText', config: { text: { nested: 'x' }, other: [{ a: 1 }, 'kept', 3], plain: 'ok' } },
+    { id: 'b', type: 'trigger.command', config: { command: 'hi', aliases: { not: 'a list' } } },
+    { id: 'c', type: 'trigger.command', config: { command: 'hi', aliases: [{ a: 1 }, 'x', 'y'] } },
+  ] }).nodes
+  assert.equal(Object.hasOwn(config[0].config, 'text'), false)
+  assert.deepEqual(config[0].config.other, ['kept', '3'])
+  assert.equal(config[0].config.plain, 'ok')
+  assert.equal(Object.hasOwn(config[1].config, 'aliases'), false)
+  assert.deepEqual(config[2].config.aliases, ['x', 'y'])
+  assert.ok(!JSON.stringify(config).includes('[object Object]'))
+})
+
+test('unknown and future node types still keep structured configuration', () => {
+  const [node] = normalizeWorkflow({ nodes: [{ id: 'z', type: 'future.node', config: { record: { a: [1, 2] }, rows: [{ n: 1 }] } }] }).nodes
+  assert.deepEqual(node.config.record, { a: [1, 2] })
+  assert.deepEqual(node.config.rows, [{ n: 1 }])
+})

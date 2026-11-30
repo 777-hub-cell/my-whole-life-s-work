@@ -282,7 +282,12 @@ function cleanStructured(value, depth, budget) {
   return undefined
 }
 
-function cleanConfig(config) {
+let builtinNodeTypes
+const isBuiltinNodeType = type => (builtinNodeTypes ??= new Set(VISUAL_NODE_LIBRARY.flatMap(group => group.nodes.map(node => node.type)))).has(type)
+
+// Built-in nodes read plain strings, numbers, booleans and lists of those, so records are never stored for
+// them. Unknown, future, custom and Engine nodes keep structured values so a saved workflow is not damaged.
+function cleanConfig(config, { structured = true } = {}) {
   if (!config || typeof config !== 'object' || Array.isArray(config)) return {}
   const result = {}
   const budget = { left: MAX_CONFIG_VALUES }
@@ -292,11 +297,11 @@ function cleanConfig(config) {
     else if (typeof value === 'number' && Number.isFinite(value)) result[key] = value
     else if (typeof value === 'boolean') result[key] = value
     else if (Array.isArray(value)) {
-      // Lists of plain values keep their established shape; lists that contain records are kept as records.
-      result[key] = value.some(item => item !== null && typeof item === 'object')
-        ? cleanStructured(value, 1, budget)
-        : value.slice(0, 20).map(item => textValue(item, 64))
-    } else if (value !== null && typeof value === 'object') {
+      // Lists of plain values keep their established shape. Lists that contain records are kept as records
+      // only for nodes that may hold structured values; built-in nodes drop the records instead.
+      if (structured && value.some(item => item !== null && typeof item === 'object')) result[key] = cleanStructured(value, 1, budget)
+      else result[key] = value.filter(item => item === null || typeof item !== 'object').slice(0, 20).map(item => textValue(item, 64))
+    } else if (structured && value !== null && typeof value === 'object') {
       result[key] = cleanStructured(value, 1, budget)
     }
   }
@@ -320,7 +325,7 @@ export function normalizeWorkflow(input = {}) {
     type: textValue(node?.type, 80),
     x: Number.isFinite(Number(node?.x)) ? Math.max(-10000, Math.min(10000, Number(node.x))) : 32,
     y: Number.isFinite(Number(node?.y)) ? Math.max(-10000, Math.min(10000, Number(node.y))) : 32,
-    config: cleanConfig(node?.config),
+    config: cleanConfig(node?.config, { structured: !isBuiltinNodeType(textValue(node?.type, 80)) }),
   })) : []
   const edges = Array.isArray(input.edges) ? input.edges.slice(0, MAX_EDGES + 1).map(edge => ({
     id: textValue(edge?.id, 80) || randomUUID(),

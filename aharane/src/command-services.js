@@ -2,8 +2,8 @@
  * Capabilities handed to public commands through their context.
  *
  * Commands never receive the raw socket-fetch or an unrestricted fetch. Outbound
- * requests are limited to a fixed list of HTTPS API hosts, follow no redirects,
- * time out, and are size-capped. A command cannot make the server contact an
+ * requests are limited to a fixed list of HTTPS API hosts, follow at most two
+ * redirects (every hop is re-checked against the same list), time out, and are size-capped. A command cannot make the server contact an
  * address a chat user typed, so this cannot be used for SSRF.
  */
 export const COMMAND_API_HOSTS = Object.freeze([
@@ -24,6 +24,7 @@ export class ServiceError extends Error {
 }
 
 const TIMEOUT_MS = 8000
+const MAX_REDIRECTS = 2
 const MAX_JSON_BYTES = 512 * 1024
 const MAX_IMAGE_BYTES = 3 * 1024 * 1024
 
@@ -68,19 +69,30 @@ export function createCommandServices({
   }
 
   async function read(url, accept, maxBytes) {
-    const parsed = checked(url)
+    let parsed = checked(url)
     if (typeof fetchImpl !== 'function') throw new ServiceError('Network access is unavailable on this server.')
     let response
-    try {
-      response = await fetchImpl(parsed.href, {
-        redirect: 'manual',
-        headers: { accept, 'user-agent': 'Aharane-WhatsApp-Bot' },
-        signal: AbortSignal.timeout(TIMEOUT_MS),
-      })
-    } catch (error) {
-      throw new ServiceError(['TimeoutError', 'AbortError'].includes(error?.name) ? 'The service took too long to respond.' : 'The service could not be reached.')
+    // Wikipedia and similar APIs redirect non-canonical titles (for example "lagos" to "Lagos").
+    // Redirects are followed by hand so each target is checked against the allowlist first.
+    for (let hop = 0; ; hop += 1) {
+      try {
+        response = await fetchImpl(parsed.href, {
+          redirect: 'manual',
+          headers: { accept, 'user-agent': 'Aharane-WhatsApp-Bot' },
+          signal: AbortSignal.timeout(TIMEOUT_MS),
+        })
+      } catch (error) {
+        throw new ServiceError(['TimeoutError', 'AbortError'].includes(error?.name) ? 'The service took too long to respond.' : 'The service could not be reached.')
+      }
+      if (!(response.status >= 300 && response.status < 400)) break
+      const location = response.headers?.get?.('location')
+      if (hop >= MAX_REDIRECTS || !location) throw new ServiceError('The service redirected, which is not permitted.')
+      try {
+        parsed = checked(new URL(location, parsed).href)
+      } catch {
+        throw new ServiceError('The service redirected somewhere that is not permitted.')
+      }
     }
-    if (response.status >= 300 && response.status < 400) throw new ServiceError('The service redirected, which is not permitted.')
     if (response.status === 404) return { notFound: true }
     if (!response.ok) throw new ServiceError('The service returned an error (' + response.status + ').')
     const declared = Number(response.headers?.get?.('content-length') || 0)

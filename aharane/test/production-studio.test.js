@@ -750,7 +750,7 @@ test('Builder hides internal Library hashes and draws connections in SVG viewBox
  assert.ok(wires.includes('svg.viewBox?.baseVal'))
  assert.ok(wires.includes('scaleX'))
  assert.ok(wires.includes('scaleY'))
- assert.ok(wires.includes("data-direction=\\"out\\""))
+ assert.ok(wires.includes('[data-direction="out"]'))
  assert.ok(app.includes('const showStatus=S.tab===\'home\'&&!S.sub'))
 })
 

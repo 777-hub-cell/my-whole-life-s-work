@@ -983,7 +983,7 @@ function mapMessageP(row){
  if(row.viewOnce){
   m.k='once';m.id=row.id;m.type=row.type;m.f=row.type==='video'?'View-once video':'View-once photo';
   m.viewed=row.viewOnceViewed===true;m.unavailable=row.mediaUnavailable||'';
- }else if(['image','sticker'].includes(row.type)){m.k='img';m.u=row.mediaUrl||'';m.f=row.fileName||'Image'}
+ }else if(row.type==='sticker'){m.k='sticker';m.u=row.mediaUrl||'';m.f='Sticker'}else if(row.type==='image'){m.k='img';m.u=row.mediaUrl||'';m.f=row.fileName||'Image'}
  else if(row.type==='video'){m.k='vid';m.u=row.mediaUrl||'';m.f=row.fileName||'Video'}
  else if(row.type==='audio'){m.k='vn';m.u=row.mediaUrl||'';m.f=row.fileName||'Audio'}
  else if(row.type==='document'){m.f=row.fileName||'Attachment';m.z=fsz(row.size||0);m.dl=row.mediaUrl||''}
@@ -999,7 +999,7 @@ function mapMessageBatchP(rows,chat){
   const id=message.quotedMessageId;if(!id)continue;
   const original=byId.get(id);
   const name=original?(original.d==='o'?'You':(original.s||chat?.n||'Contact')):'Original message';
-  const preview=original?(original.t||({img:'Photo',vid:'Video',vn:'Voice note'}[original.k]||('File · '+(original.f||'')))):(message.quotedMessageText||'Message');
+  const preview=original?(original.t||({img:'Photo',vid:'Video',vn:'Voice note',sticker:'Sticker'}[original.k]||('File · '+(original.f||'')))):(message.quotedMessageText||'Message');
   message.q={id,ref:original||{id},n:name,t:preview};
  }
  return mapped;
@@ -1171,7 +1171,15 @@ function renderChatSyncStateP(){
  let banner=Q('#chat-sync-state');
  if(bannerText){
   if(!banner){banner=document.createElement('div');banner.id='chat-sync-state';banner.className='chat-sync-state';Q('#msgs')?.parentElement?.insertBefore(banner,msgs)}
-  banner.textContent=bannerText;
+  if(state==='loading'&&!chat.m.length){
+   banner.classList.add('chat-loading-state');
+   banner.setAttribute('role','status');
+   banner.setAttribute('aria-live','polite');
+   banner.innerHTML='<span class="chat-loading-spinner" aria-hidden="true"></span><span class="chat-loading-copy"><strong>Loading conversation</strong><small>Getting your messages ready…</small></span><span class="chat-loading-skeleton" aria-hidden="true"><i></i><i></i><i></i></span>';
+  }else{
+   banner.classList.remove('chat-loading-state');
+   banner.textContent=bannerText;
+  }
  }else banner?.remove();
  const empty=state==='empty'&&chat.m.length===0;
  if(empty&&!msgs.querySelector('.chat-empty-state')){
@@ -1479,7 +1487,7 @@ async function messageActionP(action,index,emoji=''){
  if(action==='reply'){setReply(index);return}
  if(action==='select'){P.bulkMode=true;P.selectedMessageIds.add(message.id);drawMsgs();updateBulkBarP();return}
  if(action==='copy'){
-  const text=message.t||message.f||({img:'Photo',vid:'Video',vn:'Voice note'}[message.k]||'Attachment');
+  const text=message.t||message.f||({img:'Photo',vid:'Video',vn:'Voice note',sticker:'Sticker'}[message.k]||'Attachment');
   try{await navigator.clipboard.writeText(text);notifyP('Message copied')}catch{notifyP('Copy is not available in this browser')}
   return;
  }
@@ -1721,7 +1729,7 @@ function bindProductionP(){
  });
  const clear=Q('#lcl');if(clear)clear.onclick=clearActivityP;
  const starred=Q('#chat-starred');if(starred)starred.onclick=()=>openStarredMessagesP();
- const appearanceList=Q('#chat-appearance-list');if(appearanceList)appearanceList.onclick=()=>openChatAppearanceP();
+ const appearanceList=Q('#chat-appearance-list');if(appearanceList)appearanceList.remove();
  if(S.chat!==null){ensureChatToolsP();updateBulkBarP()}
  const source=Q('#open-app-source');if(source)source.onclick=()=>openAppSourceP('index.html');
  const localSource=Q('#offline-open-source');if(localSource)localSource.onclick=()=>openAppSourceP('index.html');
@@ -1799,12 +1807,24 @@ const CHAT_APPEARANCE_DEFAULTS_P = {
  showTimestamps:true,showPreviews:true,showAvatars:true,reduceMotion:false,largerText:false,customWallpaperMime:''
 };
 let appearanceDraftP=null;
+function chatBubbleTextColorP(value){
+ let hex=String(value||'').trim().replace(/^#/,'');
+ if(/^[0-9a-f]{3}$/i.test(hex))hex=hex.split('').map(char=>char+char).join('');
+ if(!/^[0-9a-f]{6}$/i.test(hex))return '#17221c';
+ const channels=[0,2,4].map(index=>parseInt(hex.slice(index,index+2),16)/255);
+ const linear=channels.map(channel=>channel<=.04045?channel/12.92:Math.pow((channel+.055)/1.055,2.4));
+ const luminance=.2126*linear[0]+.7152*linear[1]+.0722*linear[2];
+ return luminance>.43?'#17221c':'#f7fbf9';
+}
 function applyChatAppearanceP(value){
  const a={...CHAT_APPEARANCE_DEFAULTS_P,...(value||{})},root=document.documentElement,chat=Q('#chat'),msgs=Q('#msgs');
  P.chatAppearance=a;
- if(a.theme==='system')root.removeAttribute('data-theme');else root.setAttribute('data-theme',a.theme);
+ // App theme belongs to the main Appearance settings. Chat preferences must
+ // never override an explicit Light or Dark choice.
  root.style.setProperty('--chat-incoming',a.incomingBubble);
  root.style.setProperty('--chat-outgoing',a.outgoingBubble);
+ root.style.setProperty('--chat-incoming-text',chatBubbleTextColorP(a.incomingBubble));
+ root.style.setProperty('--chat-outgoing-text',chatBubbleTextColorP(a.outgoingBubble));
  root.style.setProperty('--chat-text-scale',(Number(a.textScale)||100)+'%');
  root.style.setProperty('--chat-bubble-radius',(Number(a.bubbleRadius)||18)+'px');
  root.style.setProperty('--chat-message-gap',a.messageSpacing==='compact'?'3px':a.messageSpacing==='spacious'?'11px':'6px');
@@ -1842,7 +1862,6 @@ function appearanceOptionsP(){
  const choices=(field,items)=>'<div class="appearance-choices">'+items.map(([value,label])=>'<button type="button" class="appearance-choice '+(a[field]===value?'on':'')+'" data-app-choice="'+field+'" data-value="'+value+'">'+label+'</button>').join('')+'</div>';
  const toggle=(field,label,description)=>'<label class="appearance-toggle"><span><b>'+label+'</b><small>'+description+'</small></span><input type="checkbox" data-app-input="'+field+'" '+(a[field]?'checked':'')+'></label>';
  sheet('<div class="appearance-sheet-body"><div class="appearance-head"><div><h3>Chat appearance</h3><p class="sub">Changes apply across Private and Public chat views.</p></div></div>'+
- '<h4>Theme</h4>'+choices('theme',[['system','System'],['light','Light'],['dark','Dark']])+
  '<h4>Chat wallpaper</h4>'+choices('wallpaper',[['default','Default'],['sage','Sage'],['sand','Sand'],['slate','Slate'],['lavender','Lavender'],['dots','Dots'],['grid','Grid'],['custom','Custom']])+
  '<div class="appearance-inline"><button class="btn sm" type="button" data-app-action="upload">Choose image</button><button class="btn sm" type="button" data-app-action="clear-wallpaper">Remove custom image</button><input type="file" id="appearance-upload" accept="image/jpeg,image/png,image/webp" hidden></div>'+
  '<h4>Message bubbles</h4><div class="appearance-colours"><label>Incoming <input type="color" data-app-input="incomingBubble" value="'+escP(a.incomingBubble)+'"></label><label>Outgoing <input type="color" data-app-input="outgoingBubble" value="'+escP(a.outgoingBubble)+'"></label></div>'+
@@ -1903,8 +1922,7 @@ function ensureChatToolsP(){
  const search=Q('#chat-search-toggle');
  const tools=[
   ['chat-info-action','Chat information','<circle cx="12" cy="12" r="9"/><path d="M12 11v5m0-8h.01"/>'],
-  ['chat-gallery-action','Shared media','<rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8.5" cy="9" r="1.5"/><path d="m21 15-5-5L5 20"/>'],
-  ['chat-appearance-action','Chat appearance','<path d="M12 3a9 9 0 100 18h1a2 2 0 001.5-3.3 1.5 1.5 0 011.1-2.5H17a4 4 0 004-4c0-4.5-4-8.2-9-8.2z"/><circle cx="7.5" cy="10" r="1"/><circle cx="12" cy="7" r="1"/><circle cx="16.5" cy="10" r="1"/>']
+  ['chat-gallery-action','Shared media','<rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8.5" cy="9" r="1.5"/><path d="m21 15-5-5L5 20"/>']
  ];
  for(const [id,label,path] of tools)if(!Q('#'+id)){
   const b=document.createElement('button');b.type='button';b.className='ib';b.id=id;b.setAttribute('aria-label',label);b.title=label;
@@ -1924,7 +1942,6 @@ function ensureChatToolsP(){
  }
  const info=Q('#chat-info-action');if(info)info.onclick=()=>openChatInfoP();
  const gallery=Q('#chat-gallery-action');if(gallery)gallery.onclick=()=>openChatGalleryP();
- const appearance=Q('#chat-appearance-action');if(appearance)appearance.onclick=()=>openChatAppearanceP();
  const messages=Q('#msgs');
  if(messages&&!messages.dataset.localHistoryBound){
   messages.dataset.localHistoryBound='1';
@@ -1942,8 +1959,8 @@ async function openChatInfoP(){
   (info.description?'<div class="chat-info-row"><span>Description</span><p>'+escP(info.description)+'</p></div>':'')+
   (info.createdAt?'<div class="chat-info-row"><span>Created</span><b>'+new Date(info.createdAt).toLocaleDateString()+'</b></div>':'')+
   (info.group?'<div class="chat-info-row"><span>Participants</span><b>'+Number(info.participantCount||0)+'</b></div><div class="chat-info-people">'+participants+'</div>':'')+
-  '<div class="btns"><button class="btn" type="button" onclick="closeSheet()">Close</button><span class="grow"></span><button class="btn p" type="button" data-info-action="appearance">Appearance</button></div></div>');
-  Q('#sheet')?.querySelectorAll('[data-info-action]').forEach(b=>b.onclick=()=>{const a=b.dataset.infoAction;closeSheet();if(a==='gallery')openChatGalleryP();else if(a==='export')openChatExportChoiceP();else openChatAppearanceP()});
+  '<div class="btns"><button class="btn" type="button" onclick="closeSheet()">Close</button><span class="grow"></span></div></div>');
+  Q('#sheet')?.querySelectorAll('[data-info-action]').forEach(b=>b.onclick=()=>{const a=b.dataset.infoAction;closeSheet();if(a==='gallery')openChatGalleryP();else if(a==='export')openChatExportChoiceP()});
  }catch(error){notifyP(error.message)}
 }
 async function openChatGalleryP(){

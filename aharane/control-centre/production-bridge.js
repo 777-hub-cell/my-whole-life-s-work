@@ -1120,12 +1120,13 @@ function outboxMessageP(item){
   if(mime==='image/webp')message.k='img';
   else if(mime.startsWith('image/'))message.k='img';
   else if(mime.startsWith('video/'))message.k='vid';
-  else if(mime.startsWith('audio/'))message.k='vn';
+  else if(mime.startsWith('audio/')){message.k='vn';message.ptt=item.isVoiceNote===true;message.dur=Math.max(0,Number(item.durationSeconds)||0)}
   if(item.blob instanceof Blob){
    const key=String(item.clientMessageId);
    let url=P.chatOutboxUrls.get(key);
    if(!url){url=URL.createObjectURL(item.blob);P.chatOutboxUrls.set(key,url)}
    message.u=url;message.b=item.blob;
+   if(!message.k)message.dl=url;
   }
  }
  if(message.quotedMessageId){

@@ -270,8 +270,9 @@
     const bytes = await packOutbox(item);
     const encrypted = await encryptBytes(scope, bytes, true);
     await put('records', {
-      id, scope, type: 'outbox-item', jid: String(item.jid || ''),
-      clientMessageId: item.clientMessageId, iv: encrypted.iv,
+      // JID and message contents stay in the AES-GCM payload. The indexed
+      // record reveals only the random client ID and a one-way account scope.
+      id, scope, type: 'outbox-item', iv: encrypted.iv,
       ciphertext: encrypted.ciphertext, sizeBytes: bytes.byteLength,
       updatedAt: Date.now(),
     });
@@ -283,10 +284,13 @@
     const scope = await resolveScope(account, ownerIdentity);
     if (!scope) return [];
     const records = (await getAll('records'))
-      .filter(row => row.scope === scope && row.type === 'outbox-item' && (!jid || row.jid === jid))
+      .filter(row => row.scope === scope && row.type === 'outbox-item')
       .sort((a, b) => (Number(a.updatedAt) || 0) - (Number(b.updatedAt) || 0));
     const items = [];
-    for (const record of records) items.push(await unpackOutbox(scope, record));
+    for (const record of records) {
+      const item = await unpackOutbox(scope, record);
+      if (!jid || item.jid === jid) items.push(item);
+    }
     return items;
   }
 
@@ -295,8 +299,9 @@
     if (!scope) return false;
     const id = scope + ':outbox:' + clientMessageId;
     const record = await get('records', id);
-    if (!record || record.scope !== scope || record.type !== 'outbox-item' || record.jid !== jid) return false;
+    if (!record || record.scope !== scope || record.type !== 'outbox-item') return false;
     const item = await unpackOutbox(scope, record);
+    if (item.jid !== jid) return false;
     Object.assign(item, patch || {});
     const bytes = await packOutbox(item);
     const encrypted = await encryptBytes(scope, bytes, false);

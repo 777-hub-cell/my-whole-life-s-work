@@ -749,6 +749,19 @@ test('web Chromium reference fixtures exercise incremental chat history sync', a
  assert.ok(capture.includes('hasOlder: false, hasNewer: false'))
 })
 
+test('Web outgoing chat queue keeps JIDs encrypted and renders pending attachments by media type', async () => {
+ const store=await read('../control-centre/chat-local-store.js')
+ const bridge=await read('../control-centre/production-bridge.js')
+ const save=store.slice(store.indexOf('async function enqueueOutbox'),store.indexOf('async function listOutbox'))
+ const list=store.slice(store.indexOf('async function listOutbox'),store.indexOf('async function updateOutbox'))
+ const pending=bridge.slice(bridge.indexOf('function outboxMessageP'),bridge.indexOf('async function applyOutboxToChatP'))
+ assert.ok(!save.includes("jid: String(item.jid"), 'JIDs must not be stored outside the encrypted outbox payload.')
+ assert.ok(list.includes('const item = await unpackOutbox(scope, record)'))
+ assert.ok(list.includes('if (!jid || item.jid === jid) items.push(item)'))
+ assert.ok(pending.includes("message.ptt=item.isVoiceNote===true"))
+ assert.ok(pending.includes("if(!message.k)message.dl=url"))
+})
+
 test('Web media outbox forwards the stable idempotency ID and caption through the authenticated proxy', async () => {
  const proxy=await read('../control-centre/api/aharane/[...path].js')
  const bridge=await read('../control-centre/production-bridge.js')

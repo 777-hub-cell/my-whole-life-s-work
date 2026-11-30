@@ -348,12 +348,14 @@ try {
   await delay(200);
   await shot("19-chat-conversation-desktop");
   await page.locator("#cb").click();
+  await page.setViewportSize({ width: 412, height: 915 });
   await activateNav("More");
   await page.locator("#view .row").filter({ hasText: "Chat appearance" }).click();
   await page.waitForSelector("#chat-appearance-page");
   if (await page.locator("#scrim.open").count()) throw new Error("Chat Appearance must be a page, not a bottom sheet.");
   await shot("27-chat-appearance-page-mobile");
   await page.locator("#chat-appearance-page [data-app-action='back']").click();
+  await page.setViewportSize({ width: 1440, height: 1000 });
   await activateNav("Chats");
   await page.locator(".chat-row-wrap .row").first().click();
   await page.waitForSelector("#chat.open #msgs .b", { timeout: 15000 });
@@ -371,6 +373,13 @@ try {
   await context.setOffline(true);
   await page.reload({ waitUntil: "domcontentloaded" });
   await page.waitForFunction(() => document.body.classList.contains("aharane-authenticated"), null, { timeout: 15000 });
+  await activateNav("Chats");
+  await page.waitForSelector(".chat-row-wrap", { timeout: 10000 });
+  await page.locator(".chat-row-wrap .row").first().click();
+  await page.waitForSelector("#chat.open #msgs .b", { timeout: 10000 });
+  await page.waitForFunction(() => document.querySelector("#msgs")?.innerText.includes("Did you get a chance to look at the latest update"));
+  await shot("28-offline-chat-cache-after-restart");
+  await page.locator("#cb").click();
   await activateNav("Files");
   await page.waitForSelector("[data-open-engine-library]", { timeout: 10000 });
   await page.locator("[data-open-engine-library]").click();

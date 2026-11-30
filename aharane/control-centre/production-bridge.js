@@ -765,7 +765,7 @@ function pairViewP(){
  const number=id==='private'?(P.owners.ownerNumber||P.owners.privateOwnerNumber):P.owners.publicBotNumber;
  const phone=String(number||'').replace(/\D/g,'');
  const isQr=S.pm==='qr';
- const active=Boolean(a.pairingInProgress||S.pin||S.qrRequested);
+ const active=Boolean(!a.pairingError&&!a.pairingSucceeded&&(a.pairingInProgress||S.pin||S.qrRequested));
  const statusKind=a.pairingError?'error':(a.pairingSucceeded||a.connected)?'connected':active?'waiting':'idle';
  const statusLabel=a.pairingSucceeded?'Connected':pairStatusLabelP(a);
  const steps=isQr
@@ -786,12 +786,12 @@ function pairViewP(){
  }else if(a.pairingSucceeded){
   methodPanel='<div class="wa-pair-success-panel"><span class="wa-pair-success-mark" aria-hidden="true">✓</span><strong>Connection complete</strong><p>Your '+accountLabel.toLowerCase()+' WhatsApp account is now linked to Aharane.</p></div>';
  }else if(isQr){
-  const qrContent=S.qrRequested
+  const qrContent=S.qrRequested&&!a.pairingError
    ?'<span class="wa-pair-spinner" aria-hidden="true"></span><span>Preparing your QR code…</span>'
    :'<span class="wa-pair-qr-placeholder">Your QR code will appear here after you request it.</span>';
   methodPanel='<div class="wa-pair-method-copy"><span class="wa-pair-kicker">SCAN WITH WHATSAPP</span><p>On the phone you want to link, open WhatsApp → Linked devices → Link a device.</p></div>'+
    '<div class="wa-pair-qr-frame" id="prod-qr-panel" role="status" aria-live="polite">'+qrContent+'</div>'+
-   '<button class="btn p wa-pair-primary" id="prod-qr-request" type="button">'+(S.qrRequested?'Request fresh QR code':'Get QR code')+'</button>'+
+   '<button class="btn p wa-pair-primary" id="prod-qr-request" type="button" '+(S.qrRequested&&!qrSeenP?'disabled':'')+'>'+(S.qrRequested&&!qrSeenP?'Preparing QR code…':qrSeenP?'Request fresh QR code':'Get QR code')+'</button>'+
    '<p class="wa-pair-footnote">Keep this QR code private. Only scan it from the WhatsApp account you want to connect.</p>';
  }else{
   const code=String(S.pin||'').trim();
@@ -848,20 +848,33 @@ async function readQrP(){
    if(typeof r.pairingError==='string')account.pairingError=r.pairingError;
   }
   if(r.pairingSucceeded){
+   S.qrRequested=false;
    if(el)el.textContent='Replacement session connected.';
    clearInterval(P.qrTimer);P.qrTimer=null;render();return;
   }
   if(r.pairingError){
+   S.qrRequested=false;
    if(el)el.textContent=r.pairingError;
    clearInterval(P.qrTimer);P.qrTimer=null;render();return;
   }
   if(S.pm==='qr'&&el){
-   if(r.qr&&r.qr!==qrSeenP){qrSeenP=r.qr;el.innerHTML=qrSvg(r.qr)}
-   else if(!r.qr&&!qrSeenP)el.textContent='Waiting for WhatsApp to generate the QR you requested…';
+   const requestButton=Q('#prod-qr-request');
+   if(r.qr&&r.qr!==qrSeenP){
+    qrSeenP=r.qr;el.innerHTML=qrSvg(r.qr);
+    if(requestButton){requestButton.disabled=false;requestButton.textContent='Request fresh QR code'}
+   }else if(!r.qr&&!qrSeenP){
+    el.textContent='Waiting for WhatsApp to generate the QR you requested…';
+    if(requestButton){requestButton.disabled=true;requestButton.textContent='Preparing QR code…'}
+   }
   }
  }catch(error){
+  S.qrRequested=false;
+  const account=P.runtime?.accounts?.[id];
+  if(account){account.pairingInProgress=false;account.pairingError=pairErrorTextP(error)}
   if(Q('#prod-qr-panel'))Q('#prod-qr-panel').textContent=pairErrorTextP(error);
-  clearInterval(P.qrTimer);P.qrTimer=null;await refreshPairViewAfterFailureP();
+  clearInterval(P.qrTimer);P.qrTimer=null;
+  await refreshPairViewAfterFailureP();
+  if(S.tab==='home'&&S.sub==='pair')render();
  }
 }
 function startPairMonitorP(){
@@ -928,7 +941,7 @@ async function leavePairingP(){
 async function requestQrP(){
  const id=accts[S.pi]?.slot==='public'?'public':'private',button=Q('#prod-qr-request');
  if(button)button.disabled=true;
- try{await apiP('accounts/'+id+'/qr',{method:'POST',body:pack({})});S.pin=null;S.qrRequested=true;render();startQrP()}
+ try{await apiP('accounts/'+id+'/qr',{method:'POST',body:pack({})});S.pin=null;S.qrRequested=true;qrSeenP='';render();startQrP()}
  catch(error){if(button)button.disabled=false;await refreshPairViewAfterFailureP();notifyP(pairErrorTextP(error))}
 }
 async function repairPairP(){

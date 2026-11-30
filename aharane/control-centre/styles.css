@@ -937,3 +937,40 @@ body.aharane-pairing-open .app{padding-bottom:calc(22px + env(safe-area-inset-bo
  .wa-pair-code-actions{grid-template-columns:1fr}
 }
 @media(prefers-reduced-motion:reduce){.wa-pair-spinner{animation:none}}
+
+
+/* Pairing page follows the native app's single-panel, full-screen layout. */
+.wa-pair-page{gap:13px}
+.wa-pair-intro{gap:11px}
+.wa-pair-intro-copy p{font-size:12.5px;line-height:1.45}
+.wa-pair-intro-copy p.connected{color:var(--acc);font-weight:600}
+.wa-pair-main-panel{display:flex;flex-direction:column;gap:13px;min-width:0;padding:15px;border-radius:16px;box-shadow:none}
+.wa-pair-instructions{margin:0;color:var(--mut);font-size:13px;line-height:1.55;white-space:normal}
+.wa-pair-code-caption{margin:0;color:var(--ink);font-size:12.5px;font-weight:600;text-align:center;overflow-wrap:anywhere}
+.wa-pair-main-panel .wa-pair-qr-frame{min-height:246px;padding:10px;border-radius:12px}
+.wa-pair-qr-frame .wa-pair-qr-ready{display:grid;place-items:center;width:100%}
+.wa-pair-qr-frame .wa-pair-qr-ready svg{width:min(224px,100%);height:auto;max-height:224px}
+.wa-pair-qr-wait{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;color:#53635d;font-size:12px}
+.wa-pair-main-panel .wa-pair-primary{min-height:48px}
+.wa-pair-main-panel .wa-pair-code-display{min-height:82px}
+.wa-pair-code-actions{width:100%}
+.wa-pair-code-actions .btn{min-height:46px}
+.wa-pair-connection-wrap{display:flex;flex-direction:column;gap:0}
+.wa-pair-connection-note{padding:11px 13px;border:1px solid var(--line);border-radius:12px;background:var(--surf);color:var(--mut);font-size:12.5px;line-height:1.5}
+.wa-pair-connection-note.success{border-color:color-mix(in srgb,var(--acc) 35%,var(--line));color:var(--acc)}
+.wa-pair-progress{min-height:40px}
+.wa-pair-error{padding:11px 12px;border:1px solid color-mix(in srgb,var(--bad) 32%,var(--line));border-radius:11px;background:var(--badsoft);color:var(--bad);font-size:12px;line-height:1.5;overflow-wrap:anywhere}
+.wa-pair-number-missing{display:flex;flex-direction:column;align-items:stretch;gap:10px;text-align:center;padding:10px 2px}
+.wa-pair-number-missing strong{font-size:14px}
+.wa-pair-number-missing p{margin:0;color:var(--mut);font-size:12.5px;line-height:1.5}
+.wa-pair-bottom-back{width:100%;min-height:46px;border-radius:12px}
+@media(max-width:600px){
+ .wa-pair-page{max-width:none;padding-top:0}
+ .wa-pair-intro{align-items:center;flex-wrap:nowrap}
+ .wa-pair-intro-copy h1{font-size:22px}
+ .wa-pair-intro-copy p{font-size:12px}
+ .wa-pair-main-panel{padding:14px}
+ .wa-pair-main-panel .wa-pair-qr-frame{min-height:238px}
+ .wa-pair-main-panel .wa-pair-qr-frame svg{width:min(220px,100%);max-height:220px}
+ .wa-pair-code-actions{grid-template-columns:1fr 1fr}
+}

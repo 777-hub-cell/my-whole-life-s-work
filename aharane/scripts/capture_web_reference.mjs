@@ -349,15 +349,20 @@ try {
   await page.waitForSelector(".chat-row-wrap", { timeout: 15000 });
   await delay(250);
   await shot("15-chat-list-mobile");
-  const overflowButton = page.locator("#chat-list-more");
-  if (await overflowButton.count() !== 1) throw new Error("The chat list should have exactly one three-dot overflow button.");
+  const overflowButton = page.locator("#inbox-tools");
+  const visibilityButton = page.locator("#chat-visibility");
+  if (await overflowButton.count() !== 1 || await visibilityButton.count() !== 1) {
+    throw new Error("The chat list must expose one Inbox tools control and one separate chat-visibility control.");
+  }
   await overflowButton.click();
-  await page.waitForSelector("#chat-list-more-menu [data-chat-list-action='visibility']");
-  if (await page.locator("#chat-list-more-menu [data-chat-list-action='starred']").count() !== 1) {
-    throw new Error("Chat visibility and Starred messages must both stay inside the overflow menu.");
+  await page.waitForSelector("#sheet #inbox-starred");
+  for (const selector of ["#inbox-outbox", "#inbox-starred", "#inbox-appearance"]) {
+    if (await page.locator("#sheet " + selector).count() !== 1) {
+      throw new Error("Inbox tools must expose exactly one " + selector + " action.");
+    }
   }
   await shot("23-chat-list-overflow-mobile");
-  await overflowButton.click();
+  await page.locator("#sheet button").filter({ hasText: "Close" }).click();
   await page.locator(".chat-row-wrap .row").first().click();
   await page.waitForSelector("#chat.open #msgs .b", { timeout: 15000 });
   await delay(250);

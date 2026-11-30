@@ -308,10 +308,13 @@ try {
   const desktopTarget = page.locator('#msgs .b[data-i="5"]');
   const desktopTargetBox = await desktopTarget.boundingBox();
   if (!desktopTargetBox) throw new Error("The desktop sample reply is not visible.");
-  await page.mouse.click(desktopTargetBox.x + desktopTargetBox.width / 2, desktopTargetBox.y + desktopTargetBox.height / 2, { button: "right" });
+  await page.mouse.move(desktopTargetBox.x + desktopTargetBox.width / 2, desktopTargetBox.y + desktopTargetBox.height / 2);
+  await page.mouse.down();
+  await delay(650);
+  await page.mouse.up();
   await page.waitForSelector("#chat-message-pop [data-message-action='copy']", { timeout: 5000 });
-  if (await page.locator("#chat-message-pop [data-message-action='reply']").count()) {
-    throw new Error("Message replies should use swipe-to-reply, not a separate menu action.");
+  if (await page.locator("#chat-message-pop [data-message-action='reply']").count() !== 1) {
+    throw new Error("The message menu should retain one accessible Reply action alongside swipe-to-reply.");
   }
   await shot("22-chat-reaction-picker-desktop");
   // Verify that the combined Node + Engine catalogue survives a browser restart

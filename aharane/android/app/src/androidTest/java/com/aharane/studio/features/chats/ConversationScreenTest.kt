@@ -510,7 +510,7 @@ class ConversationScreenTest {
         compose.onNodeWithTag("poll-option-1").performClick().performTextInput("Destination 2")
         compose.onNodeWithTag("poll-option-1").performImeAction()
         for (index in 2..11) {
-            compose.onNodeWithText("Add option").performScrollTo().performClick()
+            compose.onNodeWithTag("poll-add-option").performScrollTo().performClick()
             // Remove must take only its own width; it must not collapse the editable field.
             compose.onNodeWithTag("poll-option-$index").performScrollTo()
                 .assertIsDisplayed().assertWidthIsAtLeast(48.dp)

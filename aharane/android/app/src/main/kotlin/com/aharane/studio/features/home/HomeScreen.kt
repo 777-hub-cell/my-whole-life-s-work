@@ -1,13 +1,7 @@
 package com.aharane.studio.features.home
 
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.animateContentSize
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -319,19 +313,8 @@ private fun HomeConnectionIndicator(
         degraded -> Color(0xFFB87928)
         else -> StudioPalette.Accent
     }
-    val motionEnabled = LocalStudioMotionEnabled.current
-    val progress = if (connected && !preview && motionEnabled) {
-        val transition = rememberInfiniteTransition(label = "home-connection-pulse")
-        transition.animateFloat(
-            initialValue = 0f,
-            targetValue = 1f,
-            animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = 1900, easing = LinearEasing),
-                repeatMode = RepeatMode.Restart
-            ),
-            label = "home-connection-ring"
-        ).value
-    } else 0f
+    // Static status ring: the connected state is shown without continuous animation.
+    val progress = 0f
     Canvas(modifier.size(size)) {
         val center = androidx.compose.ui.geometry.Offset(this.size.width / 2f, this.size.height / 2f)
         val maxRadius = this.size.minDimension * .43f

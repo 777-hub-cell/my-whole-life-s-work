@@ -3,6 +3,8 @@ import { dirname } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { validateCustomNodeDefinition, runCustomNode } from './custom-node-engine.js'
 import { validateEngineManifest } from './engine-contract.js'
+import { convertTextToNumber, convertTextToBoolean, convertTextToList, invokeLibraryConversion } from './library-conversion.js'
+export { convertTextToNumber, convertTextToBoolean, convertTextToList } from './library-conversion.js'
 
 const MAX_NODES = 100
 const MAX_EDGES = 300
@@ -243,14 +245,65 @@ function quotedMessageText(message) {
     content.imageMessage?.caption || content.videoMessage?.caption || '')
 }
 
-function cleanConfig(config) {
+const FORBIDDEN_CONFIG_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
+const MAX_CONFIG_DEPTH = 6
+const MAX_CONFIG_VALUES = 500
+
+// Structured configuration (for example a JSON or list-of-records field) is kept, within hard bounds,
+// instead of being flattened to "[object Object]" or dropped. Anything beyond the bounds is omitted,
+// never rewritten into something else.
+function cleanStructured(value, depth, budget) {
+  if (value === null) return null
+  if (typeof value === 'string') return textValue(value, 2000)
+  if (typeof value === 'number') return Number.isFinite(value) ? value : undefined
+  if (typeof value === 'boolean') return value
+  if (depth >= MAX_CONFIG_DEPTH || budget.left <= 0) return undefined
+  if (Array.isArray(value)) {
+    const out = []
+    for (const item of value.slice(0, 50)) {
+      if (budget.left <= 0) break
+      budget.left -= 1
+      const cleaned = cleanStructured(item, depth + 1, budget)
+      if (cleaned !== undefined) out.push(cleaned)
+    }
+    return out
+  }
+  if (typeof value === 'object') {
+    const out = {}
+    for (const [key, item] of Object.entries(value).slice(0, 40)) {
+      if (budget.left <= 0) break
+      if (FORBIDDEN_CONFIG_KEYS.has(key) || key.length > 80) continue
+      budget.left -= 1
+      const cleaned = cleanStructured(item, depth + 1, budget)
+      if (cleaned !== undefined) out[key] = cleaned
+    }
+    return out
+  }
+  return undefined
+}
+
+let builtinNodeTypes
+const isBuiltinNodeType = type => (builtinNodeTypes ??= new Set(VISUAL_NODE_LIBRARY.flatMap(group => group.nodes.map(node => node.type)))).has(type)
+
+// Built-in nodes read plain strings, numbers, booleans and lists of those, so records are never stored for
+// them. Unknown, future, custom and Engine nodes keep structured values so a saved workflow is not damaged.
+function cleanConfig(config, { structured = true } = {}) {
   if (!config || typeof config !== 'object' || Array.isArray(config)) return {}
   const result = {}
+  const budget = { left: MAX_CONFIG_VALUES }
   for (const [key, value] of Object.entries(config).slice(0, 40)) {
+    if (FORBIDDEN_CONFIG_KEYS.has(key) || key.length > 80) continue
     if (typeof value === 'string') result[key] = textValue(value, 2000)
     else if (typeof value === 'number' && Number.isFinite(value)) result[key] = value
     else if (typeof value === 'boolean') result[key] = value
-    else if (Array.isArray(value)) result[key] = value.slice(0, 20).map(item => textValue(item, 64))
+    else if (Array.isArray(value)) {
+      // Lists of plain values keep their established shape. Lists that contain records are kept as records
+      // only for nodes that may hold structured values; built-in nodes drop the records instead.
+      if (structured && value.some(item => item !== null && typeof item === 'object')) result[key] = cleanStructured(value, 1, budget)
+      else result[key] = value.filter(item => item === null || typeof item !== 'object').slice(0, 20).map(item => textValue(item, 64))
+    } else if (structured && value !== null && typeof value === 'object') {
+      result[key] = cleanStructured(value, 1, budget)
+    }
   }
   return result
 }
@@ -272,7 +325,7 @@ export function normalizeWorkflow(input = {}) {
     type: textValue(node?.type, 80),
     x: Number.isFinite(Number(node?.x)) ? Math.max(-10000, Math.min(10000, Number(node.x))) : 32,
     y: Number.isFinite(Number(node?.y)) ? Math.max(-10000, Math.min(10000, Number(node.y))) : 32,
-    config: cleanConfig(node?.config),
+    config: cleanConfig(node?.config, { structured: !isBuiltinNodeType(textValue(node?.type, 80)) }),
   })) : []
   const edges = Array.isArray(input.edges) ? input.edges.slice(0, MAX_EDGES + 1).map(edge => ({
     id: textValue(edge?.id, 80) || randomUUID(),
@@ -625,29 +678,6 @@ function resolveTemplate(value, context) {
     return ''
   })
 }
-export function convertTextToNumber(value) {
-  const source = String(value ?? '').trim()
-  if (!source) throw new Error('Cannot convert empty text to a number.')
-  const number = Number(source)
-  if (!Number.isFinite(number)) throw new Error('Text is not a finite number.')
-  return number
-}
-
-export function convertTextToBoolean(value) {
-  const source = String(value ?? '').trim().toLowerCase()
-  if (['true', 't', 'yes', 'y', '1', 'on'].includes(source)) return true
-  if (['false', 'f', 'no', 'n', '0', 'off'].includes(source)) return false
-  throw new Error('Text must be true/false, yes/no, on/off or 1/0.')
-}
-
-export function convertTextToList(value, separator = ',') {
-  const source = String(value ?? '')
-  const delimiter = String(separator ?? '').trim() || ','
-  const items = source.split(delimiter).map(item => item.trim()).filter(Boolean)
-  if (items.length > 100) throw new Error('Text-to-list conversion is limited to 100 items.')
-  return items
-}
-
 function resolveSource(workflow, edge, context) {
   const sourceNode = context.nodes.get(edge.from)
   if (!sourceNode) return undefined
@@ -664,14 +694,12 @@ function resolveSource(workflow, edge, context) {
     const valueEdge = inputEdge(workflow, sourceNode.id, 'value')
     const value = valueEdge ? resolveSource(workflow, valueEdge, context) : undefined
     if (value === undefined || value === null) return ''
-    if (sourceNode.type === 'value.toText') return String(value)
-    if (sourceNode.type === 'value.toNumber') return convertTextToNumber(value)
-    if (sourceNode.type === 'value.toBoolean') return convertTextToBoolean(value)
+    if (sourceNode.type !== 'value.toList') return invokeLibraryConversion(sourceNode.type, { value }).value
     const separatorEdge = inputEdge(workflow, sourceNode.id, 'separator')
     const separatorValue = separatorEdge
       ? resolveSource(workflow, separatorEdge, context)
       : sourceNode.config.separator
-    return convertTextToList(value, separatorValue)
+    return invokeLibraryConversion(sourceNode.type, { value, separator: separatorValue }).value
   }
   return undefined
 }

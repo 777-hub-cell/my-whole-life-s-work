@@ -3,6 +3,7 @@ import { relative, sep } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { VALID_NAME, parseCommand } from './command-parser.js'
 import { resolveExecutionAuthorization } from './authorization.js'
+import { authorizeGroupCommand } from './group-command-authorization.js'
 
 // Re-exported so existing importers keep working; the parser lives in its own
 // module so authorization.js can use it without a circular import.
@@ -71,10 +72,14 @@ export async function dispatchCommand({ registry, rawText, context = {}, prefix 
 
   const resolved = resolveExecutionAuthorization(auth || {})
   let decision
+  let groupDecision = null
+  const inGroup = String(auth?.remoteJid || auth?.message?.key?.remoteJid || '').endsWith('@g.us')
   if (registry.scope === 'private') {
     decision = resolved.decisions.privateControl
   } else if (registry.scope === 'public') {
-    decision = resolved.decisions.publicCommand
+    groupDecision = inGroup ? await authorizeGroupCommand(auth, command, context.socket) : null
+    decision = groupDecision || resolved.decisions.publicCommand
+    if (!inGroup && command.groupOnly === true) decision = {allow:false,reason:'group-required',policyVersion:decision.policyVersion}
     if (decision.allow && command.ownerOnly === true) decision = resolved.decisions.publicOwner
   } else {
     return false
@@ -84,6 +89,10 @@ export async function dispatchCommand({ registry, rawText, context = {}, prefix 
     return false
   }
 
+  const visible = registry.canonical.filter(row => row.hidden !== true &&
+    (row.ownerOnly !== true || resolved.isPublicOwner) &&
+    (inGroup ? row.allowGroups === true && (row.adminOnly !== true || groupDecision?.senderAdmin === true) &&
+      (row.botAdminRequired !== true || groupDecision?.botAdmin === true) : row.groupOnly !== true))
   await command.run({
     ...context,
     sessionId: auth.sessionId,
@@ -95,7 +104,10 @@ export async function dispatchCommand({ registry, rawText, context = {}, prefix 
     rawArgs: parsed.rawArgs,
     name: parsed.name,
     prefix,
-    commandList: () => registry.canonical.slice(),
+    chatJid: auth.remoteJid || auth.message?.key?.remoteJid,
+    groupMetadata: groupDecision?.metadata,
+    isGroupAdmin: groupDecision?.senderAdmin === true,
+    commandList: () => visible.slice(),
   })
   return true
 }

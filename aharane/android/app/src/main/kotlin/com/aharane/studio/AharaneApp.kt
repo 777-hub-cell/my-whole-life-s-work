@@ -100,6 +100,7 @@ import com.aharane.studio.features.files.StudioEditorDocument
 import com.aharane.studio.features.files.StudioFileEntry
 import com.aharane.studio.features.home.HomeScreen
 import com.aharane.studio.features.more.MoreScreen
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -161,6 +162,21 @@ fun AharaneApp(
     var localChatStorageError by remember { mutableStateOf("") }
     var syncingAllChats by remember { mutableStateOf(false) }
     var mediaOutboxRevision by remember { mutableIntStateOf(0) }
+    // A network failure leaves messages queued. This tick re-runs the outbox flush after a pause so they
+    // retry on their own even when nothing else changes (connection state and chat list can stay the same).
+    var outboxRetryTick by remember { mutableIntStateOf(0) }
+    val outboxRetryScheduled = remember { java.util.concurrent.atomic.AtomicBoolean(false) }
+    fun scheduleOutboxRetry() {
+        if (!outboxRetryScheduled.compareAndSet(false, true)) return
+        connectionScope.launch {
+            try {
+                delay(15_000)
+            } finally {
+                outboxRetryScheduled.set(false)
+            }
+            outboxRetryTick += 1
+        }
+    }
 
     LaunchedEffect(context) {
         try {
@@ -400,10 +416,18 @@ fun AharaneApp(
     val messagesByConversation = remember { mutableStateMapOf<com.aharane.studio.core.model.ConversationKey, List<ChatMessage>>() }
     val activeMessages = activeConversation?.key?.let { messagesByConversation[it] }.orEmpty()
     fun publishMessages(key: com.aharane.studio.core.model.ConversationKey, rows: List<ChatMessage>) {
-        messagesByConversation[key] = rows.filter { it.key == key }
+        // Room is authoritative when secure storage is available. Delayed one-shot
+        // reads cannot overwrite its observable snapshot.
+        if (localChatRepository == null) messagesByConversation[key] = rows.filter { it.key == key }
     }
-    var hasOlderMessages by remember { mutableStateOf(false) }
-    var loadingOlderMessages by remember { mutableStateOf(false) }
+    val olderPagesByConversation = remember { mutableStateMapOf<com.aharane.studio.core.model.ConversationKey, Boolean>() }
+    val loadingOlderByConversation = remember { mutableStateMapOf<com.aharane.studio.core.model.ConversationKey, Boolean>() }
+    val localHistoryLoaded = remember { mutableStateMapOf<com.aharane.studio.core.model.ConversationKey, Boolean>() }
+    val localHistoryErrors = remember { mutableStateMapOf<com.aharane.studio.core.model.ConversationKey, String>() }
+    val syncErrors = remember { mutableStateMapOf<com.aharane.studio.core.model.ConversationKey, String>() }
+    val syncInProgress = remember { mutableStateMapOf<com.aharane.studio.core.model.ConversationKey, Boolean>() }
+    val hasOlderMessages = activeConversation?.key?.let { olderPagesByConversation[it] } ?: false
+    val loadingOlderMessages = activeConversation?.key?.let { loadingOlderByConversation[it] } ?: false
     var editorDiagnosticsByPath by remember { mutableStateOf<Map<String, EditorDiagnosticsResult>>(emptyMap()) }
     var editorDiagnosticsStateByPath by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
     var editorDiagnosticRequestId by remember { mutableIntStateOf(0) }
@@ -422,16 +446,23 @@ fun AharaneApp(
     LaunchedEffect(localChatRepository, previewMode) {
         val local = localChatRepository ?: return@LaunchedEffect
         if (previewMode) return@LaunchedEffect
-        runCatching {
-            val privateChats = local.conversations(ChatAccount.PRIVATE)
-            val publicChats = local.conversations(ChatAccount.PUBLIC)
-            if (privateChats.isNotEmpty()) chatsByAccount[ChatAccount.PRIVATE] = privateChats
-            if (publicChats.isNotEmpty()) chatsByAccount[ChatAccount.PUBLIC] = publicChats
-        }.onFailure {
-            localChatStorageError = it.message ?: "Could not open saved conversations."
+        kotlinx.coroutines.coroutineScope {
+            ChatAccount.values().forEach { account ->
+                launch {
+                    try {
+                        local.observeConversations(account).collect { rows -> chatsByAccount[account] = rows }
+                    } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+                    catch (failure: Exception) {
+                        localChatStorageError = failure.message ?: "Could not open saved conversations."
+                    }
+                }
+            }
         }
     }
 
+    com.aharane.studio.core.library.LibraryCatalogueAutoSync(
+        repository, enabled = authenticated && serverReachable && !previewMode
+    )
 
     var pairingAccount by remember { mutableStateOf<ChatAccount?>(null) }
     var pairingCode by remember { mutableStateOf("") }
@@ -553,6 +584,26 @@ fun AharaneApp(
         val remoteMessageId = try {
             repository.sendText(conversation, queued.text, quoted, clientMessageId)
         } catch (error: Exception) {
+            if (error is kotlinx.coroutines.CancellationException) {
+                // The screen or effect that started this send went away. The message was not rejected,
+                // so it goes back in the queue (same idempotency key) instead of being marked FAILED.
+                withContext(kotlinx.coroutines.NonCancellable) {
+                    local.updateOutgoingMessage(conversation.key, clientMessageId, "PENDING", null)
+                }
+                throw error
+            }
+            if (error is java.io.IOException) {
+                // No usable connection (timeout, DNS, refused). Keep it queued; it is retried automatically.
+                local.updateOutgoingMessage(
+                    conversation.key, clientMessageId, "PENDING",
+                    "Waiting for a connection. This message will send automatically."
+                )
+                scheduleOutboxRetry()
+                if (activeConversation?.key == conversation.key) {
+                    publishMessages(conversation.key, local.messages(conversation.key))
+                }
+                return
+            }
             val uncertain = (error as? AharaneApiException)?.statusCode == 409
             val explanation = if (uncertain) {
                 "WhatsApp delivery is uncertain: the server may already have received this message. Aharane did not resend it to avoid a duplicate. Check the conversation before retrying."
@@ -585,13 +636,29 @@ fun AharaneApp(
         local.updateOutgoingMedia(conversation.key, clientMessageId, "SENDING", null)
         if (activeConversation?.key == conversation.key) publishMessages(conversation.key, local.messages(conversation.key))
 
-        val remoteMessageId = try {
-            val bytes = withContext(Dispatchers.IO) {
+        val bytes = try {
+            withContext(Dispatchers.IO) {
                 encryptedMediaCache.read(
                     conversation.key.account.apiValue, conversation.key.jid, clientMessageId,
                     queued.cachePath, queued.cacheSha256
                 )
             }
+        } catch (error: Exception) {
+            if (error is kotlinx.coroutines.CancellationException) {
+                withContext(kotlinx.coroutines.NonCancellable) {
+                    local.updateOutgoingMedia(conversation.key, clientMessageId, "PENDING", null)
+                }
+                throw error
+            }
+            // A missing or tampered protected copy will not fix itself, so this is a real failure, not a retry.
+            local.updateOutgoingMedia(
+                conversation.key, clientMessageId, "FAILED",
+                "The protected copy of this attachment could not be read, so it was not sent."
+            )
+            if (activeConversation?.key == conversation.key) publishMessages(conversation.key, local.messages(conversation.key))
+            return
+        }
+        val remoteMessageId = try {
             repository.sendMedia(
                 conversation, bytes, queued.mimeType, queued.fileName, queued.caption,
                 isVoiceNote = queued.isVoiceNote,
@@ -599,6 +666,21 @@ fun AharaneApp(
                 clientMessageId = clientMessageId
             )
         } catch (error: Exception) {
+            if (error is kotlinx.coroutines.CancellationException) {
+                withContext(kotlinx.coroutines.NonCancellable) {
+                    local.updateOutgoingMedia(conversation.key, clientMessageId, "PENDING", null)
+                }
+                throw error
+            }
+            if (error is java.io.IOException) {
+                local.updateOutgoingMedia(
+                    conversation.key, clientMessageId, "PENDING",
+                    "Waiting for a connection. This attachment will send automatically."
+                )
+                scheduleOutboxRetry()
+                if (activeConversation?.key == conversation.key) publishMessages(conversation.key, local.messages(conversation.key))
+                return
+            }
             val uncertain = (error as? AharaneApiException)?.statusCode == 409
             val explanation = if (uncertain) {
                 "WhatsApp delivery is uncertain. Aharane did not resend this attachment to avoid a duplicate. Check the conversation before retrying."
@@ -1027,28 +1109,39 @@ fun AharaneApp(
         }
     }
 
-    LaunchedEffect(activeConversation?.key, authenticated, previewMode, serverReachable, localChatRepository) {
+    // Local observation has no network dependency and is cancelled on a selection change.
+    LaunchedEffect(activeConversation?.key, previewMode, localChatRepository) {
         conversationSearchRequestId += 1
         conversationSearchResults = null
         val conversation = activeConversation ?: return@LaunchedEffect
         if (previewMode) return@LaunchedEffect
-        val local = localChatRepository
-        if (local != null) {
-            runCatching {
-                publishMessages(conversation.key, local.messages(conversation.key))
-                hasOlderMessages = local.hasOlderMessages(conversation.key)
-            }.onFailure {
-                localChatStorageError = it.message ?: "Could not load encrypted local messages."
+        val local = localChatRepository ?: return@LaunchedEffect
+        try {
+            local.observeMessages(conversation.key).collect { rows ->
+                messagesByConversation[conversation.key] = rows.filter { it.key == conversation.key }
+                localHistoryLoaded[conversation.key] = true
+                localHistoryErrors.remove(conversation.key)
+                olderPagesByConversation[conversation.key] = local.hasOlderMessages(conversation.key)
             }
+        } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+        catch (failure: Exception) {
+            localHistoryErrors[conversation.key] = failure.message ?: "Could not load encrypted local messages."
         }
-        if (authenticated && serverReachable) {
-            runCatching {
-                publishMessages(conversation.key, refreshConversationIncrementally(conversation))
-                hasOlderMessages = localChatRepository?.hasOlderMessages(conversation.key) ?: hasOlderMessages
-            }.onFailure {
-                // Preserve the valid cached history when a sync request fails.
-                serverError = it.message ?: "Could not sync this conversation."
-            }
+    }
+
+    LaunchedEffect(activeConversation?.key, authenticated, previewMode, serverReachable, localChatRepository) {
+        val conversation = activeConversation ?: return@LaunchedEffect
+        if (previewMode || !authenticated || !serverReachable) return@LaunchedEffect
+        syncInProgress[conversation.key] = true
+        try {
+            publishMessages(conversation.key, refreshConversationIncrementally(conversation))
+            olderPagesByConversation[conversation.key] = localChatRepository?.hasOlderMessages(conversation.key) ?: false
+            syncErrors.remove(conversation.key)
+        } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+        catch (failure: Exception) {
+            syncErrors[conversation.key] = failure.message ?: "Could not sync this conversation."
+        } finally {
+            syncInProgress[conversation.key] = false
         }
     }
 
@@ -1078,7 +1171,7 @@ fun AharaneApp(
             if (openConversation != null) {
                 runCatching {
                     publishMessages(openConversation.key, refreshConversationIncrementally(openConversation))
-                    hasOlderMessages = localChatRepository?.hasOlderMessages(openConversation.key) ?: hasOlderMessages
+                    olderPagesByConversation[openConversation.key] = localChatRepository?.hasOlderMessages(openConversation.key) ?: false
                 }.onFailure { failures += "Conversation sync: ${it.message ?: "unavailable"}" }
             }
             runCatching { repository.updateStatus() }
@@ -1653,7 +1746,7 @@ fun AharaneApp(
         ChatAccount.PUBLIC -> runtime?.publicAccount
     }
 
-    LaunchedEffect(connected, selectedAccount, currentAccountState?.connected, localChatRepository, chatsByAccount[selectedAccount], mediaOutboxRevision) {
+    LaunchedEffect(connected, selectedAccount, currentAccountState?.connected, localChatRepository, chatsByAccount[selectedAccount], mediaOutboxRevision, outboxRetryTick) {
         if (!connected || currentAccountState?.connected != true) return@LaunchedEffect
         val local = localChatRepository ?: return@LaunchedEffect
         val conversations = chatsByAccount[selectedAccount].orEmpty()
@@ -1744,9 +1837,10 @@ fun AharaneApp(
             }
         }
 
-        if (serverError.isNotBlank() && connected) {
+        if (serverError.isNotBlank() && (connected || (authenticated && !previewMode))) {
             Text(
-                userFacingServerError(serverError),
+                if (connected) userFacingServerError(serverError)
+                else "Offline · showing content saved on this phone. It will sync when the server is reachable.",
                 color = StudioPalette.Bad,
                 fontSize = 11.5.sp,
                 modifier = Modifier.fillMaxWidth().background(StudioPalette.Surface).padding(horizontal = 14.dp, vertical = 5.dp)
@@ -1930,8 +2024,13 @@ fun AharaneApp(
                 )
                 activeConversation != null -> ConversationScreen(
                     conversation = activeConversation!!,
+                    localHistoryLoaded = previewMode || (activeConversation?.key?.let { localHistoryLoaded[it] } == true),
+                    localHistoryError = activeConversation?.key?.let { localHistoryErrors[it] }.orEmpty().ifBlank { if (localChatRepository == null) localChatStorageError else "" },
+                    syncing = activeConversation?.key?.let { syncInProgress[it] } == true,
+                    syncError = activeConversation?.key?.let { syncErrors[it] }.orEmpty(),
                     messages = if (previewMode) previewMessages.filter { it.key == activeConversation!!.key } else activeMessages,
                     connected = if (previewMode) true else currentAccountState?.connected == true,
+                    canQueueText = previewMode || (localChatRepository != null && connectionManager.hasSavedSession()),
                     canQueueMedia = !previewMode && localChatRepository != null && connectionManager.hasSavedSession(),
                     voiceRecording = voiceRecording,
                     onLoadAvatar = { chat ->
@@ -1964,7 +2063,7 @@ fun AharaneApp(
                         val target = activeConversation
                         if (target != null && !previewMode && connected) {
                             connectionScope.launch {
-                                loadingOlderMessages = true
+                                loadingOlderByConversation[target.key] = true
                                 try {
                                     val before = localChatRepository?.oldestCursor(target.key)
                                         ?: messagesByConversation[target.key].orEmpty().minWithOrNull(compareBy<ChatMessage> { it.timestampMillis }.thenBy { it.messageId })
@@ -1984,14 +2083,14 @@ fun AharaneApp(
                                         )
                                         publishMessages(target.key, localChatRepository?.messages(target.key)
                                             ?: (page.messages + messagesByConversation[target.key].orEmpty()).distinctBy { it.messageId }.sortedBy { it.timestampMillis })
-                                        hasOlderMessages = page.hasOlder
+                                        olderPagesByConversation[target.key] = page.hasOlder
                                     } else {
-                                        hasOlderMessages = false
+                                        olderPagesByConversation[target.key] = false
                                     }
                                 } catch (error: Exception) {
                                     serverError = error.message ?: "Older messages could not be loaded."
                                 } finally {
-                                    loadingOlderMessages = false
+                                    loadingOlderByConversation[target.key] = false
                                 }
                             }
                         }

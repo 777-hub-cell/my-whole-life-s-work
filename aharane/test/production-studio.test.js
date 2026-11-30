@@ -36,7 +36,7 @@ test('Export Bot Source uses a real browser download instead of the preview-only
 
 test('the offline service worker caches the bridge and the new workspace shell', async () => {
   const sw = await read('../control-centre/sw.js')
-  assert.ok(sw.includes('aharane-local-studio-shell-v15'))
+  assert.ok(sw.includes('aharane-local-studio-shell-v16'))
   assert.ok(sw.includes("k.startsWith('aharane-local-studio-shell-')&&k!==CACHE_NAME"))
   assert.ok(sw.includes('/aharane/studio/production-bridge.js'))
   assert.ok(sw.includes("['/aharane/studio/production-bridge.js','production-bridge.js']"))

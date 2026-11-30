@@ -10,6 +10,9 @@ import express from 'express'
 import { WebSocket, WebSocketServer } from 'ws'
 import pino from 'pino'
 import makeWASocket, { Browsers, DisconnectReason, useMultiFileAuthState, WAMessageStubType, downloadMediaMessage, getKeyAuthor, jidNormalizedUser } from '@itsliaaa/baileys'
+import { getLibraryCatalogue, libraryCatalogueResponse, invokeLibraryConversion } from './library-catalogue.js'
+import { createUpdateCoordinator, registerUpdateRoutes } from './update-coordinator.js'
+import { createLibraryPublisher, registerLibraryPublishingRoutes } from './library-publisher.js'
 import { createPollVoteEnvelope, decryptIncomingPollVote } from './chat-polls.js'
 import {
   isPrivateVisibleChatJid,
@@ -19,7 +22,7 @@ import {
 } from './policy.js'
 import { scheduledDestinationError } from './schedule-destination.js'
 import { createAccountRuntime } from './account-runtime.js'
-import { resolveWhatsAppConnectTimeoutMs } from './whatsapp-connection-settings.js'
+import { resolveWhatsAppConnectTimeoutMs, resolveWhatsAppReadyTimeoutMs } from './whatsapp-connection-settings.js'
 import {
   WHATSAPP_LIBRARY,
   WHATSAPP_TRANSPORT_CONTRACT_VERSION,
@@ -46,6 +49,8 @@ import { loadStudioSettings, saveStudioSettings, normalizeStudioSettings, normal
 import { discoverEnvironmentRows } from './environment-discovery.js'
 import { createActivityStore } from './activity-store.js'
 import { createAiReplyService } from './ai-reply.js'
+import { groupSystemNotificationText } from './group-system-text.js'
+import { createCommandServices } from './command-services.js'
 import { createVisualCommandStore, normalizeWorkflow, assertSupportedWorkflowSchema, exportWorkflow, importWorkflow, validateWorkflow, executeVisualWorkflow, currentVisualNodeLibrary, registerEngineNode, unregisterEngineNode } from './visual-command-builder.js'
 
 const APP_NAME = 'Aharane'
@@ -79,13 +84,14 @@ const UPDATE_STATE_FILE = join(UPDATE_DIR, 'state.json')
 const MANUAL_EDIT_STATE_FILE = join(UPDATE_DIR, 'manual-edit-state.json')
 const UPDATE_CHUNK_BYTES = 1024 * 1024
 const MAX_SOURCE_FILE_BYTES = 512 * 1024
-const SOURCE_DIRS = new Set(['src', 'public', 'scripts', 'test', 'examples', 'commands', 'private-commands', 'plugins', 'lib', 'control-centre'])
+const SOURCE_DIRS = new Set(['src', 'public', 'scripts', 'test', 'examples', 'commands', 'private-commands', 'plugins', 'lib', 'library', 'releases', 'control-centre'])
 const SOURCE_ROOT_FILES = new Set(['README.md', 'UPDATE-PACKAGE.md', 'LICENSE', 'AGENTS.md', 'package.json'])
 const SOURCE_EXTENSIONS = new Set(['.js', '.mjs', '.cjs', '.json', '.md', '.html', '.css', '.txt', '.yml', '.yaml', '.svg', '.webmanifest'])
 const execFileAsync = promisify(execFile)
 const scryptAsync = promisify(scrypt)
 const logger = pino({ level: process.env.LOG_LEVEL || 'info' })
 const aiReplyService = createAiReplyService({ env: process.env })
+const commandServices = createCommandServices({ aiReplyService, publicAiEnabled: String(process.env.AHARANE_PUBLIC_AI_COMMANDS || '').trim().toLowerCase() === 'true' })
 
 if (HOST !== '127.0.0.1') {
   throw new Error('AHARANE_HOST must remain bound to 127.0.0.1')
@@ -1116,26 +1122,6 @@ function markMessageSeen(id) {
 
 const whatsappDiscovery = createWhatsAppDiscovery()
 
-const GROUP_MEMBER_STUB_ACTIONS = new Map([
-  [WAMessageStubType.GROUP_PARTICIPANT_LEAVE, 'left the group'],
-  [WAMessageStubType.GROUP_PARTICIPANT_REMOVE, 'was removed from the group'],
-  [WAMessageStubType.GROUP_PARTICIPANT_ADD, 'was added to the group'],
-  [WAMessageStubType.GROUP_PARTICIPANT_PROMOTE, 'was made a group admin'],
-  [WAMessageStubType.GROUP_PARTICIPANT_DEMOTE, 'is no longer a group admin'],
-].filter(([stubType]) => stubType != null))
-
-function groupSystemNotificationText(message) {
-  if (!String(message?.key?.remoteJid || '').endsWith('@g.us')) return ''
-  const action = GROUP_MEMBER_STUB_ACTIONS.get(message?.messageStubType)
-  if (!action) return ''
-  const parameter = String(message?.messageStubParameters?.[0] || '').trim()
-  const parameterName = parameter && !parameter.includes('@') && !/^\+?\d{7,}$/.test(parameter)
-    ? parameter
-    : ''
-  const participantName = String(message?.pushName || parameterName || 'A participant').trim().slice(0, 80)
-  return participantName + ' ' + action + '.'
-}
-
 async function handleMessages(sessionId, currentSocket, event) {
   if (!isSafeMessageUpsert(event)) return
   for (const message of event.messages) {
@@ -1247,7 +1233,7 @@ async function handleMessages(sessionId, currentSocket, event) {
         await chatStore.recordMessage({ sessionId, message: welcome, socket: currentSocket })
       }
       allowedForAutomation = true
-      if (allowedToUseCommands) registry = publicCommandRegistry
+      registry = publicCommandRegistry
       isPublicOwner = privileges.isPublicOwner
     } else {
       continue
@@ -1363,6 +1349,14 @@ async function handleMessages(sessionId, currentSocket, event) {
           event: 'command.denied', sessionId, command, reason: denied.reason, policyVersion: denied.policyVersion,
         }),
         context: {
+          socket: visualWorkflowSocket,
+          services: commandServices,
+          sendImage: async (image, caption = '') => {
+            if (!Buffer.isBuffer(image) || !image.length) throw new Error('No image to send.')
+            const sent = await currentSocket.sendMessage(remoteJid, { image, caption: String(caption).slice(0, 200) }, { quoted: message })
+            await chatStore.recordMessage({ sessionId, message: sent, socket: currentSocket })
+            return sent
+          },
           reply: async value => {
             if (studioSettings[sessionId].showTyping) await currentSocket.sendPresenceUpdate('composing', remoteJid).catch(() => {})
             try {
@@ -1387,7 +1381,7 @@ async function handleMessages(sessionId, currentSocket, event) {
 publicCommandRegistry = await loadCommandRegistry(new URL('../commands/', import.meta.url), { scope: 'public' })
 privateCommandRegistry = await loadCommandRegistry(new URL('../private-commands/', import.meta.url), { scope: 'private' })
 
-logger.info({ event: 'whatsapp.transport-configured', connectTimeoutMs: WHATSAPP_CONNECT_TIMEOUT_MS, readinessTimeoutMs: WHATSAPP_CONNECT_TIMEOUT_MS + 10_000 })
+logger.info({ event: 'whatsapp.transport-configured', connectTimeoutMs: WHATSAPP_CONNECT_TIMEOUT_MS, readinessTimeoutMs: resolveWhatsAppReadyTimeoutMs(WHATSAPP_CONNECT_TIMEOUT_MS) })
 accountRuntime = createAccountRuntime({
   authDirs: { public: AUTH_DIR, private: PRIVATE_AUTH_DIR },
   loadAuthState: useMultiFileAuthState,
@@ -1525,6 +1519,28 @@ app.use('/api', (req, res, next) => {
 app.get('/healthz', (_req, res) => {
   res.json({ ok: true, service: 'aharane' })
 })
+const updateCoordinator = await createUpdateCoordinator({
+  dataDir: DATA_DIR,
+  currentVersion: JSON.parse(await readFile(join(SOURCE_ROOT, 'package.json'), 'utf8')).version,
+  libraryVersion: () => getLibraryCatalogue().catalogueVersion,
+})
+registerUpdateRoutes(app, { requireAdmin, coordinator: updateCoordinator })
+const libraryPublisher = createLibraryPublisher({ dataDir: DATA_DIR, logger })
+await libraryPublisher.load()
+registerLibraryPublishingRoutes(app, { requireAdmin, publisher: libraryPublisher })
+
+app.get('/api/library', requireAdmin, (req, res) => {
+  const result = libraryCatalogueResponse({ account: req.query.account, ifNoneMatch: req.headers['if-none-match'],
+    session: accountRuntime.get(req.query.account === 'private' ? 'private' : 'public') })
+  res.set(result.headers)
+  if (result.status === 304) return res.status(304).end()
+  res.status(result.status).json(result.body)
+})
+app.post('/api/library/conversion/:operationId', requireAdmin, (req, res) => {
+  try { res.json({ ok: true, outputs: invokeLibraryConversion(req.params.operationId, req.body) }) }
+  catch (error) { res.status(400).json({ ok: false, error: error.message }) }
+})
+
 app.get('/api/auth/status', async (_req, res) => {
   const auth = await readJsonFile(ADMIN_AUTH_FILE)
   res.json({ ok: true, setupRequired: !auth?.passwordHash })
@@ -1800,7 +1816,7 @@ app.get('/api/visual-commands', requireAdmin, (req, res) => {
     return res.status(400).json({ ok: false, error: 'Account must be private or public.' })
   }
   const workflows = visualCommandStore.list(account || undefined).map(visualWorkflowPayload)
-  res.json({ ok: true, workflows, library: currentVisualNodeLibrary(), customNodes: visualCommandStore.listCustomNodes(), storageWarning: visualCommandStore.storageWarning() })
+  res.json({ ok: true, catalogue: getLibraryCatalogue(account), workflows, library: currentVisualNodeLibrary(), customNodes: visualCommandStore.listCustomNodes(), storageWarning: visualCommandStore.storageWarning() })
 })
 
 app.get('/api/custom-nodes', requireAdmin, (_req, res) => {

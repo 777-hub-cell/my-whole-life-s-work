@@ -179,7 +179,9 @@ fun MoreScreen(
         ),
         label = "more-page-transition"
     ) { targetPage ->
-    if (targetPage == "whatsapp-updates" && updatesRepository != null) {
+    if (targetPage == "app-updates" && updatesRepository != null) {
+        com.aharane.studio.features.updates.UpdatesScreen(updatesRepository, connected, onBack = { onPageChange("more") })
+    } else if (targetPage == "whatsapp-updates" && updatesRepository != null) {
         WhatsAppUpdatesScreen(
             repository = updatesRepository,
             selectedAccount = selectedChatAccount,
@@ -907,6 +909,14 @@ fun MoreScreen(
                         icon = null,
                         trailing = "›",
                         onClick = { dialog = "help" }
+                    )
+                    StudioDivider()
+                    StudioRow(
+                        "Updates",
+                        "Library, server and Android app updates",
+                        icon = null,
+                        trailing = "›",
+                        onClick = { onPageChange("app-updates") }
                     )
                     StudioDivider()
                     StudioRow(

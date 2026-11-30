@@ -9,11 +9,23 @@ data class VisualNode(
     val type: String,
     val x: Float = 32f,
     val y: Float = 80f,
-    val config: Map<String, String> = emptyMap()
+    val config: Map<String, String> = emptyMap(),
+    val originalConfig: String? = null
 ) {
     fun toJson(): JSONObject {
         val values = JSONObject()
+        val original = originalConfig?.let { runCatching { JSONObject(it) }.getOrNull() }
         config.forEach { (key, value) ->
+            val prior = original?.opt(key)
+            val display = when (prior) {
+                is JSONArray -> (0 until prior.length()).map { prior.optString(it) }.joinToString(", ")
+                null, JSONObject.NULL -> ""
+                else -> prior.toString()
+            }
+            if (original?.has(key) == true && value == display) {
+                values.put(key, prior)
+                return@forEach
+            }
             when (key) {
                 "aliases" -> values.put(key, JSONArray(value.split(',').map(String::trim).filter(String::isNotBlank)))
                 "milliseconds", "count", "selectableCount" -> values.put(key, value.toIntOrNull() ?: 0)
@@ -51,7 +63,8 @@ data class VisualNode(
                 type = json.optString("type"),
                 x = json.optDouble("x", 32.0).toFloat().coerceIn(0f, 10_000f),
                 y = json.optDouble("y", 80.0).toFloat().coerceIn(0f, 10_000f),
-                config = config
+                config = config,
+                originalConfig = configJson.toString()
             )
         }
     }
@@ -172,6 +185,8 @@ data class VisualSocket(
     }
 }
 
+data class VisualConfigurationField(val id: String, val label: String, val control: String, val required: Boolean = false, val options: List<String> = emptyList())
+
 data class VisualNodeDefinition(
     val type: String,
     val name: String,
@@ -179,7 +194,10 @@ data class VisualNodeDefinition(
     val category: String = "",
     val inputs: List<VisualSocket>,
     val outputs: List<VisualSocket>,
-    val version: Int = 1
+    val version: Int = 1,
+    val configurationFields: List<VisualConfigurationField> = emptyList(),
+    val available: Boolean = true,
+    val unavailableReason: String = ""
 ) {
     companion object {
         fun fromJson(json: JSONObject): VisualNodeDefinition {
@@ -197,7 +215,16 @@ data class VisualNodeDefinition(
                 category = json.optString("category"),
                 inputs = parse("inputs"),
                 outputs = parse("outputs"),
-                version = json.optInt("version", 1)
+                version = json.optInt("version", 1),
+                available = json.optBoolean("available", true),
+                unavailableReason = json.optString("unavailableReason"),
+                configurationFields = json.optJSONArray("configurationFields")?.let { fields ->
+                    (0 until fields.length()).map { index ->
+                        val field = fields.getJSONObject(index)
+                        val choices = field.optJSONArray("options") ?: JSONArray()
+                        VisualConfigurationField(field.getString("id"), field.getString("label"), field.getString("control"), field.optBoolean("required"), (0 until choices.length()).map { choices.getString(it) })
+                    }
+                }.orEmpty()
             )
         }
     }

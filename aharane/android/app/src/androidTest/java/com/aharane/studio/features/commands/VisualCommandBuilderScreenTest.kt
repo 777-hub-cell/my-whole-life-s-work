@@ -4,6 +4,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onAllNodesWithText
@@ -19,6 +20,7 @@ import android.view.KeyEvent
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
 import com.aharane.studio.core.design.AharaneTheme
 import com.aharane.studio.core.network.VisualCommandDataSource
 import org.json.JSONArray
@@ -51,10 +53,12 @@ class VisualCommandBuilderScreenTest {
         }
         compose.waitForIdle()
 
+        val root = compose.onRoot().fetchSemanticsNode().boundsInRoot
         val workspace = compose.onNodeWithTag("workflow-workspace").fetchSemanticsNode().boundsInRoot
         val trigger = compose.onNodeWithTag("node-card-trigger.command").fetchSemanticsNode().boundsInRoot
         val reply = compose.onNodeWithTag("node-card-message.replyText").fetchSemanticsNode().boundsInRoot
         assertTrue("Preview workspace must have measured bounds", workspace.width > 100f && workspace.height > 100f)
+        assertTrue("Default workspace should use more than 36% of the screen height", workspace.height > root.height * 0.36f)
         assertTrue("Preview trigger must be fully visible horizontally", trigger.left >= workspace.left - 1f && trigger.right <= workspace.right + 1f)
         assertTrue("Preview trigger must be fully visible vertically", trigger.top >= workspace.top - 1f && trigger.bottom <= workspace.bottom + 1f)
         assertTrue("Preview reply must be fully visible horizontally", reply.left >= workspace.left - 1f && reply.right <= workspace.right + 1f)
@@ -122,6 +126,37 @@ class VisualCommandBuilderScreenTest {
             ?.optJSONObject(0)?.optJSONObject("config")?.optString("command"))
         assertEquals("Hello from the builder", source.savedWorkflow()?.optJSONArray("nodes")
             ?.optJSONObject(2)?.optJSONObject("config")?.optString("text"))
+    }
+
+    @Test
+    fun anActionNodeCanBeDuplicatedFromItsConfigurationDialog() {
+        val source = FakeVisualCommandDataSource()
+        compose.setContent {
+            AharaneTheme(themeMode = "light") {
+                VisualCommandBuilderScreen(repository = source, connected = true, onBack = {})
+            }
+        }
+        compose.waitUntil(5_000) { source.readCount > 0 }
+        compose.waitUntil(5_000) {
+            compose.onAllNodesWithTag("node-library-search").fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onNodeWithTag("node-library-search").performTextInput("Text to number")
+        InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
+        compose.waitForIdle()
+        compose.waitUntil(10_000) {
+            compose.onAllNodesWithTag("add-node-value.toNumber").fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onNodeWithTag("add-node-value.toNumber").performScrollTo().performClick()
+        compose.waitUntil(10_000) {
+            compose.onAllNodesWithText("Duplicate node").fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onNodeWithText("Duplicate node").performScrollTo().performClick()
+        compose.waitUntil(10_000) {
+            compose.onAllNodesWithText("Apply").fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onNodeWithText("Apply").performScrollTo().performClick()
+        compose.waitForIdle()
+        assertEquals(2, compose.onAllNodesWithTag("node-card-value.toNumber").fetchSemanticsNodes().size)
     }
 
     @Test
@@ -229,9 +264,17 @@ class VisualCommandBuilderScreenTest {
         assertEquals("Category chips must share a horizontal row", allCategory.center.y, starterCategory.center.y, 2f)
         assertTrue("Category chips must advance horizontally", starterCategory.left > allCategory.left)
 
-        val firstNode = compose.onNodeWithTag("add-node-trigger.command").fetchSemanticsNode().boundsInRoot
-        val secondNode = compose.onNodeWithTag("add-node-message.replyText").fetchSemanticsNode().boundsInRoot
+        // Bounds clipped to a short viewport can make two offscreen items share
+        // the same edge. Compare layout bounds, then prove both rows are reachable.
+        val firstNode = compose.onNodeWithTag("add-node-trigger.command").getUnclippedBoundsInRoot()
+        val secondNode = compose.onNodeWithTag("add-node-message.replyText").getUnclippedBoundsInRoot()
         assertTrue("Nodes within a category must be listed vertically", secondNode.top > firstNode.top)
+        compose.onNodeWithTag("visual-command-node-library")
+            .performScrollToNode(hasTestTag("add-node-trigger.command"))
+        compose.onNodeWithTag("add-node-trigger.command").assertIsDisplayed()
+        compose.onNodeWithTag("visual-command-node-library")
+            .performScrollToNode(hasTestTag("add-node-message.replyText"))
+        compose.onNodeWithTag("add-node-message.replyText").assertIsDisplayed()
     }
 
     @Test

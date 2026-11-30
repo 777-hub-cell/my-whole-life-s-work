@@ -3,6 +3,11 @@ package com.aharane.studio.core.storage
 import android.content.Context
 import com.aharane.studio.core.model.*
 import java.util.UUID
+import androidx.room.withTransaction
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -10,7 +15,7 @@ class LocalChatRepository(context: Context) {
     private val secureDatabase = EncryptedChatDatabase.open(context.applicationContext)
     private val dao = secureDatabase.database.chatDao()
 
-    suspend fun saveConversations(rows: List<ChatSummary>): List<ChatSummary> {
+    suspend fun saveConversations(rows: List<ChatSummary>): List<ChatSummary> = secureDatabase.database.withTransaction {
         val preserved = rows.map { summary ->
             val previous = dao.conversation(summary.key.account.apiValue, summary.key.jid)
             summary.toRow().copy(
@@ -23,10 +28,23 @@ class LocalChatRepository(context: Context) {
             )
         }
         dao.putConversations(preserved)
-        return preserved.mapNotNull { row ->
+        preserved.mapNotNull { row ->
             dao.conversation(row.account, row.jid)?.toModel()
         }
     }
+
+    fun observeConversations(account: ChatAccount): Flow<List<ChatSummary>> =
+        dao.observeConversations(account.apiValue).map { rows -> rows.map { it.toModel() } }.distinctUntilChanged()
+
+    fun observeMessages(key: ConversationKey): Flow<List<ChatMessage>> =
+        combine(
+            dao.observeMessages(key.account.apiValue, key.jid),
+            dao.observeOutgoingMessages(key.account.apiValue, key.jid),
+            dao.observeOutgoingMedia(key.account.apiValue, key.jid)
+        ) { _, _, _ -> Unit }.map {
+            // Read all three tables in one snapshot, including outbox reconciliation.
+            secureDatabase.database.withTransaction { messages(key) }
+        }.distinctUntilChanged()
 
     suspend fun conversations(account: ChatAccount): List<ChatSummary> =
         dao.conversations(account.apiValue).map { it.toModel() }
@@ -175,9 +193,9 @@ class LocalChatRepository(context: Context) {
         }
     }
 
-    suspend fun saveMessages(conversation: ChatSummary, messages: List<ChatMessage>, hasOlder: Boolean? = null) {
+    suspend fun saveMessages(conversation: ChatSummary, messages: List<ChatMessage>, hasOlder: Boolean? = null) = secureDatabase.database.withTransaction {
         require(messages.all { it.key == conversation.key }) { "A message crossed its account or conversation boundary." }
-        val rows = messages.map { it.toRow() }
+        val rows = messages.map { protectedRow(it) }
         if (rows.isNotEmpty()) {
             dao.putMessages(rows)
             rows.forEach {
@@ -260,10 +278,11 @@ class LocalChatRepository(context: Context) {
     suspend fun hasOlderMessages(key: ConversationKey): Boolean =
         dao.conversation(key.account.apiValue, key.jid)?.hasOlderMessages ?: true
 
-    suspend fun recordOlderPage(key: ConversationKey, messages: List<ChatMessage>, hasMore: Boolean) {
+    suspend fun recordOlderPage(key: ConversationKey, messages: List<ChatMessage>, hasMore: Boolean) = secureDatabase.database.withTransaction {
+        require(messages.all { it.key == key }) { "An older message crossed its account or conversation boundary." }
         val current = dao.conversation(key.account.apiValue, key.jid)
             ?: error("The conversation is not cached yet.")
-        if (messages.isNotEmpty()) dao.putMessages(messages.filterNot { it.isViewOnce }.map { it.toRow() })
+        if (messages.isNotEmpty()) dao.putMessages(messages.filterNot { it.isViewOnce }.map { protectedRow(it) })
         val earliest = messages.minWithOrNull(compareBy<ChatMessage> { it.timestampMillis }.thenBy { it.messageId })
         val incomingOldest = earliest?.timestampMillis ?: 0L
         val oldOldest = current.oldestSyncedTimestampMillis
@@ -308,6 +327,16 @@ class LocalChatRepository(context: Context) {
 
     suspend fun clearCachedMediaMetadata(account: ChatAccount) {
         dao.clearCachedMediaMetadata(account.apiValue)
+    }
+
+    private suspend fun protectedRow(message: ChatMessage): ChatMessageRow {
+        val incoming = message.toRow()
+        val existing = dao.message(incoming.account, incoming.jid, incoming.messageId)
+        return if (incoming.isViewOnce || existing == null) incoming else incoming.copy(
+            cachedMediaPath = existing.cachedMediaPath,
+            cachedMediaSha256 = existing.cachedMediaSha256,
+            cachedMediaBytes = existing.cachedMediaBytes
+        )
     }
 
     fun close() = secureDatabase.database.close()

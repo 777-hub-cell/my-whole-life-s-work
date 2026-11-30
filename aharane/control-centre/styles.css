@@ -424,3 +424,9 @@ body.aharane-workspace-open .app{height:100dvh;min-height:100dvh;overflow:hidden
  .wb-command-screen .wb-lib-grid{grid-template-columns:1fr}
 }
 @media(prefers-reduced-motion:reduce){.wb-pane-splitter span{transition:none}}
+
+/* Library and Updates remain scrollable inside the full-screen workspace shell. */
+.wb-view .wb-engine-screen{height:100dvh;min-height:0;overflow:auto;overscroll-behavior:contain;display:block;box-sizing:border-box;padding-bottom:max(24px,env(safe-area-inset-bottom))}
+.wb-engine-screen .wb-action,.wb-engine-screen .wb-back{min-height:44px}
+.wb-lib-node:disabled{opacity:.6;cursor:not-allowed}
+.wb-engine-screen .wb-engine-detail>p,.wb-engine-screen .wb-inline-message{overflow-wrap:anywhere}

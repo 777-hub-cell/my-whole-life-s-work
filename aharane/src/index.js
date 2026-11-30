@@ -1239,7 +1239,19 @@ async function handleMessages(sessionId, currentSocket, event) {
       const allowedVisualSender = privileges.allowedPublicSender
       const firstConversationMessage = allowedToUseCommands && !await chatStore.hasConversation(sessionId, remoteJid)
       if (studioSettings.public.autoRead) await currentSocket.readMessages([message.key]).catch(() => {})
-      if (!allowedVisualSender) continue
+      if (!allowedVisualSender) {
+        if (messageText.startsWith(PUBLIC_COMMAND_PREFIX)) {
+          const reason = privileges.decisions.publicCommand.reason
+          logger.info({ event: 'whatsapp.command.ignored', sessionId, reason })
+          publishStudioEvent('whatsapp.command.ignored', { sessionId, reason })
+        }
+        continue
+      }
+      if (!allowedToUseCommands && messageText.startsWith(PUBLIC_COMMAND_PREFIX)) {
+        const reason = privileges.decisions.publicCommand.reason
+        logger.info({ event: 'whatsapp.command.ignored', sessionId, reason })
+        publishStudioEvent('whatsapp.command.ignored', { sessionId, reason })
+      }
       if (allowedToUseCommands && firstConversationMessage && studioSettings.public.welcomeMessage) {
         const welcome = await currentSocket.sendMessage(remoteJid, { text: studioSettings.public.welcomeMessage })
         await chatStore.recordMessage({ sessionId, message: welcome, socket: currentSocket })
@@ -1316,9 +1328,16 @@ async function handleMessages(sessionId, currentSocket, event) {
     const prefix = sessionId === 'private' ? PRIVATE_COMMAND_PREFIX : PUBLIC_COMMAND_PREFIX
     const parsedCommand = parseCommand(messageText, prefix)
     if (!parsedCommand) continue
-    if (!allowCommand(sessionId + ':' + (sessionId === 'private'
+    const commandIdentity = sessionId === 'private'
       ? ownerConfig.privateOwnerNumber
-      : senderNumberFromJid(senderJid)))) continue
+      : (senderNumberFromJid(senderJid) || senderJid || remoteJid)
+    if (!allowCommand(sessionId + ':' + commandIdentity)) {
+      if (sessionId === 'public') {
+        logger.info({ event: 'whatsapp.command.ignored', sessionId, command, reason: 'rate-limited' })
+        publishStudioEvent('whatsapp.command.ignored', { sessionId, command, reason: 'rate-limited' })
+      }
+      continue
+    }
 
     const command = parsedCommand.name.slice(0, 40)
     const visualWorkflows = visualCommandStore.findCommand(sessionId, parsedCommand.name)
@@ -1349,7 +1368,13 @@ async function handleMessages(sessionId, currentSocket, event) {
       publishStudioEvent('whatsapp.command.received', { sessionId, scope: sessionId, command, visual: true })
       continue
     }
-    if (!registry?.commands?.has(parsedCommand.name)) continue
+    if (!registry?.commands?.has(parsedCommand.name)) {
+      if (sessionId === 'public') {
+        logger.info({ event: 'whatsapp.command.ignored', sessionId, command, reason: 'unknown-command' })
+        publishStudioEvent('whatsapp.command.ignored', { sessionId, command, reason: 'unknown-command' })
+      }
+      continue
+    }
 
     try {
       const handled = await dispatchCommand({
@@ -1373,11 +1398,17 @@ async function handleMessages(sessionId, currentSocket, event) {
           },
         },
       })
-      if (!handled) continue
+      if (!handled) {
+        if (sessionId === 'public') {
+          publishStudioEvent('whatsapp.command.ignored', { sessionId, command, reason: 'authorization-denied' })
+        }
+        continue
+      }
       publishStudioEvent('whatsapp.command.received', { sessionId, scope: sessionId, command })
       publishStudioEvent('whatsapp.command.replied', { sessionId, scope: sessionId, command })
-    } catch {
-      logger.warn({ event: 'message.command-failed', sessionId, command })
+    } catch (error) {
+      logger.warn({ event: 'message.command-failed', sessionId, command, error: String(error?.message || error).slice(0, 180) })
+      publishStudioEvent('whatsapp.command.failed', { sessionId, command, error: 'Command handler failed.' })
     }
   }
 }

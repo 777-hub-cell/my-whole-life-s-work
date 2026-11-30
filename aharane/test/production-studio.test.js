@@ -789,6 +789,8 @@ test('Builder hides internal Library hashes and labels typed wires at the correc
  assert.ok(wires.includes('sourceLabel=portLabel(edge.from,edge.fromSocket'))
  assert.ok(wires.includes('targetLabel=portLabel(edge.to,edge.toSocket'))
  assert.ok(wires.includes('class="wb-wire-label"'))
+ const connectionHandler=workspace.slice(workspace.indexOf('function connectSockets(button){'),workspace.indexOf('function updateConfigField(target){'));
+ assert.ok(!connectionHandler.includes('portLabel('), 'Socket connection handling must not use the drawWires-local port label helper.');
  assert.ok(workspace.includes("row.onclick=event=>{event.preventDefault();event.stopPropagation();connectSockets(row)}"))
  assert.ok(workspace.includes("row.onkeydown=event=>"))
  assert.ok(workspace.includes('const priorScrollLeft=priorViewport?.scrollLeft||0,priorScrollTop=priorViewport?.scrollTop||0'))

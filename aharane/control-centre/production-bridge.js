@@ -1917,6 +1917,7 @@ async function openChatAppearanceP(){
  const loaded=await loadChatAppearanceP();if(!loaded)return;
  appearanceDraftP={...loaded};appearanceOptionsP();
 }
+window.openChatAppearanceP=openChatAppearanceP;
 function ensureChatToolsP(){
  const header=Q('.ch');if(!header)return;
  const search=Q('#chat-search-toggle');

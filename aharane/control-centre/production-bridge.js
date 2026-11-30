@@ -789,12 +789,15 @@ function pairViewP(){
      '<button class="btn p wa-pair-primary" id="prod-pair-code" type="button">Get pairing code</button>');
  }
  const connectionNotice=a.pairingSucceeded
-  ?'<div class="wa-pair-connection-note success">The replacement WhatsApp session is connected. Your previous session was kept until this new link was confirmed.</div>'
-  :connected
+  ?'<div class="wa-pair-connection-note success">The replacement link has connected successfully. Your previous session was kept until this new link was confirmed.</div>'
+  :connected||a.registered
    ?'<div class="wa-pair-connection-note">Your current WhatsApp session stays available until the replacement link is confirmed.</div>'
    :'';
  const progress=S.qrRequested&&!qrSeenP
   ?'<div class="wa-pair-progress" role="status"><span class="wa-pair-spinner" aria-hidden="true"></span><span>Contacting WhatsApp…</span></div>'
+  :'';
+ const cancel=pairAttemptActiveP()
+  ?'<button class="btn wa-pair-cancel" id="prod-cancel-pairing" type="button">Cancel pairing attempt</button>'
   :'';
  const error=a.pairingError
   ?'<div class="wa-pair-error" role="alert">'+escP(a.pairingError)+'</div>'
@@ -804,7 +807,7 @@ function pairViewP(){
   '<section class="wa-pair-intro"><span class="wa-pair-brand-mark" aria-hidden="true">'+ico('home')+'</span><div class="wa-pair-intro-copy"><h1 id="wa-pair-title">Link '+accountLabel+' account</h1><p class="'+(connected?'connected':'')+'">'+(connected?'WhatsApp is connected':'Choose how you want to link this WhatsApp account')+'</p></div></section>'+
   '<div class="wa-pair-method-switch" role="tablist" aria-label="Choose a pairing method"><button type="button" role="tab" aria-selected="'+(!isQr)+'" class="'+(isQr?'':'active')+'" data-pm="pin">Pairing code</button><button type="button" role="tab" aria-selected="'+isQr+'" class="'+(isQr?'active':'')+'" data-pm="qr">QR code</button></div>'+
   (connectionNotice?'<div class="wa-pair-connection-wrap">'+connectionNotice+'</div>':'')+
-  '<section class="card wa-pair-main-panel" aria-label="'+(isQr?'QR code pairing':'Pairing code connection')+'">'+methodPanel+progress+error+'</section>'+
+  '<section class="card wa-pair-main-panel" aria-label="'+(isQr?'QR code pairing':'Pairing code connection')+'">'+methodPanel+progress+cancel+error+'</section>'+
   '<button class="btn wa-pair-bottom-back" id="prod-pair-back-bottom" type="button">Back to accounts</button>'+
   '</main>';
 }

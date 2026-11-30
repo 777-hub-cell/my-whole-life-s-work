@@ -32,6 +32,8 @@ try {
   // screens are still the real app; API fixtures are isolated to this screenshot run.
   let savedWorkflow = null;
   let offlineNetwork = false;
+  let forceEmptyChats = false;
+  let pairingRequested = false;
   const sampleLibrary = [
     { category: "Triggers and events", nodes: [
       { type: "trigger.command", name: "Command trigger", description: "Start on an allowed WhatsApp command.", ports: { inputs: [], outputs: [{ id: "next", label: "Next", type: "exec" }, { id: "messageText", label: "Message text", type: "string" }] } },
@@ -78,8 +80,8 @@ try {
     else if (path === "status") body = {
       ok: true,
       accounts: {
-        private: { connected: false, registered: false },
-        public: { connected: false, registered: false }
+        private: { connected: false, registered: false, state: pairingRequested ? "pairing" : "not-paired", pairingInProgress: pairingRequested },
+        public: { connected: false, registered: false, state: "not-paired" }
       }
     };
     else if (path === "studio/snapshot") body = { ok: true, uptimeSeconds: 0 };
@@ -112,7 +114,22 @@ try {
     else if (path === "engines/text_transform") body = { ok: true, engine: sampleEngine, executionAvailable: true };
     else if (path === "engines/text_transform/capabilities") body = { ok: true, revision: 1, capabilities: { contractVersion: 1, permissions: [], neverGranted: ["filesystem", "process", "shell", "whatsapp"], limits: { timeoutMs: 10000 } }, diagnostics: { findings: [] } };
     else if (path === "engines/text_transform/run") body = { ok: true, outcome: "success", outputs: { result: "sample" }, durationMs: 2, networkCalls: 0 };
-    else if (path === "chats/private") body = { ok: true, chats: sampleChats, preferences: { pinned: [], muted: [], archived: [] } };
+    else if (path === "accounts/private/pair-code" && route.request().method() === "POST") {
+      pairingRequested = true;
+      body = { ok: true, pairingCode: "ABCD1234" };
+    }
+    else if (path === "accounts/private/qr" && route.request().method() === "POST") {
+      pairingRequested = true;
+      body = { ok: true };
+    }
+    else if (path === "accounts/private/qr" && route.request().method() === "GET") {
+      body = { ok: true, qr: "aharane-pairing-test-qr", state: pairingRequested ? "pairing" : "not-paired", pairingInProgress: pairingRequested, pairingSucceeded: false, pairingError: "" };
+    }
+    else if (path === "accounts/private/cancel-pairing" && route.request().method() === "POST") {
+      pairingRequested = false;
+      body = { ok: true };
+    }
+    else if (path === "chats/private") body = { ok: true, chats: forceEmptyChats ? [] : sampleChats, preferences: { pinned: [], muted: [], archived: [] } };
     else if (path.startsWith("chats/private/") && path.includes("/sync")) body = {
       ok: true, messages: sampleMessages, pollUpdates: [],
       deletedMessageIds: [], remoteDeletedMessages: [],
@@ -383,6 +400,43 @@ try {
   if (await page.locator("#scrim.open").count()) throw new Error("Chat Appearance must be a page, not a bottom sheet.");
   await shot("27-chat-appearance-page-mobile");
   await page.locator("#chat-appearance-page [data-app-action='back']").click();
+
+  // Verify the empty-chat CTA opens the same full-screen pairing page as Home,
+  // and that the page returns to the tab that launched it.
+  forceEmptyChats = true;
+  pairingRequested = false;
+  await page.reload({ waitUntil: "domcontentloaded" });
+  await page.waitForFunction(() => document.body.classList.contains("aharane-authenticated"), null, { timeout: 15000 });
+  await activateNav("Chats");
+  await page.waitForSelector(".chats-empty [data-pair-account='private']", { timeout: 15000 });
+  await page.locator(".chats-empty [data-pair-account='private']").click();
+  await page.waitForSelector(".wa-pair-page", { timeout: 10000 });
+  if (await page.locator("#nav").evaluate(el => getComputedStyle(el).display !== "none") === true) {
+    throw new Error("Pairing should open as a full-screen in-app flow without the bottom navigation.");
+  }
+  if (await page.locator(".wa-pair-page #wa-pair-title").innerText() !== "Link Private account") {
+    throw new Error("The Private WhatsApp pairing page did not open from Chats.");
+  }
+  await page.locator("#prod-pair-code").click();
+  await page.waitForSelector(".wa-pair-code-display strong", { timeout: 10000 });
+  if ((await page.locator(".wa-pair-code-display strong").innerText()).trim() !== "ABCD1234") {
+    throw new Error("The pairing-code response was not displayed in the code panel.");
+  }
+  await shot("29-whatsapp-pairing-code-mobile");
+  await page.locator('[data-pm="qr"]').click();
+  await page.locator("#prod-qr-request").click();
+  await page.waitForSelector("#prod-qr-panel svg", { timeout: 10000 });
+  await shot("30-whatsapp-pairing-qr-mobile");
+  await page.locator("#prod-pair-back").click();
+  await page.waitForSelector(".chats-empty [data-pair-account='private']", { timeout: 10000 });
+  if (await page.locator("#nav").evaluate(el => getComputedStyle(el).display === "none")) {
+    throw new Error("Returning from pairing should restore the Chats navigation.");
+  }
+  forceEmptyChats = false;
+  pairingRequested = false;
+  await page.reload({ waitUntil: "domcontentloaded" });
+  await page.waitForFunction(() => document.body.classList.contains("aharane-authenticated"), null, { timeout: 15000 });
+
   await page.setViewportSize({ width: 1440, height: 1000 });
   await activateNav("Chats");
   await page.locator(".chat-row-wrap .row").first().click();

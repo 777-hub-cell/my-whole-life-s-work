@@ -22,7 +22,7 @@ import {
 } from './policy.js'
 import { scheduledDestinationError } from './schedule-destination.js'
 import { createAccountRuntime } from './account-runtime.js'
-import { resolveWhatsAppConnectTimeoutMs } from './whatsapp-connection-settings.js'
+import { resolveWhatsAppConnectTimeoutMs, resolveWhatsAppReadyTimeoutMs } from './whatsapp-connection-settings.js'
 import {
   WHATSAPP_LIBRARY,
   WHATSAPP_TRANSPORT_CONTRACT_VERSION,
@@ -50,6 +50,7 @@ import { discoverEnvironmentRows } from './environment-discovery.js'
 import { createActivityStore } from './activity-store.js'
 import { createAiReplyService } from './ai-reply.js'
 import { groupSystemNotificationText } from './group-system-text.js'
+import { createCommandServices } from './command-services.js'
 import { createVisualCommandStore, normalizeWorkflow, assertSupportedWorkflowSchema, exportWorkflow, importWorkflow, validateWorkflow, executeVisualWorkflow, currentVisualNodeLibrary, registerEngineNode, unregisterEngineNode } from './visual-command-builder.js'
 
 const APP_NAME = 'Aharane'
@@ -90,6 +91,7 @@ const execFileAsync = promisify(execFile)
 const scryptAsync = promisify(scrypt)
 const logger = pino({ level: process.env.LOG_LEVEL || 'info' })
 const aiReplyService = createAiReplyService({ env: process.env })
+const commandServices = createCommandServices({ aiReplyService, publicAiEnabled: String(process.env.AHARANE_PUBLIC_AI_COMMANDS || '').trim().toLowerCase() === 'true' })
 
 if (HOST !== '127.0.0.1') {
   throw new Error('AHARANE_HOST must remain bound to 127.0.0.1')
@@ -1348,6 +1350,13 @@ async function handleMessages(sessionId, currentSocket, event) {
         }),
         context: {
           socket: visualWorkflowSocket,
+          services: commandServices,
+          sendImage: async (image, caption = '') => {
+            if (!Buffer.isBuffer(image) || !image.length) throw new Error('No image to send.')
+            const sent = await currentSocket.sendMessage(remoteJid, { image, caption: String(caption).slice(0, 200) }, { quoted: message })
+            await chatStore.recordMessage({ sessionId, message: sent, socket: currentSocket })
+            return sent
+          },
           reply: async value => {
             if (studioSettings[sessionId].showTyping) await currentSocket.sendPresenceUpdate('composing', remoteJid).catch(() => {})
             try {
@@ -1372,7 +1381,7 @@ async function handleMessages(sessionId, currentSocket, event) {
 publicCommandRegistry = await loadCommandRegistry(new URL('../commands/', import.meta.url), { scope: 'public' })
 privateCommandRegistry = await loadCommandRegistry(new URL('../private-commands/', import.meta.url), { scope: 'private' })
 
-logger.info({ event: 'whatsapp.transport-configured', connectTimeoutMs: WHATSAPP_CONNECT_TIMEOUT_MS, readinessTimeoutMs: WHATSAPP_CONNECT_TIMEOUT_MS + 10_000 })
+logger.info({ event: 'whatsapp.transport-configured', connectTimeoutMs: WHATSAPP_CONNECT_TIMEOUT_MS, readinessTimeoutMs: resolveWhatsAppReadyTimeoutMs(WHATSAPP_CONNECT_TIMEOUT_MS) })
 accountRuntime = createAccountRuntime({
   authDirs: { public: AUTH_DIR, private: PRIVATE_AUTH_DIR },
   loadAuthState: useMultiFileAuthState,

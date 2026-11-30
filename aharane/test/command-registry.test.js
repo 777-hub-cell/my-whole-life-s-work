@@ -5,8 +5,8 @@ import { loadCommandRegistry, dispatchCommand, parseCommand } from '../src/comma
 test('public and private command registries are separate namespaces', async () => {
   const publicRegistry = await loadCommandRegistry(new URL('../commands/', import.meta.url), { scope: 'public' })
   const privateRegistry = await loadCommandRegistry(new URL('../private-commands/', import.meta.url), { scope: 'private' })
-  assert.equal(publicRegistry.canonical.length, 76)
-  assert.equal(new Set(publicRegistry.canonical.map(command => command.name)).size, 76)
+  assert.equal(publicRegistry.canonical.length, 84)
+  assert.equal(new Set(publicRegistry.canonical.map(command => command.name)).size, 84)
   assert.ok(publicRegistry.commands.has('help'))
   assert.ok(publicRegistry.commands.has('ping'))
   assert.equal(privateRegistry.commands.size, 0)

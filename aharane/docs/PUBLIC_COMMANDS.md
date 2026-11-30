@@ -84,9 +84,17 @@ Commands use bounded inputs and replies. Network-independent tools perform actua
 | `guess` | `commands/game/guess.js` | `test/fun-game-commands.test.js` |
 | `trivia` | `commands/game/trivia.js` | `test/fun-game-commands.test.js` |
 | `answer` | `commands/game/answer.js` | `test/fun-game-commands.test.js` |
+| `qr` | `commands/media/qr.js` | `test/media-info-ai-commands.test.js` |
+| `avatar` | `commands/media/avatar.js` | `test/media-info-ai-commands.test.js` |
+| `wiki` | `commands/info/wiki.js` | `test/media-info-ai-commands.test.js` |
+| `define` | `commands/info/define.js` | `test/media-info-ai-commands.test.js` |
+| `weather` | `commands/info/weather.js` | `test/media-info-ai-commands.test.js` |
+| `country` | `commands/info/country.js` | `test/media-info-ai-commands.test.js` |
+| `ask` | `commands/ai/ask.js` | `test/media-info-ai-commands.test.js` |
+| `summarize` | `commands/ai/summarize.js` | `test/media-info-ai-commands.test.js` |
 | `help` | `commands/help.js` | `test/public-commands.test.js` |
 | `ping` | `commands/ping.js` | `test/command-registry.test.js` |
 
-`trivia` keeps one live question per chat in memory for two minutes (lost on restart by design); `answer` only checks that chat's question. `mock` and `clap` bound their input; `rps`, `guess`, `eightball` and `coinflip` use Node crypto randomness. There is deliberately no public AI command: the existing AI reply service spends the owner's provider key and is a private reply drafter, so exposing it to every chat would be an unmetered quota risk. Media-processing and download commands are not implemented because they need new dependencies or arbitrary network fetches; they are not claimed.
+`trivia` keeps one live question per chat in memory for two minutes (lost on restart by design); `answer` only checks that chat's question. `mock` and `clap` bound their input; `rps`, `guess`, `eightball` and `coinflip` use Node crypto randomness. Media, info and AI commands use `src/command-services.js`. Outbound requests go only to a fixed list of HTTPS API hosts (no redirects, 8 s timeout, size caps, no user-supplied URLs), so a chat user cannot make the server contact an address they typed. `qr` and `avatar` send an image fetched from those providers; `wiki`, `define`, `weather` and `country` read public keyless APIs and say plainly when nothing is found or a service is down. `ask` and `summarize` spend the owner's Groq key, so they are **off unless the owner sets `AHARANE_PUBLIC_AI_COMMANDS=true`**, need `GROQ_API_KEY`, and are limited to 5 requests per chat per 10 minutes and 60 per hour server-wide. Download commands (fetching arbitrary media from user-supplied links) are still not implemented and are not claimed.
 
 All backend checks run through GitHub Actions `npm run check`. No live-server or production change is needed for these tests.

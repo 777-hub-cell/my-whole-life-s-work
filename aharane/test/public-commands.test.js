@@ -286,8 +286,8 @@ test('random commands validate bounds and produce the advertised values',async()
   assert.match(await run('sum','1e308 1e308'),/^Cannot run/)
 })
 test('command inventory has distinct source implementations, usage and examples',()=>{
-  assert.equal(registry.canonical.length,76)
-  for(const category of ["fun","game"]) assert.ok(registry.canonical.some(c=>c.category===category),category)
+  assert.equal(registry.canonical.length,84)
+  for(const category of ["fun","game","media","info","ai"]) assert.ok(registry.canonical.some(c=>c.category===category),category)
   for(const c of registry.canonical) {
     assert.equal(c.scope,'public')
     assert.ok(c.category && c.description && c.usage && c.example,c.name)

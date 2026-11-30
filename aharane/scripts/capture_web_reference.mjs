@@ -33,6 +33,7 @@ try {
   let savedWorkflow = null;
   let offlineNetwork = false;
   let pairingRequested = false;
+  const apiFixtureTrace = [];
   const sampleLibrary = [
     { category: "Triggers and events", nodes: [
       { type: "trigger.command", name: "Command trigger", description: "Start on an allowed WhatsApp command.", ports: { inputs: [], outputs: [{ id: "next", label: "Next", type: "exec" }, { id: "messageText", label: "Message text", type: "string" }] } },
@@ -84,6 +85,7 @@ try {
         public: { connected: false, registered: false, state: "not-paired" }
       }
     };
+    if (path === "status") apiFixtureTrace.push({ path, pairingRequested, body: JSON.parse(JSON.stringify(body)) });
     else if (path === "studio/snapshot") body = { ok: true, uptimeSeconds: 0 };
     else if (path === "owners") body = { ok: true, owners: { privateOwnerNumber: "2348000000001", publicBotNumber: "2348000000002", publicOwnerNumber: "2348000000001" } };
     else if (path === "env") body = { ok: true, env: [] };
@@ -437,7 +439,21 @@ try {
     throw new Error("Chats must not contain a WhatsApp pairing shortcut; pairing belongs to Home.");
   }
   await activateNav("Home");
-  await page.waitForSelector("#view [data-pair-account='private']", { timeout: 10000 });
+  await page.waitForSelector("#view h1", { timeout: 10000 });
+  try {
+    await page.waitForSelector("#view [data-pair-account='private']", { timeout: 10000 });
+  } catch (error) {
+    const diagnostics = {
+      viewText: await page.locator("#view").innerText().catch(() => "unavailable"),
+      viewHtml: await page.locator("#view").innerHTML().catch(() => "missing #view"),
+      navLabels: await page.locator("#nav button").allTextContents().catch(() => []),
+      navDisplay: await page.locator("#nav").evaluate(el => getComputedStyle(el).display).catch(() => "missing #nav"),
+      statusFixture: apiFixtureTrace,
+      browserErrors
+    };
+    console.error("Home did not render the expected Private link action:", JSON.stringify(diagnostics));
+    throw error;
+  }
   await page.locator("#view [data-pair-account='private']").click();
   await page.waitForSelector("#view h1", { timeout: 10000 });
   if (await page.locator("#nav").evaluate(el => getComputedStyle(el).display) !== "none") {

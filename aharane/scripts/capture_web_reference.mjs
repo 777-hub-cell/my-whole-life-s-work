@@ -83,7 +83,7 @@ try {
       }
     };
     else if (path === "studio/snapshot") body = { ok: true, uptimeSeconds: 0 };
-    else if (path === "owners") body = { ok: true, owners: {} };
+    else if (path === "owners") body = { ok: true, owners: { privateOwnerNumber: "2348000000001", publicBotNumber: "2348000000002", publicOwnerNumber: "2348000000001" } };
     else if (path === "env") body = { ok: true, env: [] };
     else if (path === "metrics") body = { ok: true, hourlyMessages: [] };
     else if (path.startsWith("activity")) body = { ok: true, entries: [] };

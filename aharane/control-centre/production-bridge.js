@@ -1487,7 +1487,7 @@ async function messageActionP(action,index,emoji=''){
  if(action==='reply'){setReply(index);return}
  if(action==='select'){P.bulkMode=true;P.selectedMessageIds.add(message.id);drawMsgs();updateBulkBarP();return}
  if(action==='copy'){
-  const text=message.t||message.f||({img:'Photo',vid:'Video',vn:'Voice note'}[message.k]||'Attachment');
+  const text=message.t||message.f||({img:'Photo',vid:'Video',vn:'Voice note',sticker:'Sticker'}[message.k]||'Attachment');
   try{await navigator.clipboard.writeText(text);notifyP('Message copied')}catch{notifyP('Copy is not available in this browser')}
   return;
  }

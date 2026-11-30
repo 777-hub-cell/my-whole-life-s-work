@@ -311,6 +311,15 @@ try {
   await page.waitForSelector(".chat-row-wrap", { timeout: 15000 });
   await delay(250);
   await shot("15-chat-list-mobile");
+  const overflowButton = page.locator("#chat-list-more");
+  if (await overflowButton.count() !== 1) throw new Error("The chat list should have exactly one three-dot overflow button.");
+  await overflowButton.click();
+  await page.waitForSelector("#chat-list-more-menu [data-chat-list-action='visibility']");
+  if (await page.locator("#chat-list-more-menu [data-chat-list-action='starred']").count() !== 1) {
+    throw new Error("Chat visibility and Starred messages must both stay inside the overflow menu.");
+  }
+  await shot("23-chat-list-overflow-mobile");
+  await overflowButton.click();
   await page.locator(".chat-row-wrap .row").first().click();
   await page.waitForSelector("#chat.open #msgs .b", { timeout: 15000 });
   await delay(250);

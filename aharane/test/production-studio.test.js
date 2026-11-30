@@ -187,11 +187,9 @@ test('Base Studio Files and Chats render contextual empty states without dead se
  assert.ok(css.includes('.files-empty,.chats-empty'))
  const bridge=await read('../control-centre/production-bridge.js')
  const chats=bridge.slice(bridge.indexOf('const chatsBaseP=chatsV;'),bridge.indexOf('filesV=filesScreenP'))
- assert.ok(chats.includes("let title='Link your '+accountName"))
- assert.ok(chats.includes('data-pair-account='))
- assert.ok(chats.includes('data-action="reconnect"'))
- assert.ok(chats.includes('Re-pair account'))
- assert.ok(chats.includes('Continue pairing'))
+ const home=bridge.slice(bridge.indexOf('function homeViewP(){'),bridge.indexOf('function installFileSaveLifecycleP(){'))
+ assert.ok(home.includes('data-pair-account='), 'Home account rows own the pairing entry point.')
+ assert.ok(!chats.includes('data-pair-account='), 'Chats must not expose pairing entry points.')
 })
  
 test('ENV and Home display useful empty states instead of blank panels', async () => {

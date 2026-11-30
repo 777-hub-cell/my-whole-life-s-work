@@ -333,6 +333,13 @@ try {
   await page.waitForSelector("#chat.open #msgs .b", { timeout: 15000 });
   await delay(250);
   await shot("16-chat-conversation-mobile");
+  await page.waitForFunction(() => !document.querySelector("#chat-sync-state.chat-loading-state"), null, { timeout: 15000 });
+  await page.locator('#msgs .b[data-i="4"]').evaluate(element => { element.dataset.instantReopenProbe = "preserved"; });
+  await page.locator("#cb").click();
+  await page.waitForSelector(".chat-row-wrap", { timeout: 10000 });
+  await page.locator(".chat-row-wrap .row").first().click();
+  await page.waitForFunction(() => document.querySelector('#msgs .b[data-i="4"]')?.dataset.instantReopenProbe === "preserved", null, { timeout: 5000 });
+  await shot("24-chat-instant-reopen-mobile");
   const mobileTarget = page.locator('#msgs .b[data-i="4"]');
   const mobileTargetBox = await mobileTarget.boundingBox();
   if (!mobileTargetBox) throw new Error("The sample message for the reaction picker is not visible.");

@@ -467,7 +467,7 @@ try {
     throw error;
   }
   await page.locator("#view [data-pair-account='private']").click();
-  await page.waitForSelector("#view h1", { timeout: 10000 });
+  await page.waitForFunction(() => (document.querySelector("#view h1")?.textContent || "").trim() === "Link Private account", null, { timeout: 10000 });
   if (await page.locator(".nav").evaluate(el => getComputedStyle(el).display) !== "none") {
     throw new Error("Home-launched pairing should open as a full-screen page without bottom navigation.");
   }
@@ -491,7 +491,7 @@ try {
   }, null, { timeout: 10000 });
   await activateNav("Home");
   await page.locator("#view [data-pair-account='public']").click();
-  await page.waitForSelector("#view h1", { timeout: 10000 });
+  await page.waitForFunction(() => (document.querySelector("#view h1")?.textContent || "").trim() === "Link Public account", null, { timeout: 10000 });
   const publicNumber = await page.locator("#view .card .d").filter({ hasText: "Public bot WhatsApp number" }).innerText();
   if (!publicNumber.includes("+2348000000002")) {
     throw new Error("The Public pairing page did not use its own saved WhatsApp number.");

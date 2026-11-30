@@ -129,6 +129,37 @@ class VisualCommandBuilderScreenTest {
     }
 
     @Test
+    fun anActionNodeCanBeDuplicatedFromItsConfigurationDialog() {
+        val source = FakeVisualCommandDataSource()
+        compose.setContent {
+            AharaneTheme(themeMode = "light") {
+                VisualCommandBuilderScreen(repository = source, connected = true, onBack = {})
+            }
+        }
+        compose.waitUntil(5_000) { source.readCount > 0 }
+        compose.waitUntil(5_000) {
+            compose.onAllNodesWithTag("node-library-search").fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onNodeWithTag("node-library-search").performTextInput("Text to number")
+        InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
+        compose.waitForIdle()
+        compose.waitUntil(10_000) {
+            compose.onAllNodesWithTag("add-node-value.toNumber").fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onNodeWithTag("add-node-value.toNumber").performScrollTo().performClick()
+        compose.waitUntil(10_000) {
+            compose.onAllNodesWithText("Duplicate node").fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onNodeWithText("Duplicate node").performScrollTo().performClick()
+        compose.waitUntil(10_000) {
+            compose.onAllNodesWithText("Apply").fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onNodeWithText("Apply").performScrollTo().performClick()
+        compose.waitForIdle()
+        assertEquals(2, compose.onAllNodesWithTag("node-card-value.toNumber").fetchSemanticsNodes().size)
+    }
+
+    @Test
     fun customNodeManagerExposesTheCompleteSafeTypedOperatorSet() {
         val source = FakeVisualCommandDataSource()
         compose.setContent {

@@ -245,14 +245,60 @@ function quotedMessageText(message) {
     content.imageMessage?.caption || content.videoMessage?.caption || '')
 }
 
+const FORBIDDEN_CONFIG_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
+const MAX_CONFIG_DEPTH = 6
+const MAX_CONFIG_VALUES = 500
+
+// Structured configuration (for example a JSON or list-of-records field) is kept, within hard bounds,
+// instead of being flattened to "[object Object]" or dropped. Anything beyond the bounds is omitted,
+// never rewritten into something else.
+function cleanStructured(value, depth, budget) {
+  if (value === null) return null
+  if (typeof value === 'string') return textValue(value, 2000)
+  if (typeof value === 'number') return Number.isFinite(value) ? value : undefined
+  if (typeof value === 'boolean') return value
+  if (depth >= MAX_CONFIG_DEPTH || budget.left <= 0) return undefined
+  if (Array.isArray(value)) {
+    const out = []
+    for (const item of value.slice(0, 50)) {
+      if (budget.left <= 0) break
+      budget.left -= 1
+      const cleaned = cleanStructured(item, depth + 1, budget)
+      if (cleaned !== undefined) out.push(cleaned)
+    }
+    return out
+  }
+  if (typeof value === 'object') {
+    const out = {}
+    for (const [key, item] of Object.entries(value).slice(0, 40)) {
+      if (budget.left <= 0) break
+      if (FORBIDDEN_CONFIG_KEYS.has(key) || key.length > 80) continue
+      budget.left -= 1
+      const cleaned = cleanStructured(item, depth + 1, budget)
+      if (cleaned !== undefined) out[key] = cleaned
+    }
+    return out
+  }
+  return undefined
+}
+
 function cleanConfig(config) {
   if (!config || typeof config !== 'object' || Array.isArray(config)) return {}
   const result = {}
+  const budget = { left: MAX_CONFIG_VALUES }
   for (const [key, value] of Object.entries(config).slice(0, 40)) {
+    if (FORBIDDEN_CONFIG_KEYS.has(key) || key.length > 80) continue
     if (typeof value === 'string') result[key] = textValue(value, 2000)
     else if (typeof value === 'number' && Number.isFinite(value)) result[key] = value
     else if (typeof value === 'boolean') result[key] = value
-    else if (Array.isArray(value)) result[key] = value.slice(0, 20).map(item => textValue(item, 64))
+    else if (Array.isArray(value)) {
+      // Lists of plain values keep their established shape; lists that contain records are kept as records.
+      result[key] = value.some(item => item !== null && typeof item === 'object')
+        ? cleanStructured(value, 1, budget)
+        : value.slice(0, 20).map(item => textValue(item, 64))
+    } else if (value !== null && typeof value === 'object') {
+      result[key] = cleanStructured(value, 1, budget)
+    }
   }
   return result
 }

@@ -153,3 +153,36 @@ test('revision increments on each save, survives restart, and stale saves are re
   assert.equal(reopened.get(draft.id).revision, 4)
   assert.equal(reopened.get(draft.id).schemaVersion, WORKFLOW_SCHEMA_VERSION)
 })
+
+test('structured node configuration survives normalisation instead of being flattened or dropped', () => {
+  const workflow = normalizeWorkflow({
+    nodes: [{
+      id: 'n1', type: 'future.node',
+      config: {
+        text: 'hello', count: 3, flag: false,
+        record: { title: 'A', nested: { deep: [1, 2, { ok: true }] } },
+        rows: [{ name: 'x', value: 1 }, { name: 'y', value: 2 }],
+        plainList: ['a', 'b'],
+        __proto__: { polluted: true },
+        constructor: { bad: 1 },
+      },
+    }],
+  })
+  const config = workflow.nodes[0].config
+  assert.deepEqual(config.record, { title: 'A', nested: { deep: [1, 2, { ok: true }] } })
+  assert.deepEqual(config.rows, [{ name: 'x', value: 1 }, { name: 'y', value: 2 }])
+  assert.deepEqual(config.plainList, ['a', 'b'])
+  assert.equal(config.text, 'hello')
+  assert.equal(Object.hasOwn(config, 'constructor'), false)
+  assert.equal(({}).polluted, undefined)
+  assert.equal(workflow.nodes[0].type, 'future.node')
+})
+
+test('structured configuration is bounded in depth and size and never becomes "[object Object]"', () => {
+  let deep = { leaf: 1 }
+  for (let i = 0; i < 10; i += 1) deep = { child: deep }
+  const config = normalizeWorkflow({ nodes: [{ id: 'n', type: 't', config: { deep, big: Array.from({ length: 80 }, (_, i) => ({ i })) } }] }).nodes[0].config
+  assert.ok(JSON.stringify(config.deep).length < 200)
+  assert.ok(config.big.length <= 50)
+  assert.ok(!JSON.stringify(config).includes('[object Object]'))
+})

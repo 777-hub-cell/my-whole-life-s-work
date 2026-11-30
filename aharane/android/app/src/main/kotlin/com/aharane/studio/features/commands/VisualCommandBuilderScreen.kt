@@ -1295,7 +1295,18 @@ fun VisualCommandBuilderScreen(
                 edit { current -> current.copy(edges = current.edges.filterNot { it.from == configuredNode.id || it.to == configuredNode.id }) }
                 pendingSocket = null
                 configNodeId = null
-            }
+            },
+            // A workflow has exactly one trigger, so only action nodes can be duplicated.
+            onDuplicate = if (configuredNode.type.startsWith("trigger.")) null else ({
+                val copy = configuredNode.copy(
+                    id = java.util.UUID.randomUUID().toString(),
+                    x = (configuredNode.x + 40f).coerceAtMost(10_000f),
+                    y = (configuredNode.y + 40f).coerceAtMost(10_000f)
+                )
+                edit { current -> current.copy(nodes = current.nodes + copy) }
+                selectedNodeId = copy.id
+                configNodeId = copy.id
+            })
         )
     }
 
@@ -1818,7 +1829,8 @@ private fun NodeConfigurationDialog(
     onDismiss: () -> Unit,
     onApply: (Map<String, String>) -> Unit,
     onDelete: () -> Unit,
-    onDisconnect: () -> Unit
+    onDisconnect: () -> Unit,
+    onDuplicate: (() -> Unit)? = null
 ) {
     var config by remember(node.id) { mutableStateOf(node.config) }
     val fields = when (node.type) {
@@ -1957,6 +1969,10 @@ private fun NodeConfigurationDialog(
                     Text(it.message, color = CommandStudioPalette.Bad, fontSize = 13.5.sp)
                     Text("Fix: " + it.fix, color = CommandStudioPalette.Muted, fontSize = 10.5.sp)
                 }
+            }
+            if (onDuplicate != null) {
+                Spacer(Modifier.height(9.dp))
+                CommandActionButton("Duplicate node", compact = true, onClick = onDuplicate)
             }
             Spacer(Modifier.height(9.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {

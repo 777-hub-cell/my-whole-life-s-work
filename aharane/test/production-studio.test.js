@@ -659,6 +659,8 @@ test('WhatsApp pairing opens only from Home and returns to Home immediately', as
   assert.ok(pairView.includes('setPairingNavigationP(true)'), 'Pairing rerenders must keep the navigation hidden.')
   assert.ok(leave.includes('setPairingNavigationP(false)'), 'Returning Home must restore the navigation.')
   const chats=bridge.slice(bridge.indexOf('const chatsBaseP=chatsV;'),bridge.indexOf('filesV=filesScreenP'))
+  const capture=await read('../scripts/capture_web_reference.mjs')
+  assert.ok(capture.includes('Link Private account')&&capture.includes('Link Public account'), 'The browser capture must wait for the correct pairing page before checking full-screen state.')
   assert.ok(openPair.includes("S.tab='home';S.sub='pair'"), 'Opening an account from Home must display its dedicated pairing page.')
   assert.ok(openPair.includes("S.pm='pin';qrSeenP=''"), 'Opening either account must reset stale QR state and show its own pairing-code method.')
   assert.ok(!openPair.includes('pairReturn'), 'Pairing navigation must not depend on a shortcut from another tab.')

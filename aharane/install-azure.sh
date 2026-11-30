@@ -254,6 +254,13 @@ admin_token="$(sed -n 's/^AHARANE_ADMIN_TOKEN=//p' "$ENV_FILE" | tail -1 | tr -d
 chown root:"$SERVICE_USER" "$ENV_FILE"
 chmod 0640 "$ENV_FILE"
 
+# Outgoing browser voice notes are converted to Ogg/Opus with FFmpeg. Without it the
+# Studio reports a clear 503 for voice notes only; everything else keeps working.
+if ! command -v ffmpeg >/dev/null 2>&1; then
+  echo "FFmpeg not found; attempting to install it for voice-note conversion..."
+  (apt-get install -y ffmpeg >/dev/null 2>&1 || sudo -n apt-get install -y ffmpeg >/dev/null 2>&1) \
+    || echo "WARNING: could not install FFmpeg. Install it manually (sudo apt install ffmpeg) to enable voice notes."
+fi
 runuser -u "$SERVICE_USER" -- npm --prefix "$RELEASE" install --omit=dev --no-audit --no-fund
 echo "Checking Azure host outbound access to WhatsApp WebSocket endpoint..."
 runuser -u "$SERVICE_USER" -- node "$RELEASE/scripts/diagnose-whatsapp-transport.mjs"

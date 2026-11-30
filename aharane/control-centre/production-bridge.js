@@ -672,6 +672,20 @@ function pairStatusLabelP(a){
  const labels={'not-paired':'Not paired',pairing:'Waiting for WhatsApp',connecting:'Connecting to WhatsApp',disconnected:'Connection closed',stopped:'Stopped',degraded:'Connection needs attention'};
  return labels[a.state]||a.state||'Not paired';
 }
+function setPairingNavigationP(hidden){
+ const nav=document.querySelector('nav.nav');
+ if(!nav)return false;
+ if(hidden){
+  nav.hidden=true;
+  nav.style.setProperty('display','none','important');
+  nav.setAttribute('aria-hidden','true');
+ }else{
+  nav.hidden=false;
+  nav.style.removeProperty('display');
+  nav.removeAttribute('aria-hidden');
+ }
+ return getComputedStyle(nav).display===(hidden?'none':getComputedStyle(nav).display);
+}
 function pairErrorTextP(error){
  const message=String(error?.message||'Pairing could not be completed.');
  if(/connection closed/i.test(message))return 'WhatsApp closed the pairing connection. Aharane refreshed the account status; retry when WhatsApp is reachable.';
@@ -684,6 +698,7 @@ async function refreshPairViewAfterFailureP(){
  if(S.tab==='home'&&S.sub==='pair'&&(before.state!==after.state||before.registered!==after.registered||before.connected!==after.connected))render();
 }
 function pairViewP(){
+ setPairingNavigationP(true);
  const id=accts[S.pi]?.slot==='public'?'public':'private',a=P.runtime?.accounts?.[id]||{};
  const number=id==='private'?(P.owners.ownerNumber||P.owners.privateOwnerNumber):P.owners.publicBotNumber;
  const label=id==='private'?'Owner number':'Public bot WhatsApp number';
@@ -804,7 +819,7 @@ async function leavePairingP(){
  }
  // Return to Home immediately; refreshing the account state must not delay navigation.
  S.tab='home';S.sub=null;render();
- const bottomNav=Q('.nav');if(bottomNav)bottomNav.style.display='';
+ setPairingNavigationP(false);
  try{
   await refreshRuntimeP();
   if(S.tab==='home'&&!S.sub)render();
@@ -1893,7 +1908,7 @@ function installBridgeP(){
   try{await refreshRuntimeP()}catch(error){notifyP('Could not refresh account status: '+error.message)}
   openPairBaseP(i);
   // Pairing is a dedicated full-screen route, matching the native app.
-  const bottomNav=Q('.nav');if(bottomNav)bottomNav.style.display='none';
+  setPairingNavigationP(true);
  };
  const chatsBaseP=chatsV;chatsV=function(){
   let html=chatsBaseP().replace('</button></div><p class="sub">','</button><button class="modeb" id="chat-visibility" aria-label="Configure chat visibility">'+ico('cfg')+'</button><button class="modeb" id="inbox-tools" aria-label="Inbox tools">•••</button></div><p class="sub">');

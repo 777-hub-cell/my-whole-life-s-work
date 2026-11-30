@@ -35,7 +35,7 @@ function pill(){
 }
 function go(t){S.tab=t;S.ed=false;S.sub=null;NK='tab';render();scrollTo(0,0)}
 function nav(){$('#nav').innerHTML=Object.keys(T).map(k=>`<button class="${S.tab===k?'on':''}" onclick="go('${k}')" ${S.tab===k?'aria-current="page"':''}>${ico(k)}${T[k]}</button>`).join('')}
-function render(){nav();pill();const v=$('#view');v.className='pg';v.innerHTML=({home:()=>S.sub==='cfg'?cfgV():S.sub==='acc'?accV():S.sub==='pair'?pairV():home(),files:filesV,env:envV,chats:chatsV,more:()=>S.sub==='ap'?apV():S.sub==='act'?actV():S.sub==='stor'?storV():moreV()})[S.tab]();bind();wsDraw();syncNav()}
+function render(){nav();pill();const v=$('#view');v.className='pg';v.innerHTML=({home:()=>S.sub==='cfg'?cfgV():S.sub==='acc'?accV():S.sub==='pair'?pairV():home(),files:filesV,env:envV,chats:chatsV,more:()=>S.sub==='chatappearance'&&window.chatAppearanceViewP?window.chatAppearanceViewP():S.sub==='ap'?apV():S.sub==='act'?actV():S.sub==='stor'?storV():moreV()})[S.tab]();bind();wsDraw();syncNav()}
 function home(){return`<h1>Welcome back</h1><p class="sub">Your private bot workspace.</p>
 <div class="card hero ${S.run?'':'off-state'}"><div class="state" style="display:flex;align-items:center;gap:10px"><i class="st ${S.run?'live':'off'}" role="img" aria-label="${S.run?'Running':'Stopped'}"></i>Aharane bot</div><div class="up">${S.run?'Up <span id="up">'+up()+'</span>':'&nbsp;'}</div>
 <div class="bars" aria-hidden="true">${bars.map(b=>`<i style="height:${S.run?b:6}%"></i>`).join('')}</div><div class="cap"><span>Messages handled, last 24 hours</span><b>${S.run?bars.reduce((a,b)=>a+b*3,0).toLocaleString():0}</b></div>
@@ -221,7 +221,7 @@ $('#cs').onpointercancel=()=>{REC_HOLD=false;recStop(false)}
 $('#cs').onclick=event=>{if(!$('#ci').value.trim()){event.preventDefault();event.stopPropagation()}}
 function wavData(sec){const sr=8000,n=sr*sec,ab=new ArrayBuffer(44+n*2),v=new DataView(ab),w=(o,s)=>[...s].forEach((c,i)=>v.setUint8(o+i,c.charCodeAt(0)));w(0,'RIFF');v.setUint32(4,36+n*2,true);w(8,'WAVE');w(12,'fmt ');v.setUint32(16,16,true);v.setUint16(20,1,true);v.setUint16(22,1,true);v.setUint32(24,sr,true);v.setUint32(28,sr*2,true);v.setUint16(32,2,true);v.setUint16(34,16,true);w(36,'data');v.setUint32(40,n*2,true);const nt=[262,330,392,330,294,349,440,349];for(let i=0;i<n;i++){const t=i/sr,f=nt[Math.floor(t*2)%8],ph=(t*2)%1,env=Math.min(1,ph*8)*Math.max(0,1-ph*.9);v.setInt16(44+i*2,Math.sin(2*Math.PI*f*t)*env*9000,true)}const u=new Uint8Array(ab);let s='';for(let i=0;i<u.length;i+=8192)s+=String.fromCharCode.apply(null,u.subarray(i,i+8192));return{url:'data:audio/wav;base64,'+btoa(s),blob:new Blob([ab],{type:'audio/wav'}),size:ab.byteLength}}
 function seedVn(){const a=wavData(4);CH[0].m.push({d:'i',k:'vn',f:'Voice note',u:a.url,b:a.blob,sz:a.size,z:fsz(a.size),dur:4,ts:NW-20*6e4});fs.media['voice-sample.wav']=addMedia({k:'aud',name:'voice-sample.wav',url:a.url,blob:a.blob,size:a.size});CH[0].m[1].q={n:'Mira',t:CH[0].m[0].t,ref:CH[0].m[0]}}
-let SKIP=0,NK=null;const HS=['home'],hname=()=>location.hash.slice(1)||'home',SUBN={cfg:()=>'configuration',pair:()=>'pair-'+S.pi,ap:()=>'appearance',act:()=>'activity',stor:()=>'storage',acc:()=>'accounts'};
+let SKIP=0,NK=null;const HS=['home'],hname=()=>location.hash.slice(1)||'home',SUBN={cfg:()=>'configuration',pair:()=>'pair-'+S.pi,ap:()=>'appearance',chatappearance:()=>'chat-appearance',act:()=>'activity',stor:()=>'storage',acc:()=>'accounts'};
 function navName(){if(S.chat!=null)return'chat-'+S.chat;if(S.ed)return'editor';if(S.sub&&SUBN[S.sub])return SUBN[S.sub]();if(S.tab==='files'&&S.path.length)return'files-'+S.path.length;return S.tab}
 function pushNav(n){HS.push(n);try{history.pushState(null,'','#'+n)}catch(e){}}
 function replNav(n){HS[HS.length-1]=n;try{history.replaceState(null,'','#'+n)}catch(e){}}
@@ -231,7 +231,7 @@ function syncHS(){const n=hname(),i=HS.lastIndexOf(n);if(i>=0)HS.length=i+1;else
 function closeTop(){if($('#scrim').classList.contains('open')){closeSheet();return true}if($('#pop')){closePop();return true}if(MV){closeMv();return true}if(S.ed&&S.ex){S.ex=false;$('#xp').classList.remove('open');$('#xs').classList.remove('open');return true}if(S.ed&&S.pn){S.pn=false;$('#pn').classList.remove('open');return true}return false}
 function chatClose(){VA.pause();VNI=null;$('#chat').classList.remove('open');$('.nav').style.display='';S.chat=null}
 function restore(n){const m=n.match(/^([a-z]+)(?:-(\d+))?$/)||[],b=m[1]||n,k=m[2]==null?null:+m[2];closeSheet();closePop();if(MV)closeMv();S.ed=false;S.sub=null;if(S.chat!=null&&b!=='chat')chatClose();
-if(T[b]){S.tab=b;if(b==='files')S.path=k==null?[]:S.path.slice(0,k)}else if(b==='configuration'){S.tab='home';S.sub='cfg'}else if(b==='pair'){S.tab='home';S.sub='pair';S.pi=k||0}else if(b==='accounts'){S.tab='home';S.sub='acc'}else if(b==='appearance'){S.tab='more';S.sub='ap'}else if(b==='activity'){S.tab='more';S.sub='act'}else if(b==='storage'){S.tab='more';S.sub='stor'}else if(b==='editor'){S.tab='files';S.ed=true}else if(b==='chat'){S.tab='chats';if(S.chat!==k){if(S.chat!=null)chatClose();openChat(k)}}else S.tab='home';render()}
+if(T[b]){S.tab=b;if(b==='files')S.path=k==null?[]:S.path.slice(0,k)}else if(b==='configuration'){S.tab='home';S.sub='cfg'}else if(b==='pair'){S.tab='home';S.sub='pair';S.pi=k||0}else if(b==='accounts'){S.tab='home';S.sub='acc'}else if(b==='appearance'){S.tab='more';S.sub='ap'}else if(b==='chat-appearance'){S.tab='more';S.sub='chatappearance'}else if(b==='activity'){S.tab='more';S.sub='act'}else if(b==='storage'){S.tab='more';S.sub='stor'}else if(b==='editor'){S.tab='files';S.ed=true}else if(b==='chat'){S.tab='chats';if(S.chat!==k){if(S.chat!=null)chatClose();openChat(k)}}else S.tab='home';render()}
 addEventListener('popstate',()=>{if(SKIP){SKIP=0;syncHS();syncNav();return}if(closeTop()){try{history.pushState(null,'','#'+HS[HS.length-1])}catch(e){}return}syncHS();restore(hname())});
 const lbl=m=>m.t||({img:'Photo',vid:'Video',vn:'Voice note',sticker:'Sticker'}[m.k])||('File · '+(m.f||''));
 const qblk=q=>{
@@ -292,7 +292,7 @@ const end=e=>{
  current.b.classList.remove('rdy','sw');g=null;
 };
 ms.onpointerup=ms.onpointercancel=end;
-ms.oncontextmenu=e=>{if(e.button!==2)return;const found=rowBubble(e.target),b=found?.b;if(!b)return;e.preventDefault();if(typeof window.openMessageMenuP==='function')window.openMessageMenuP(+b.dataset.i,b)};
+ms.oncontextmenu=e=>{const found=rowBubble(e.target),b=found?.b;if(!b)return;e.preventDefault();clearHold();if(g)g.held=true;if(typeof window.openMessageMenuP==='function')window.openMessageMenuP(+b.dataset.i,b)};
 ms.ondblclick=e=>{const found=rowBubble(e.target),b=found?.b;if(b&&!e.target.closest('button,.vn')&&typeof window.openMessageMenuP!=='function')setReply(+b.dataset.i)};
 }
 const CHS={private:null,public:null},mkPub=()=>[{n:'Tunde',on:1,un:1,m:[{d:'i',t:'Hi, is the blue sneaker still available?',ts:NW-50*6e4}]},{n:'Orders group',g:1,on:1,un:0,mem:['Ngozi','Sam'],m:[{d:'i',s:'Ngozi',t:'Order 1042 has been paid.',ts:NW-2*HR},{d:'o',t:'Thanks, packing it now.',ts:NW-2*HR+3e5,r:1}]},{n:'Bisi',on:0,un:0,m:[{d:'o',t:'Your order has shipped.',ts:NW-DY,r:1}]}];S.cacc='private';
@@ -422,9 +422,12 @@ function openChat(i){S.chat=i;const c=CH[i];c.un=0;$('#cn').textContent=c.n;$('#
 function bub(m,f,l,ix){
  const o=m.d==='o',direction=o?'outgoing':'incoming';
  const body=m.k==='once'?`${m.t?`<div>${esc(m.t)}</div>`:''}<button type="button" class="once-open" data-once="${ix}" ${m.viewed||m.unavailable||m.loading?'disabled':''}>${m.viewed?'Already opened':m.loading?'Opening…':m.unavailable?'Unavailable':'View once'}</button>`
-  :m.mediaAvailable&&!m.u||m.mediaUnavailable?`<div class="media-pending">${m.mediaUnavailable?(m.k==='sticker'?'Sticker unavailable':'Media unavailable'):m.k==='vn'?'Voice note':m.k==='sticker'?'Sticker':m.k==='img'?'Photo':m.k==='vid'?'Video':esc(m.f||'Attachment')}</div>`
-  :m.k==='vn'?vnb(m,ix):m.k==='sticker'?(m.u?mth(m,ix):'<div class="sticker-placeholder" role="img" aria-label="Sticker">✦</div>'):m.u?mth(m,ix):m.f?`<div class="att"><span class="ic">${ico('file')}</span><span class="grow"><div class="t">${esc(m.f)}</div><div class="d" style="color:inherit;opacity:.7">${m.z}</div></span></div>`:esc(m.t);
- return `<div class="message-unit ${direction}"><div class="b ${o?'o':''} ${f?'f':''} ${l?'l':''} ${m.k==='sticker'?'sticker-bubble':''}" data-i="${ix}" data-message-id="${esc(m.id||'')}"><button type="button" class="message-quick-actions" data-message-menu="${ix}" aria-label="More message actions">☺</button>${!o&&f&&CH[S.chat].g&&m.s?`<div class="sn" style="color:${sCol(m.s)}">${esc(m.s)}</div>`:''}${m.q?qblk(m.q):''}${body}${m.mediaAvailable&&!m.u&&!m.dl&&m.k!=='once'?'<button type="button" class="media-download" data-download="'+ix+'">Download media</button>':''}<span class="mt">${fmtT(m.ts)}${o?' '+tick(m):''}</span></div>${reactionMarkup(m.reactions,ix)}</div>`;
+  :m.k==='vn'?vnb(m,ix)
+  :m.k==='sticker'?(m.u?mth(m,ix):'<div class="sticker-placeholder" role="img" aria-label="Sticker">✦</div>')
+  :m.mediaUnavailable?'<div class="media-pending">Media unavailable</div>'
+  :m.mediaAvailable&&!m.u?'<div class="media-pending">'+(m.k==='img'?'Photo':m.k==='vid'?'Video':esc(m.f||'Attachment'))+' · loading</div>'
+  :m.u?mth(m,ix):m.f?`<div class="att"><span class="ic">${ico('file')}</span><span class="grow"><div class="t">${esc(m.f)}</div><div class="d" style="color:inherit;opacity:.7">${m.z}</div></span></div>`:esc(m.t);
+ return `<div class="message-unit ${direction}"><div class="b ${o?'o':''} ${f?'f':''} ${l?'l':''} ${m.k==='sticker'?'sticker-bubble':''}" data-i="${ix}" data-message-id="${esc(m.id||'')}"><button type="button" class="message-quick-actions" data-message-menu="${ix}" aria-label="More message actions">☺</button>${!o&&f&&CH[S.chat].g&&m.s?`<div class="sn" style="color:${sCol(m.s)}">${esc(m.s)}</div>`:''}${m.q?qblk(m.q):''}${body}${m.mediaAvailable&&!m.u&&!m.dl&&m.k!=='once'&&m.k!=='sticker'&&!(m.k==='vn'&&m.ptt)?'<button type="button" class="media-download" data-download="'+ix+'">Download media</button>':''}<span class="mt">${fmtT(m.ts)}${o?' '+tick(m):''}</span></div>${reactionMarkup(m.reactions,ix)}</div>`;
 }
 function animateLatestChatMessage(direction){
  const rows=$('#msgs')?.querySelectorAll('.message-unit');

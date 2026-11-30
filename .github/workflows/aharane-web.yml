@@ -6,9 +6,9 @@ on:
     paths:
       - "aharane/control-centre/**"
       - "aharane/src/**"
-      - "aharane/test/**"
       - "aharane/package.json"
-      - "aharane/android/scripts/capture_web_reference.mjs"
+      - "aharane/scripts/capture_web_reference.mjs"
+      - "aharane/web-test/**"
       - ".github/workflows/aharane-web.yml"
   push:
     branches:
@@ -17,9 +17,9 @@ on:
     paths:
       - "aharane/control-centre/**"
       - "aharane/src/**"
-      - "aharane/test/**"
       - "aharane/package.json"
-      - "aharane/android/scripts/capture_web_reference.mjs"
+      - "aharane/scripts/capture_web_reference.mjs"
+      - "aharane/web-test/**"
       - ".github/workflows/aharane-web.yml"
 
 permissions:
@@ -43,6 +43,9 @@ jobs:
       - name: Validate source and run project tests
         working-directory: aharane
         run: npm run check
+      - name: Run website-specific regression tests
+        working-directory: aharane
+        run: node --test web-test/*.test.mjs
 
   web-browser-screenshots:
     name: Inspect responsive web screens in Chromium
@@ -64,7 +67,7 @@ jobs:
           npm install --no-save --no-package-lock playwright
           npx playwright install --with-deps chromium
       - name: Capture mobile and desktop screens
-        run: node aharane/android/scripts/capture_web_reference.mjs
+        run: node aharane/scripts/capture_web_reference.mjs
       - name: Upload web screenshots
         uses: actions/upload-artifact@v4
         with:

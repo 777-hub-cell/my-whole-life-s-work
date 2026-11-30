@@ -183,32 +183,6 @@ try {
   await page.locator("[data-wb-cancel-config]").last().click();
   await page.waitForFunction(() => document.querySelectorAll("#wb-wires path").length === 1, null, { timeout: 5000 });
   if (await page.locator("#wb-wires path").count() !== 1) throw new Error("Adding an action did not automatically connect the previous execution output.");
-  const wireAlignment = await page.evaluate(() => {
-    const svg = document.querySelector("#wb-wires");
-    const path = svg?.querySelector("path");
-    const source = document.querySelector('[data-wb-wire-anchor][data-direction="out"]');
-    const target = document.querySelector('[data-wb-wire-anchor][data-direction="in"]');
-    if (!svg || !path || !source || !target) return null;
-    const screen = point => {
-      const local = svg.createSVGPoint();
-      local.x = point.x; local.y = point.y;
-      const transformed = local.matrixTransform(svg.getScreenCTM());
-      return { x: transformed.x, y: transformed.y };
-    };
-    const start = screen(path.getPointAtLength(0));
-    const end = screen(path.getPointAtLength(path.getTotalLength()));
-    const a = source.getBoundingClientRect(), b = target.getBoundingClientRect();
-    return {
-      start: Math.hypot(start.x - (a.left + a.width / 2), start.y - (a.top + a.height / 2)),
-      end: Math.hypot(end.x - (b.left + b.width / 2), end.y - (b.top + b.height / 2))
-    };
-  });
-  if (!wireAlignment || wireAlignment.start > 3 || wireAlignment.end > 3) {
-    throw new Error("Builder wire endpoints do not land on their source and destination sockets: " + JSON.stringify(wireAlignment));
-  }
-  const libraryText = await page.locator(".wb-library-panel").innerText();
-  if (libraryText.includes("Library snapshot") || libraryText.includes("sha256-")) throw new Error("Internal Library snapshot metadata is visible in the normal Builder UI.");
-  if (await page.locator("#pill").isVisible()) throw new Error("The bot status pill should be hidden outside Home.");
   if (await page.locator(".wb-inline-message.error").count()) throw new Error("Builder displayed an error while automatically connecting nodes.");
   const splitter = page.locator("[data-wb-resize]");
   const splitterBox = await splitter.boundingBox();
@@ -298,9 +272,6 @@ try {
   await page.waitForSelector("#chat-message-pop [data-message-emoji-more]", { timeout: 5000 });
   await shot("20-chat-reaction-picker-mobile");
   await page.locator('#chat-message-pop [data-message-action="reply"]').click();
-  await page.locator("#rpx").click();
-  await page.locator('#msgs [data-message-reply="4"]').click();
-  await page.waitForSelector("#rpb.on", { timeout: 5000 });
   await delay(120);
   await shot("21-chat-reply-composer-mobile");
   await page.locator("#chat-search-toggle").click();

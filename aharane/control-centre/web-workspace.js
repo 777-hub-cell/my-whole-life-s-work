@@ -170,7 +170,8 @@ async function loadBuilder(){
   }
   const response=await api('visual-commands?account='+W.account);
   if(S.sub!=='web-builder')return;
-  const groups=Array.isArray(response.library)?response.library:(cached?.groups||W.groups||[]);
+  const groups=Array.isArray(response.library)&&response.library.length
+   ?response.library:(cached?.groups?.length?cached.groups:(W.groups||[]));
   const customNodes=Array.isArray(response.customNodes)?response.customNodes:(cached?.customNodes||W.customNodes||[]);
   const store=libraryStoreP();
   if(store&&!store.validate({groups,customNodes,engines:cached?.engines||W.engines||[]})){
@@ -766,13 +767,18 @@ async function loadEngines(){
   }
   const result=await api('engines');
   const engines=Array.isArray(result.engines)?result.engines:null;
-  if(!engines||!libraryStoreP()?.validate({groups:cached?.groups||W.groups||[],customNodes:cached?.customNodes||W.customNodes||[],engines})){
+  const store=libraryStoreP();
+  if(!engines||(store&&!store.validate({groups:cached?.groups||W.groups||[],customNodes:cached?.customNodes||W.customNodes||[],engines}))){
    throw new Error('The server Engine catalogue did not pass client schema validation.');
   }
   W.engines=engines;W.enginesReady=true;W.engineMessage='';
-  try{await writeLibrarySnapshotP({engines:W.engines})}
-  catch(error){W.libraryCacheError=String(error?.message||error)}
-  W.libraryStale=false;
+  if(store){
+   try{await writeLibrarySnapshotP({engines:W.engines})}
+   catch(error){W.libraryCacheError=String(error?.message||error)}
+  }else{
+   W.libraryStale=false;
+   W.libraryCacheError='Persistent browser Library storage is unavailable; showing live server data only.';
+  }
  }catch(error){
   W.enginesReady=true;
   if(cached){applyLibrarySnapshotP(cached,true);W.engineMessage=''}

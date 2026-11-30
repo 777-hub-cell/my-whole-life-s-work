@@ -258,7 +258,7 @@ try {
   const dataOut = page.locator('.wb-node-card').filter({ hasText: "Command trigger" }).locator('[data-wb-socket][data-direction="out"][data-socket="messageText"]').first();
   const dataIn = page.locator('.wb-node-card').filter({ hasText: "Send text" }).locator('[data-wb-socket][data-direction="in"][data-socket="text"]').first();
   await dataOut.click();
-  await page.waitForFunction(() => document.querySelectorAll(".wb-node-port-list.outputs .wb-port-row.pending").length === 1, null, { timeout: 5000 });
+  await page.waitForFunction(() => document.querySelectorAll(".wb-node-port-list.outputs .wb-socket.pending").length === 1, null, { timeout: 5000 });
   await dataIn.click();
   await delay(250);
   const typedDiagnostics = await page.evaluate(() => ({

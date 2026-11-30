@@ -1905,7 +1905,10 @@ async function openChatSearchHitP(jid,before){
 }
 async function accountActionP(id,action){try{await apiP('accounts/'+id+'/'+action,{method:'POST',body:pack({})});await refreshRuntimeP();render();notifyP('Account '+action+' requested')}catch(error){notifyP(error.message)}}
 function bindProductionP(){
- document.body.classList.toggle('aharane-pairing-open',S.tab==='home'&&S.sub==='pair');
+ const pairingOpen=S.tab==='home'&&S.sub==='pair';
+ document.body.classList.toggle('aharane-pairing-open',pairingOpen);
+ const bottomNavigation=Q('#nav');
+ if(bottomNavigation)bottomNavigation.style.display=pairingOpen?'none':'';
  bindChatAppearancePageP();
  const exportSource=Q('#export-bot-source');if(exportSource)exportSource.onclick=()=>exportBotSourceP(exportSource);
  document.querySelectorAll('[data-open]').forEach(b=>b.onclick=async()=>{const name=b.dataset.open;if(typeof node(S.path)[name]==='object'){S.path.push(name);S.sel={};try{await loadTreeP(currentPathP())}catch(e){notifyP(e.message)}render()}else openLiveFileP(name).catch(e=>notifyP(e.message))});

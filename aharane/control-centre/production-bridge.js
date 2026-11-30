@@ -1727,6 +1727,7 @@ async function openChatSearchHitP(jid,before){
 }
 async function accountActionP(id,action){try{await apiP('accounts/'+id+'/'+action,{method:'POST',body:pack({})});await refreshRuntimeP();render();notifyP('Account '+action+' requested')}catch(error){notifyP(error.message)}}
 function bindProductionP(){
+ bindChatAppearancePageP();
  const exportSource=Q('#export-bot-source');if(exportSource)exportSource.onclick=()=>exportBotSourceP(exportSource);
  document.querySelectorAll('[data-open]').forEach(b=>b.onclick=async()=>{const name=b.dataset.open;if(typeof node(S.path)[name]==='object'){S.path.push(name);S.sel={};try{await loadTreeP(currentPathP())}catch(e){notifyP(e.message)}render()}else openLiveFileP(name).catch(e=>notifyP(e.message))});
  document.querySelectorAll('[data-m]').forEach(b=>b.onclick=()=>fileMenuP(b.dataset.m,b));
@@ -1924,51 +1925,65 @@ function appearanceOptionsP(){
  const a=appearanceDraftP||{...CHAT_APPEARANCE_DEFAULTS_P};
  const choices=(field,items)=>'<div class="appearance-choices">'+items.map(([value,label])=>'<button type="button" class="appearance-choice '+(a[field]===value?'on':'')+'" data-app-choice="'+field+'" data-value="'+value+'">'+label+'</button>').join('')+'</div>';
  const toggle=(field,label,description)=>'<label class="appearance-toggle"><span><b>'+label+'</b><small>'+description+'</small></span><input type="checkbox" data-app-input="'+field+'" '+(a[field]?'checked':'')+'></label>';
- sheet('<div class="appearance-sheet-body"><div class="appearance-head"><div><h3>Chat appearance</h3><p class="sub">Changes apply across Private and Public chat views.</p></div></div>'+
- '<h4>Chat wallpaper</h4>'+choices('wallpaper',[['default','Default'],['sage','Sage'],['sand','Sand'],['slate','Slate'],['lavender','Lavender'],['dots','Dots'],['grid','Grid'],['custom','Custom']])+
- '<div class="appearance-inline"><button class="btn sm" type="button" data-app-action="upload">Choose image</button><button class="btn sm" type="button" data-app-action="clear-wallpaper">Remove custom image</button><input type="file" id="appearance-upload" accept="image/jpeg,image/png,image/webp" hidden></div>'+
- '<h4>Message bubbles</h4><div class="appearance-colours"><label>Incoming <input type="color" data-app-input="incomingBubble" value="'+escP(a.incomingBubble)+'"></label><label>Outgoing <input type="color" data-app-input="outgoingBubble" value="'+escP(a.outgoingBubble)+'"></label></div>'+
- '<label class="appearance-range"><span>Text size <b data-app-value="textScale">'+Number(a.textScale)+'%</b></span><input type="range" min="80" max="130" step="5" data-app-input="textScale" value="'+Number(a.textScale)+'"></label>'+
- '<label class="appearance-range"><span>Bubble roundness <b data-app-value="bubbleRadius">'+Number(a.bubbleRadius)+' px</b></span><input type="range" min="8" max="28" step="2" data-app-input="bubbleRadius" value="'+Number(a.bubbleRadius)+'"></label>'+
- '<h4>Message spacing</h4>'+choices('messageSpacing',[['compact','Compact'],['comfortable','Comfortable'],['spacious','Spacious']])+
- '<h4>Chat list</h4>'+choices('chatDensity',[['compact','Compact'],['comfortable','Comfortable']])+
- toggle('showTimestamps','Show message times','Display the time under each message')+
- toggle('showPreviews','Show message previews','Show the latest message in the chat list')+
- toggle('showAvatars','Show profile pictures','Keep contact and group avatars visible')+
- toggle('largerText','Larger interface text','Increase text size across the chat view')+
- toggle('reduceMotion','Reduce motion','Use fewer movement and transition effects')+
- '<div class="appearance-preview"><div class="d">Preview</div><div class="appearance-preview-bubble">Incoming message</div><div class="appearance-preview-bubble outgoing">Your message</div></div>'+
- '<div class="btns"><button class="btn" type="button" data-app-action="reset">Reset</button><span class="grow"></span><button class="btn" type="button" data-app-action="cancel">Cancel</button><button class="btn p" type="button" data-app-action="save">Save</button></div></div>');
- const root=Q('#sheet');root?.classList.add('appearance-sheet');
- root?.querySelectorAll('[data-app-choice]').forEach(button=>button.onclick=()=>{
-  appearanceDraftP[button.dataset.appChoice]=button.dataset.value;applyChatAppearanceP(appearanceDraftP);appearanceOptionsP();
+ return '<section class="chat-appearance-page" id="chat-appearance-page">'+
+  '<button class="btn sm" type="button" data-app-action="back">Back to More</button><h1 style="margin-top:14px">Chat appearance</h1><p class="sub">Changes apply across Private and Public chat views.</p>'+
+  '<h2>Chat wallpaper</h2><div class="card appearance-page-card">'+choices('wallpaper',[['default','Default'],['sage','Sage'],['sand','Sand'],['slate','Slate'],['lavender','Lavender'],['dots','Dots'],['grid','Grid'],['custom','Custom']])+'<div class="appearance-inline"><button class="btn sm" type="button" data-app-action="upload">Choose image</button><button class="btn sm" type="button" data-app-action="clear-wallpaper">Remove custom image</button><input type="file" id="appearance-upload" accept="image/jpeg,image/png,image/webp" hidden></div></div>'+
+  '<h2>Message bubbles</h2><div class="card appearance-page-card"><div class="appearance-colours"><label>Incoming <input type="color" data-app-input="incomingBubble" value="'+escP(a.incomingBubble)+'"></label><label>Outgoing <input type="color" data-app-input="outgoingBubble" value="'+escP(a.outgoingBubble)+'"></label></div>'+
+  '<label class="appearance-range"><span>Text size <b data-app-value="textScale">'+Number(a.textScale)+'%</b></span><input type="range" min="80" max="130" step="5" data-app-input="textScale" value="'+Number(a.textScale)+'"></label>'+
+  '<label class="appearance-range"><span>Bubble roundness <b data-app-value="bubbleRadius">'+Number(a.bubbleRadius)+' px</b></span><input type="range" min="8" max="28" step="2" data-app-input="bubbleRadius" value="'+Number(a.bubbleRadius)+'"></label>'+
+  '<div class="appearance-preview"><div class="d">Preview</div><div class="appearance-preview-bubble">Incoming message</div><div class="appearance-preview-bubble outgoing">Your message</div></div></div>'+
+  '<h2>Message spacing</h2><div class="card appearance-page-card">'+choices('messageSpacing',[['compact','Compact'],['comfortable','Comfortable'],['spacious','Spacious']])+'</div>'+
+  '<h2>Chat list</h2><div class="card appearance-page-card">'+choices('chatDensity',[['compact','Compact'],['comfortable','Comfortable']])+
+  toggle('showTimestamps','Show message times','Display the time under each message')+
+  toggle('showPreviews','Show message previews','Show the latest message in the chat list')+
+  toggle('showAvatars','Show profile pictures','Keep contact and group avatars visible')+
+  toggle('largerText','Larger interface text','Increase text size across the chat view')+
+  toggle('reduceMotion','Reduce motion','Use fewer movement and transition effects')+'</div>'+
+  '<div class="btns chat-appearance-actions"><button class="btn" type="button" data-app-action="reset">Reset</button><span class="grow"></span><button class="btn" type="button" data-app-action="cancel">Discard</button><button class="btn p" type="button" data-app-action="save">Save changes</button></div>'+
+  '</section>';
+}
+function chatAppearanceViewP(){return appearanceOptionsP()}
+window.chatAppearanceViewP=chatAppearanceViewP;
+function leaveChatAppearanceP(){
+ appearanceDraftP=null;applyChatAppearanceP(P.chatAppearance||CHAT_APPEARANCE_DEFAULTS_P);
+ S.sub=null;render();scrollTo(0,0);
+}
+function bindChatAppearancePageP(){
+ const root=Q('#chat-appearance-page');if(!root)return;
+ root.querySelectorAll('[data-app-choice]').forEach(button=>button.onclick=()=>{
+  appearanceDraftP[button.dataset.appChoice]=button.dataset.value;applyChatAppearanceP(appearanceDraftP);render();
  });
  root.oninput=event=>{
   const input=event.target.closest('[data-app-input]');if(!input)return;
   const key=input.dataset.appInput;
   appearanceDraftP[key]=input.type==='checkbox'?input.checked:(input.type==='range'?Number(input.value):input.value);
   applyChatAppearanceP(appearanceDraftP);
-  const display=root.querySelector('[data-app-value="'+key+'"]');if(display)display.textContent=key==='textScale'?input.value+'%':input.value+' px';
+  const display=root.querySelector('[data-app-value="'+key+'"]');
+  if(display)display.textContent=key==='textScale'?input.value+'%':input.value+' px';
  };
- root?.querySelectorAll('[data-app-action]').forEach(button=>button.onclick=async()=>{
+ root.querySelectorAll('[data-app-action]').forEach(button=>button.onclick=async()=>{
   const action=button.dataset.appAction;
+  if(action==='back'||action==='cancel'){leaveChatAppearanceP();return}
   if(action==='upload'){Q('#appearance-upload')?.click();return}
-  if(action==='cancel'){appearanceDraftP=null;applyChatAppearanceP(P.chatAppearance);closeSheet();return}
-  if(action==='reset'){appearanceDraftP={...CHAT_APPEARANCE_DEFAULTS_P};applyChatAppearanceP(appearanceDraftP);appearanceOptionsP();return}
+  if(action==='reset'){appearanceDraftP={...CHAT_APPEARANCE_DEFAULTS_P};applyChatAppearanceP(appearanceDraftP);render();return}
   if(action==='clear-wallpaper'){
-   try{const r=await apiP('chat-appearance/wallpaper',{method:'DELETE'});appearanceDraftP=r.appearance||{...appearanceDraftP,wallpaper:'default'};P.chatAppearanceVersion=Date.now();applyChatAppearanceP(appearanceDraftP);appearanceOptionsP();notifyP('Custom wallpaper removed')}
-   catch(error){notifyP(error.message)}return;
+   button.disabled=true;
+   try{const r=await apiP('chat-appearance/wallpaper',{method:'DELETE'});appearanceDraftP=r.appearance||{...appearanceDraftP,wallpaper:'default'};P.chatAppearanceVersion=Date.now();applyChatAppearanceP(appearanceDraftP);render();notifyP('Custom wallpaper removed')}
+   catch(error){button.disabled=false;notifyP(error.message)}
+   return;
   }
   if(action==='save'){
-   button.disabled=true;button.textContent='Saving…';
-   try{const r=await apiP('chat-appearance',{method:'PUT',body:pack({appearance:appearanceDraftP})});appearanceDraftP=r.appearance;P.chatAppearance=r.appearance;P.chatAppearanceVersion=Date.now();applyChatAppearanceP(r.appearance);appearanceDraftP=null;root.classList.remove('appearance-sheet');closeSheet();notifyP('Chat appearance saved')}
-   catch(error){button.disabled=false;button.textContent='Save';notifyP(error.message)}
+   button.disabled=true;button.textContent='Saving changes…';
+   try{
+    const r=await apiP('chat-appearance',{method:'PUT',body:pack({appearance:appearanceDraftP})});
+    P.chatAppearance=r.appearance||appearanceDraftP;P.chatAppearanceVersion=Date.now();applyChatAppearanceP(P.chatAppearance);appearanceDraftP=null;S.sub=null;render();scrollTo(0,0);notifyP('Chat appearance saved');
+   }catch(error){button.disabled=false;button.textContent='Save changes';notifyP(error.message)}
   }
  });
  const upload=Q('#appearance-upload');if(upload)upload.onchange=async()=>{
   const file=upload.files?.[0];upload.value='';if(!file)return;
   if(!['image/jpeg','image/png','image/webp'].includes(file.type)||file.size>2*1024*1024){notifyP('Choose a JPG, PNG or WebP image up to 2 MB.');return}
-  try{const r=await apiP('chat-appearance/wallpaper',{method:'POST',body:file,headers:{'Content-Type':file.type}});appearanceDraftP=r.appearance||appearanceDraftP;P.chatAppearanceVersion=Date.now();applyChatAppearanceP(appearanceDraftP);appearanceOptionsP();notifyP('Wallpaper image saved')}
+  try{const r=await apiP('chat-appearance/wallpaper',{method:'POST',body:file,headers:{'Content-Type':file.type}});appearanceDraftP=r.appearance||appearanceDraftP;P.chatAppearanceVersion=Date.now();applyChatAppearanceP(appearanceDraftP);render();notifyP('Wallpaper image saved')}
   catch(error){notifyP(error.message)}
  };
 }
@@ -1978,7 +1993,7 @@ async function loadChatAppearanceP(){
 }
 async function openChatAppearanceP(){
  const loaded=await loadChatAppearanceP();if(!loaded)return;
- appearanceDraftP={...loaded};appearanceOptionsP();
+ appearanceDraftP={...loaded};S.sub='chatappearance';render();scrollTo(0,0);
 }
 window.openChatAppearanceP=openChatAppearanceP;
 function ensureChatToolsP(){

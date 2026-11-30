@@ -253,6 +253,7 @@
       mimeType: String(metadata.mimeType || blob.type || 'application/octet-stream'),
       fileName: String(metadata.fileName || 'attachment'),
       sizeBytes: blob.size,
+      waveform: Array.isArray(metadata.waveform) ? metadata.waveform.slice(0, 64).map(value => Math.max(0, Math.min(100, Number(value) || 0))) : [],
     }));
     const body = new Uint8Array(await blob.arrayBuffer());
     const frame = new Uint8Array(4 + header.byteLength + body.byteLength);
@@ -283,7 +284,7 @@
     try { metadata = JSON.parse(decoder.decode(clear.subarray(4, 4 + headerLength))); }
     catch { throw new Error('The encrypted media details could not be read.'); }
     const bytes = clear.slice(4 + headerLength);
-    return { blob: new Blob([bytes], { type: String(metadata.mimeType || 'application/octet-stream') }), mimeType: String(metadata.mimeType || 'application/octet-stream'), fileName: String(metadata.fileName || 'attachment'), sizeBytes: bytes.byteLength };
+    return { blob: new Blob([bytes], { type: String(metadata.mimeType || 'application/octet-stream') }), mimeType: String(metadata.mimeType || 'application/octet-stream'), fileName: String(metadata.fileName || 'attachment'), sizeBytes: bytes.byteLength, waveform: Array.isArray(metadata.waveform) ? metadata.waveform : [] };
   }
 
   function packOutbox(item) {

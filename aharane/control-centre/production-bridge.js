@@ -1099,6 +1099,7 @@ async function restoreLocalChatMediaP(account,jid,chat){
     const saved=await chatStoreP().readMedia(account,chatIdentityP(account),message.id);
     if(!saved?.blob?.size)continue;
     url=URL.createObjectURL(saved.blob);P.chatMediaUrls.set(key,url);
+    if(message.k==='vn'&&Array.isArray(saved.waveform)&&saved.waveform.length)message.wf=saved.waveform;
    }catch(error){P.chatCacheError=String(error?.message||error);continue}
   }
   if(['sticker','vn','img','vid'].includes(message.k))message.u=url;
@@ -1592,6 +1593,24 @@ document.addEventListener('click',event=>{
  void messageActionP('reaction',index,emoji);
 },true);
 
+async function chatAudioWaveformP(blob){
+ const AudioContextCtor=window.AudioContext||window.webkitAudioContext;
+ if(!AudioContextCtor||!(blob instanceof Blob)||!blob.size)return [];
+ let context;
+ try{
+  context=new AudioContextCtor();
+  const decoded=await context.decodeAudioData(await blob.arrayBuffer());
+  const samples=decoded.getChannelData(0),count=30,bars=[];
+  for(let i=0;i<count;i++){
+   const start=Math.floor(i*samples.length/count),end=Math.max(start+1,Math.floor((i+1)*samples.length/count));
+   let peak=0;
+   for(let j=start;j<end;j++)peak=Math.max(peak,Math.abs(samples[j]||0));
+   bars.push(Math.max(4,Math.min(30,4+Math.round(peak*52))));
+  }
+  return bars;
+ }catch{return []}
+ finally{try{await context?.close()}catch{}}
+}
 async function downloadChatMediaP(index,automatic=false){
  const chat=CH[S.chat],message=chat?.m?.[index];if(!chat?.jid||!message?.id||message.loading)return;
  const account=S.cacc==='private'?'private':'public',key=account+'|'+chat.jid+'|'+message.id;
@@ -1609,7 +1628,9 @@ async function downloadChatMediaP(index,automatic=false){
    if(!response.ok)throw new Error('Downloaded media could not be read from Aharane storage.');
    const blob=await response.blob();
    if(blob.size){
-    await chatStoreP().writeMedia(account,chatIdentityP(account),message.id,blob,{mimeType:blob.type,fileName:message.f||'attachment'});
+    const waveform=message.k==='vn'?await chatAudioWaveformP(blob):[];
+    await chatStoreP().writeMedia(account,chatIdentityP(account),message.id,blob,{mimeType:blob.type,fileName:message.f||'attachment',waveform});
+    if(waveform.length)message.wf=waveform;
     const localUrl=URL.createObjectURL(blob),previous=P.chatMediaUrls.get(key);
     if(previous)URL.revokeObjectURL(previous);
     P.chatMediaUrls.set(key,localUrl);

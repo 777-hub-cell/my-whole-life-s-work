@@ -232,20 +232,28 @@ try {
       !wireAlignment.sourcePortLabel.includes("Next") || !wireAlignment.targetPortLabel.includes("In")) {
     throw new Error("Builder execution wire must terminate at the current Next and In sockets: " + JSON.stringify(wireAlignment));
   }
-  const socketAlignment = await page.evaluate(() => {
+  const dataSockets = await page.evaluate(() => {
     const cards = [...document.querySelectorAll('.wb-node-card')];
     const source = cards.find(card => card.innerText.includes('Command trigger'));
     const target = cards.find(card => card.innerText.includes('Send text'));
-    const nodeRect = source?.getBoundingClientRect();
-    const out = source?.querySelector('[data-wb-socket][data-direction="out"][data-socket="messageText"]');
-    const input = target?.querySelector('[data-wb-socket][data-direction="in"][data-socket="text"]');
-    if (!nodeRect || !out || !input) return null;
-    const a = out.getBoundingClientRect(), b = input.getBoundingClientRect(), targetRect=target.getBoundingClientRect();
-    return { outputOnRight: a.left+a.width/2 > nodeRect.left+nodeRect.width*.8,
-      inputOnLeft: b.left+b.width/2 < targetRect.left+targetRect.width*.2 };
+    const output = source?.querySelector('[data-wb-socket][data-direction="out"][data-socket="messageText"][data-type="string"]');
+    const input = target?.querySelector('[data-wb-socket][data-direction="in"][data-socket="text"][data-type="string"]');
+    const visible = element => {
+      if (!element) return false;
+      const rect = element.getBoundingClientRect();
+      const style = getComputedStyle(element);
+      return rect.width > 0 && rect.height > 0 && style.visibility !== 'hidden' && style.display !== 'none';
+    };
+    return {
+      outputVisible: visible(output),
+      inputVisible: visible(input),
+      outputLabel: output?.getAttribute('aria-label') || '',
+      inputLabel: input?.getAttribute('aria-label') || ''
+    };
   });
-  if (!socketAlignment?.outputOnRight || !socketAlignment?.inputOnLeft) {
-    throw new Error("Data sockets are not on their intended node edges: " + JSON.stringify(socketAlignment));
+  if (!dataSockets.outputVisible || !dataSockets.inputVisible ||
+      !dataSockets.outputLabel.includes("Message text") || !dataSockets.inputLabel.includes("Text")) {
+    throw new Error("The Builder must expose the typed Message text output and Text input sockets: " + JSON.stringify(dataSockets));
   }
   const dataOut = page.locator('.wb-node-card').filter({ hasText: "Command trigger" }).locator('[data-wb-socket][data-direction="out"][data-socket="messageText"]').first();
   const dataIn = page.locator('.wb-node-card').filter({ hasText: "Send text" }).locator('[data-wb-socket][data-direction="in"][data-socket="text"]').first();

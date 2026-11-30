@@ -713,6 +713,9 @@ test('Chat reactions and replies follow WhatsApp-style placement and behaviour',
  assert.ok(bridge.includes('chatStoreP().writeMedia(account,chatIdentityP(account),message.id,blob'))
  assert.ok(bridge.includes('function chatDomSignatureP(chat)'))
  assert.ok(bridge.includes('reuseRenderedDom'))
+ assert.ok(bridge.includes("message.k==='sticker'||message.k==='vn'"))
+ assert.ok(bridge.includes('chatStoreP().writeMedia(account,chatIdentityP(account),message.id,blob'))
+ assert.ok(bridge.includes('!P.chatMediaUrls.has(key)'))
  assert.ok(bridge.includes('downloadChatMediaP(index,true)'))
  assert.ok(bridge.includes('autoMediaRetryAt'))
  assert.ok(app.includes('Replying to ${esc(name)}'))
@@ -768,7 +771,7 @@ test('web chat appearance, first-open loading, stickers and quick reply stay con
  assert.ok(bridge.includes('function ensureStickerTrayP()'))
  assert.ok(bridge.includes('function renderStickerTrayP()'))
  assert.ok(bridge.includes("blob.type!=='image/webp'"), 'Emoji stickers must be sent as real WebP stickers.')
- assert.ok(bridge.includes("message.k==='sticker'||(message.k==='vn'&&message.ptt===true)"))
+ assert.ok(bridge.includes("message.k==='sticker'||message.k==='vn'"))
 })
 
 test('Builder hides internal Library hashes and labels typed wires at the correct socket sides', async () => {

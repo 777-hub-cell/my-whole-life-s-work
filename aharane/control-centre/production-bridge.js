@@ -2080,7 +2080,7 @@ function renderStickerTrayP(){
   try{
    const canvas=document.createElement('canvas');canvas.width=512;canvas.height=512;
    const context=canvas.getContext('2d');if(!context)throw new Error('Sticker rendering is unavailable in this browser.');
-   context.clearRect(0,0,512,512);context.textAlign='center';context.textBaseline='middle';context.font='330px "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", sans-serif';
+   context.clearRect(0,0,512,512);context.textAlign='center';context.textBaseline='middle';context.font='330px "Segoe UI Emoji", "Apple Color Emoji", "Noto Color Emoji", sans-serif';
    context.lineJoin='round';context.lineWidth=30;context.strokeStyle='#ffffff';context.shadowColor='rgba(0,0,0,.16)';context.shadowBlur=22;context.strokeText(emoji,256,258);context.shadowBlur=0;context.fillText(emoji,256,258);
    const blob=await new Promise((resolve,reject)=>canvas.toBlob(value=>value?resolve(value):reject(new Error('Could not render this emoji as a sticker.')),'image/webp',.92));
    if(blob.type!=='image/webp')throw new Error('This browser cannot create WebP stickers. Choose a WebP sticker file instead.');

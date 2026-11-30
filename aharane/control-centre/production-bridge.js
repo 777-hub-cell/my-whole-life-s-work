@@ -7,7 +7,7 @@ const pack=JSON.stringify;
 // Shared preview callbacks replaced by the live production bridge. Keep these
 // bindings declared inside this strict-mode closure before installBridgeP assigns them.
 let filesBase, openFileBase, actBase, moreBase, homeBase, bubBase, openChatBase, bindBase, openPairBaseP, drawMsgsBaseP;
-const P={runtime:null,snapshot:null,owners:{},env:[],metrics:{},activity:[],packages:[],packageError:'',filesError:'',fileMeta:new Map(),fileData:new Map(),pending:false,stale:false,changedCount:0,uploadProgress:null,chatTimer:null,chatRefreshBusy:false,chatSearchTimer:null,chatSearchQuery:'',chatSearchResults:[],chatSearchLoading:false,chatSearchError:'',messageFingerprints:new Map(),qrTimer:null,statusTimer:null,chatJid:'',chatLoaded:false,visibility:null,visibilityChats:[],selectedMessageIds:new Set(),bulkMode:false,chatAppearance:null,chatAppearanceVersion:1,chatAnimationKey:'',chatAnimationSeen:new Set(),chatAnimationBaseline:true,chatOffline:false,chatCacheError:'',chatLoadStates:new Map(),chatPagination:new Map(),chatOutboxUrls:new Map(),chatReconnectBusy:false,chatHistoryLoading:new Set()};
+const P={runtime:null,snapshot:null,owners:{},env:[],metrics:{},activity:[],packages:[],packageError:'',filesError:'',fileMeta:new Map(),fileData:new Map(),pending:false,stale:false,changedCount:0,uploadProgress:null,chatTimer:null,chatRefreshBusy:false,chatSearchTimer:null,chatSearchQuery:'',chatSearchResults:[],chatSearchLoading:false,chatSearchError:'',messageFingerprints:new Map(),qrTimer:null,statusTimer:null,chatJid:'',chatLoaded:false,visibility:null,visibilityChats:[],selectedMessageIds:new Set(),bulkMode:false,chatAppearance:null,chatAppearanceVersion:1,chatAnimationKey:'',chatAnimationSeen:new Set(),chatAnimationBaseline:true,chatOffline:false,chatCacheError:'',chatLoadStates:new Map(),chatPagination:new Map(),chatOutboxUrls:new Map(),chatReconnectBusy:false,chatHistoryLoading:new Set(),autoMediaObserver:null,autoMediaDownloads:new Set(),autoMediaRetryAt:new Map(),chatMemorySyncedAt:new Map(),chatMediaUrls:new Map(),renderedChatKey:'',renderedChatSignature:'',pairReturn:null};
 const fileAutosaveTimersP=new Map(),fileAutosaveBusyP=new Set(),fileAutosaveQueuedP=new Map();
 const fileLocalDraftsP=new Map(),fileAutosaveConflictsP=new Set();
 const FILE_LOCAL_DRAFTS_KEY='aharane-files-local-drafts-v1';
@@ -761,27 +761,55 @@ async function refreshPairViewAfterFailureP(){
 }
 function pairViewP(){
  const id=accts[S.pi]?.slot==='public'?'public':'private',a=P.runtime?.accounts?.[id]||{};
+ const accountLabel=id==='public'?'Public':'Private';
  const number=id==='private'?(P.owners.ownerNumber||P.owners.privateOwnerNumber):P.owners.publicBotNumber;
- const label=id==='private'?'Owner number':'Public bot WhatsApp number';
- let panel='';
- if(a.pairingSucceeded){
-  panel+='<div class="empty" style="margin-bottom:12px"><strong>Replacement link connected</strong><p class="d" style="white-space:normal">The new WhatsApp session is active. The previous authentication was retained.</p></div>';
- }else if(a.pairingError){
-  panel+='<div class="note" style="margin-bottom:12px">'+escP(a.pairingError)+'</div>';
- }else if(a.registered){
-  panel+='<div class="empty" style="margin-bottom:12px"><strong>'+(a.connected?'Current session connected':'Previously linked session')+'</strong><p class="d" style="white-space:normal">The current WhatsApp session stays available until the replacement link has connected successfully.</p></div>';
+ const phone=String(number||'').replace(/\D/g,'');
+ const isQr=S.pm==='qr';
+ const connected=Boolean(a.connected||a.pairingSucceeded);
+ let methodPanel='';
+ if(isQr){
+  const qrContent=qrSeenP
+   ?'<div class="wa-pair-qr-ready">'+qrSvg(qrSeenP)+'</div>'
+   :S.qrRequested
+    ?'<div class="wa-pair-qr-wait"><span class="wa-pair-spinner" aria-hidden="true"></span><span>Contacting WhatsApp…</span></div>'
+    :'<div class="wa-pair-qr-placeholder">Your QR code will appear here after you request it.</div>';
+  methodPanel='<p class="wa-pair-instructions">On your phone, open WhatsApp → Linked devices → Link a device. Scan the QR code below.</p>'+
+   '<div class="wa-pair-qr-frame" id="prod-qr-panel" role="status" aria-live="polite">'+qrContent+'</div>'+
+   '<button class="btn p wa-pair-primary" id="prod-qr-request" type="button" '+(S.qrRequested&&!qrSeenP?'disabled':'')+'>'+(S.qrRequested&&!qrSeenP?'Contacting WhatsApp…':qrSeenP?'Request fresh QR code':'Get QR code')+'</button>';
+ }else if(!phone){
+  methodPanel='<div class="wa-pair-number-missing"><strong>Add the WhatsApp number first</strong><p>Save the '+(id==='private'?'Private Owner':'Public bot')+' number in Configuration before requesting a pairing code.</p><button class="btn p" id="pair-open-config" type="button">Open Configuration</button></div>';
  }else{
-  panel+='<p class="d" style="white-space:normal">Link this WhatsApp account using a pairing code or QR code.</p>';
+  const code=String(S.pin||'').trim();
+  methodPanel='<p class="wa-pair-instructions">On the phone you want to link, open WhatsApp → Linked devices → Link with phone number.</p>'+
+   (code
+    ?'<p class="wa-pair-code-caption">Enter this code on +'+escP(phone)+'</p>'+
+     '<div class="wa-pair-code-display" role="group" aria-label="Pairing code"><strong>'+escP(code)+'</strong></div>'+
+     '<div class="wa-pair-code-actions"><button class="btn" id="prod-copy-code" type="button">Copy code</button><button class="btn" id="prod-pair-code" type="button">Request new</button></div>'
+    :'<p class="wa-pair-code-caption">For +'+escP(phone)+'</p>'+
+     '<button class="btn p wa-pair-primary" id="prod-pair-code" type="button">Get pairing code</button>');
  }
- if(!number){
-  panel+='<div class="empty" style="padding:8px 0 16px">Add the '+label+' in Configuration first. The pairing screen will use that saved number automatically.</div><button class="btn p" id="pair-open-config" style="width:100%">Open Configuration</button>';
- }else if(S.pm==='qr'){
-  panel+='<div class="d" style="text-align:center;margin-bottom:12px">Account number · +'+escP(number)+'</div>'+(S.qrRequested?'<div class="empty" id="prod-qr-panel">Requesting QR code…</div>':'<div class="empty" id="prod-qr-panel" style="padding:14px 0">No QR code requested. Aharane will only request one when you tap the button.</div>')+'<p class="d" style="white-space:normal">Open WhatsApp on the phone you want to link → Linked devices → Link a device.</p><button class="btn p" id="prod-qr-request" style="width:100%" '+(a.pairingInProgress||S.qrRequested?'disabled':'')+'>'+(S.qrRequested?'Request fresh QR code':'Get QR code')+'</button>';
- }else{
-  panel+='<div class="d" style="text-align:center;margin-bottom:12px">'+label+' · +'+escP(number)+'</div>'+(S.pin?'<div class="pin" style="text-align:center;margin:18px 0"><b>'+escP(S.pin)+'</b></div><p class="d" style="text-align:center;white-space:normal">Enter this code in WhatsApp → Linked devices → Link with phone number.</p><div class="btns" style="justify-content:center"><button class="btn" id="prod-copy-code">Copy code</button><button class="btn" id="prod-pair-code">Request new code</button></div>':'<p class="d" style="text-align:center;white-space:normal">A pairing code will only be requested when you tap below.</p><button class="btn p" id="prod-pair-code" style="width:100%" '+(a.pairingInProgress?'disabled':'')+'>Get pairing code</button>');
- }
- if(a.pairingInProgress||S.pin||S.qrRequested)panel+='<button class="btn" id="prod-cancel-pairing" style="width:100%;margin-top:10px">Cancel pairing attempt</button>';
- return '<button class="btn sm" id="prod-pair-back">Back to Home</button><h1 style="margin-top:14px">Link '+(id==='public'?'Public':'Private')+' account</h1><p class="sub">'+pairStatusLabelP(a)+'</p><div class="seg" style="margin-bottom:16px"><button type="button" class="'+(S.pm==='pin'?'on':'')+'" data-pm="pin">Pairing code</button><button type="button" class="'+(S.pm==='qr'?'on':'')+'" data-pm="qr">QR code</button></div><div class="card" style="padding:16px">'+panel+'</div>';
+ const connectionNotice=a.pairingSucceeded
+  ?'<div class="wa-pair-connection-note success">The replacement link has connected successfully. Your previous session was kept until this new link was confirmed.</div>'
+  :connected||a.registered
+   ?'<div class="wa-pair-connection-note">Your current WhatsApp session stays available until the replacement link is confirmed.</div>'
+   :'';
+ const progress=S.qrRequested&&!qrSeenP
+  ?'<div class="wa-pair-progress" role="status"><span class="wa-pair-spinner" aria-hidden="true"></span><span>Contacting WhatsApp…</span></div>'
+  :'';
+ const cancel=pairAttemptActiveP()
+  ?'<button class="btn wa-pair-cancel" id="prod-cancel-pairing" type="button">Cancel pairing attempt</button>'
+  :'';
+ const error=a.pairingError
+  ?'<div class="wa-pair-error" role="alert">'+escP(a.pairingError)+'</div>'
+  :'';
+ return '<main class="wa-pair-page" aria-labelledby="wa-pair-title">'+
+  '<div class="wa-pair-topbar"><button class="wa-pair-back" id="prod-pair-back" type="button"><span aria-hidden="true">‹</span><span>Back</span></button><span class="wa-pair-top-label">WHATSAPP LINK</span></div>'+
+  '<section class="wa-pair-intro"><span class="wa-pair-brand-mark" aria-hidden="true">'+ico('home')+'</span><div class="wa-pair-intro-copy"><h1 id="wa-pair-title">Link '+accountLabel+' account</h1><p class="'+(connected?'connected':'')+'">'+(connected?'WhatsApp is connected':'Choose how you want to link this WhatsApp account')+'</p></div></section>'+
+  '<div class="wa-pair-method-switch" role="tablist" aria-label="Choose a pairing method"><button type="button" role="tab" aria-selected="'+(!isQr)+'" class="'+(isQr?'':'active')+'" data-pm="pin">Pairing code</button><button type="button" role="tab" aria-selected="'+isQr+'" class="'+(isQr?'active':'')+'" data-pm="qr">QR code</button></div>'+
+  (connectionNotice?'<div class="wa-pair-connection-wrap">'+connectionNotice+'</div>':'')+
+  '<section class="card wa-pair-main-panel" aria-label="'+(isQr?'QR code pairing':'Pairing code connection')+'">'+methodPanel+progress+cancel+error+'</section>'+
+  '<button class="btn wa-pair-bottom-back" id="prod-pair-back-bottom" type="button">Back to accounts</button>'+
+  '</main>';
 }
 
 async function getPairCodeP(){
@@ -801,26 +829,39 @@ async function readQrP(){
   const r=await apiP('accounts/'+id+'/qr'),el=Q('#prod-qr-panel');
   const account=P.runtime?.accounts?.[id];
   if(account){
-   account.state=r.state||account.state;account.connected=r.state==='connected';
-   account.pairingInProgress=Boolean(r.pairingInProgress);
-   account.pairingSucceeded=Boolean(r.pairingSucceeded);
-   account.pairingError=String(r.pairingError||'');
+   if(r.state){account.state=r.state;account.connected=r.state==='connected'}
+   if(typeof r.pairingInProgress==='boolean')account.pairingInProgress=r.pairingInProgress;
+   if(typeof r.pairingSucceeded==='boolean')account.pairingSucceeded=r.pairingSucceeded;
+   if(typeof r.pairingError==='string')account.pairingError=r.pairingError;
   }
   if(r.pairingSucceeded){
+   S.qrRequested=false;
    if(el)el.textContent='Replacement session connected.';
    clearInterval(P.qrTimer);P.qrTimer=null;render();return;
   }
   if(r.pairingError){
+   S.qrRequested=false;
    if(el)el.textContent=r.pairingError;
    clearInterval(P.qrTimer);P.qrTimer=null;render();return;
   }
   if(S.pm==='qr'&&el){
-   if(r.qr&&r.qr!==qrSeenP){qrSeenP=r.qr;el.innerHTML=qrSvg(r.qr)}
-   else if(!r.qr&&!qrSeenP)el.textContent='Waiting for WhatsApp to generate the QR you requested…';
+   const requestButton=Q('#prod-qr-request');
+   if(r.qr&&r.qr!==qrSeenP){
+    qrSeenP=r.qr;el.innerHTML=qrSvg(r.qr);
+    if(requestButton){requestButton.disabled=false;requestButton.textContent='Request fresh QR code'}
+   }else if(!r.qr&&!qrSeenP){
+    el.textContent='Waiting for WhatsApp to generate the QR you requested…';
+    if(requestButton){requestButton.disabled=true;requestButton.textContent='Preparing QR code…'}
+   }
   }
  }catch(error){
+  S.qrRequested=false;
+  const account=P.runtime?.accounts?.[id];
+  if(account){account.pairingInProgress=false;account.pairingError=pairErrorTextP(error)}
   if(Q('#prod-qr-panel'))Q('#prod-qr-panel').textContent=pairErrorTextP(error);
-  clearInterval(P.qrTimer);P.qrTimer=null;await refreshPairViewAfterFailureP();
+  clearInterval(P.qrTimer);P.qrTimer=null;
+  await refreshPairViewAfterFailureP();
+  if(S.tab==='home'&&S.sub==='pair')render();
  }
 }
 function startPairMonitorP(){
@@ -829,19 +870,67 @@ function startPairMonitorP(){
  P.qrTimer=setInterval(()=>{if(!document.hidden)void readQrP()},1800);
 }
 function startQrP(){startPairMonitorP()}
-async function cancelPairingP(){
+function pairAttemptActiveP(){
+ const id=accts[S.pi]?.slot==='public'?'public':'private',account=P.runtime?.accounts?.[id]||{};
+ if(account.pairingSucceeded)return false;
+ return Boolean(S.pin||S.qrRequested||account.pairingInProgress);
+}
+async function cancelPairingP(options={}){
  const id=accts[S.pi]?.slot==='public'?'public':'private';
  if(P.qrTimer){clearInterval(P.qrTimer);P.qrTimer=null}
- try{await apiP('accounts/'+id+'/cancel-pairing',{method:'POST',body:pack({})})}
- catch(error){notifyP(error.message)}
- S.pin=null;S.qrRequested=false;qrSeenP='';
- await refreshRuntimeP();render();
+ let cancelled=!pairAttemptActiveP();
+ if(!cancelled){
+  try{
+   await apiP('accounts/'+id+'/cancel-pairing',{method:'POST',body:pack({})});
+   cancelled=true;
+  }catch(error){notifyP(error.message)}
+ }
+ if(cancelled){
+  const account=P.runtime?.accounts?.[id];
+  if(account){
+   account.pairingInProgress=false;
+   account.pairingError='';
+   account.pairingSucceeded=false;
+   if(account.state==='pairing'||account.state==='connecting'){
+    account.state=account.registered?'disconnected':'not-paired';
+   }
+  }
+  S.pin=null;S.qrRequested=false;qrSeenP='';
+ }
+ if(!options.silent){await refreshRuntimeP();render()}
+ return cancelled;
+}
+async function selectPairMethodP(method){
+ if(!['pin','qr'].includes(method)||method===S.pm)return;
+ if(pairAttemptActiveP()){
+  const cancelled=await cancelPairingP({silent:true});
+  if(!cancelled)return;
+ }else{
+  if(P.qrTimer){clearInterval(P.qrTimer);P.qrTimer=null}
+  S.pin=null;S.qrRequested=false;qrSeenP='';
+ }
+ S.pm=method;render();
+}
+async function leavePairingP(){
+ if(pairAttemptActiveP()){
+  const cancelled=await cancelPairingP({silent:true});
+  if(!cancelled)return;
+ }else{
+  if(P.qrTimer){clearInterval(P.qrTimer);P.qrTimer=null}
+  S.pin=null;S.qrRequested=false;qrSeenP='';
+ }
+ // Return to Home immediately; refreshing the account state must not delay navigation.
+ S.tab='home';S.sub=null;render();
+ try{
+  await refreshRuntimeP();
+  if(S.tab==='home'&&!S.sub)render();
+ }catch(error){notifyP('Could not refresh account status: '+error.message)}
 }
 
 async function requestQrP(){
  const id=accts[S.pi]?.slot==='public'?'public':'private',button=Q('#prod-qr-request');
  if(button)button.disabled=true;
- try{await apiP('accounts/'+id+'/qr',{method:'POST',body:pack({})});S.pin=null;S.qrRequested=true;render();startQrP()}
+ try{await apiP('accounts/'+id+'/qr',{method:'POST',body:pack({})});S.pin=null;S.qrRequested=true;qrSeenP='';render();startQrP()}
  catch(error){if(button)button.disabled=false;await refreshPairViewAfterFailureP();notifyP(pairErrorTextP(error))}
 }
 async function repairPairP(){
@@ -999,7 +1088,7 @@ function mapMessageBatchP(rows,chat){
   const id=message.quotedMessageId;if(!id)continue;
   const original=byId.get(id);
   const name=original?(original.d==='o'?'You':(original.s||chat?.n||'Contact')):'Original message';
-  const preview=original?(original.t||({img:'Photo',vid:'Video',vn:'Voice note',sticker:'Sticker'}[original.k]||('File · '+(original.f||'')))):(message.quotedMessageText||'Message');
+  const preview=original?(original.t||({img:'Photo',vid:'Video',vn:'Voice note'}[original.k]||(original.k==='sticker'?'':('File · '+(original.f||''))))):(message.quotedMessageText||'Message');
   message.q={id,ref:original||{id},n:name,t:preview};
  }
  return mapped;
@@ -1080,6 +1169,30 @@ function createClientMessageIdP(){
 function cacheableChatMessageP(message){
  if(!message?.viewOnce)return message;
  return{id:String(message.id||''),fromMe:message.fromMe===true,timestamp:Number(message.timestamp)||0,type:String(message.type||''),viewOnce:true,viewOnceViewed:message.viewOnceViewed===true,status:String(message.status||''),reactions:Array.isArray(message.reactions)?message.reactions.slice(0,10):[]};
+}
+function chatDomSignatureP(chat){
+ return JSON.stringify((chat?.m||[]).map(message=>[
+  message?.id||'',message?.ts||0,message?.d||'',message?.t||'',message?.k||'',message?.u||'',message?.dl||'',
+  message?.mediaAvailable===true,message?.mediaUnavailable||'',message?.loading===true,message?.r===true,
+  message?.starred===true,message?.reactions||[],message?.localOutboxState||'',message?.q?.id||'',message?.q?.t||''
+ ]));
+}
+async function restoreLocalChatMediaP(account,jid,chat){
+ const messages=(Array.isArray(chat?.m)?chat.m:[]).filter(message=>message?.id&&(['sticker','vn','img','vid'].includes(message.k)||message.dl));
+ await Promise.all(messages.map(async message=>{
+  const key=account+'|'+jid+'|'+String(message.id);
+  let url=P.chatMediaUrls.get(key);
+  if(!url){
+   try{
+    const saved=await chatStoreP().readMedia(account,chatIdentityP(account),message.id);
+    if(!saved?.blob?.size)return;
+    url=URL.createObjectURL(saved.blob);P.chatMediaUrls.set(key,url);
+    if(message.k==='vn'&&Array.isArray(saved.waveform)&&saved.waveform.length)message.wf=saved.waveform;
+   }catch(error){P.chatCacheError=String(error?.message||error);return}
+  }
+  if(['sticker','vn','img','vid'].includes(message.k))message.u=url;
+  else message.dl=url;
+ }));
 }
 async function writeChatCacheP(account,type,identity,value){
  try{
@@ -1222,7 +1335,9 @@ async function loadMessagesP(index=S.chat,before=0,beforeId=''){
  let rows=Array.isArray(cached?.messages)?cached.messages.slice():[];
  if(!before){
   if(cached&&Array.isArray(cached.messages)){
+   const cachedSignature=chatDomSignatureP(c);
    c.m=mapMessageBatchP(rows,c);
+   await restoreLocalChatMediaP(account,jid,c);
    const oldest=cached.oldest||rows.reduce((best,row)=>!best||Number(row.timestamp)<Number(best.timestamp)||(Number(row.timestamp)===Number(best.timestamp)&&String(row.id)<String(best.id))?row:best,null);
    P.chatPagination.set(chatStateKeyP(account,jid),{
     hasOlder:Boolean(cached.hasOlder||cached.hasMore),
@@ -1231,7 +1346,7 @@ async function loadMessagesP(index=S.chat,before=0,beforeId=''){
    });
    await applyOutboxToChatP(c,account);
    setChatLoadStateP(account,jid,rows.length?'cached':'empty');
-   if(S.chat===index)drawMsgs();
+   if(S.chat===index&&cachedSignature!==chatDomSignatureP(c))drawMsgs();
   }else{
    // A chat-list preview is not a saved message. Never render it as a
    // conversation bubble when no local history record exists.
@@ -1241,6 +1356,16 @@ async function loadMessagesP(index=S.chat,before=0,beforeId=''){
    if(S.chat===index)drawMsgs();
   }
  }
+  if(!before&&cached&&Number(cached.syncedAt)>0&&Date.now()-Number(cached.syncedAt)<30000){
+   P.chatMemorySyncedAt.set(account+'|'+jid,Number(cached.syncedAt));
+   await applyOutboxToChatP(c,account);
+   P.chatOffline=!navigator.onLine;
+   setChatLoadStateP(account,jid,c.m.length?'ready':'empty');
+   P.messageFingerprints.set(fingerprintKey,JSON.stringify(rows.map(m=>[m.id,m.timestamp,m.type,m.text,m.status,m.mediaUrl,m.viewOnceViewed,m.reactions,m.mediaAvailable,m.ptt,m.quotedMessageId,m.quotedMessageText,m.deletedByRemote])));
+   if(S.chat===index)drawMsgs();
+   return c.m;
+  }
+
  try{
   const base='chats/'+account+'/'+encodeURIComponent(jid);
   let payload,initialFetch=false;
@@ -1276,6 +1401,7 @@ async function loadMessagesP(index=S.chat,before=0,beforeId=''){
     rounds++;
    }
   }
+  const previousViewSignature=chatDomSignatureP(c);
   rows=mergeChatRowsP(rows,incoming);
   const deletedSet=new Set(deleted.map(String));
   if(deletedSet.size)rows=rows.filter(row=>!deletedSet.has(String(row.id||'')));
@@ -1298,12 +1424,14 @@ async function loadMessagesP(index=S.chat,before=0,beforeId=''){
   await writeChatCacheP(account,'messages',jid,nextCache);
   P.chatPagination.set(chatStateKeyP(account,jid),{hasOlder,oldest:nextCache.oldest,cursor});
   c=CH[index];c.m=mapMessageBatchP(rows,c);
+  await restoreLocalChatMediaP(account,jid,c);
   if(before&&P.chatAnimationKey===account+'|'+jid)for(const message of c.m)if(message?.id)P.chatAnimationSeen.add(String(message.id));
   await applyOutboxToChatP(c,account);
   P.messageFingerprints.set(fingerprintKey,JSON.stringify(rows.map(m=>[m.id,m.timestamp,m.type,m.text,m.status,m.mediaUrl,m.viewOnceViewed,m.reactions,m.mediaAvailable,m.ptt,m.quotedMessageId,m.quotedMessageText,m.deletedByRemote])));
   P.chatOffline=false;
+  if(!before)P.chatMemorySyncedAt.set(account+'|'+jid,Date.now());
   setChatLoadStateP(account,jid,c.m.length?'ready':'empty');
-  if(S.chat===index)drawMsgs();
+  if(S.chat===index&&previousViewSignature!==chatDomSignatureP(c))drawMsgs();
   if(!before&&P.chatAnimationKey===account+'|'+jid)P.chatAnimationBaseline=false;
   return c.m;
  }catch(error){
@@ -1443,6 +1571,32 @@ function bindChatRowsP(){
  document.querySelectorAll('[data-chat-pref]').forEach(button=>button.onclick=event=>{event.preventDefault();event.stopPropagation();const index=Number(button.dataset.chatIndex),kind=button.dataset.chatPref;if(kind==='archive')void toggleChatArchiveP(index);else if(kind==='unread')void markChatUnreadP(index);else void toggleChatPreferenceP(index,kind)});
 }
 let messageMenuOutsideP=null;
+let chatListMenuOutsideP=null;
+function closeChatListMenuP(){
+ document.getElementById('chat-list-more-menu')?.remove();
+ if(chatListMenuOutsideP){document.removeEventListener('pointerdown',chatListMenuOutsideP,true);chatListMenuOutsideP=null}
+}
+function openChatListMenuP(anchor){
+ closeChatListMenuP();
+ const menu=document.createElement('div');menu.id='chat-list-more-menu';menu.className='pop chat-list-more-menu';menu.setAttribute('role','menu');menu.setAttribute('aria-label','More chat options');
+ menu.innerHTML='<button type="button" role="menuitem" data-chat-list-action="visibility"><span aria-hidden="true">☷</span> Chat visibility</button><button type="button" role="menuitem" data-chat-list-action="starred"><span aria-hidden="true">★</span> Starred messages</button>';
+ document.body.appendChild(menu);
+ const rect=anchor?.getBoundingClientRect?.()||{left:innerWidth-56,right:innerWidth-8,top:8,bottom:54};
+ const width=Math.min(232,innerWidth-16),height=menu.offsetHeight;
+ menu.style.width=width+'px';
+ menu.style.left=Math.max(8,Math.min(innerWidth-width-8,rect.right-width))+'px';
+ menu.style.top=rect.bottom+height+8>innerHeight?Math.max(8,rect.top-height-8)+'px':Math.min(innerHeight-height-8,rect.bottom+6)+'px';
+ menu.onclick=event=>{
+  const action=event.target.closest('[data-chat-list-action]')?.dataset.chatListAction;
+  if(!action)return;
+  closeChatListMenuP();
+  if(action==='visibility')void openChatVisibilityP();
+  else if(action==='starred')void openStarredMessagesP();
+ };
+ chatListMenuOutsideP=event=>{if(!event.target.closest('#chat-list-more-menu')&&!event.target.closest('#chat-list-more'))closeChatListMenuP()};
+ document.addEventListener('pointerdown',chatListMenuOutsideP,true);
+ menu.querySelector('button')?.focus({preventScroll:true});
+}
 function closeMessageMenuP(){
  document.getElementById('chat-message-pop')?.remove();
  if(messageMenuOutsideP){document.removeEventListener('pointerdown',messageMenuOutsideP,true);messageMenuOutsideP=null}
@@ -1458,7 +1612,7 @@ window.openMessageMenuP=function(index,anchor){
  menu.innerHTML='<div class="message-emoji-row">'+quickEmojis.map(emojiButton).join('')+
   '<button type="button" data-message-emoji-more aria-label="More emojis" aria-expanded="false">＋</button></div>'+
   '<div class="message-emoji-more" hidden>'+moreEmojis.map(emojiButton).join('')+'</div>'+
-  '<button type="button" data-message-action="reply">Reply</button><button type="button" data-message-action="copy">Copy</button><button type="button" data-message-action="forward">Forward</button><button type="button" data-message-action="star">'+(message.starred?'Unstar':'Star')+'</button><button type="button" data-message-action="select">Select messages</button><button type="button" data-message-action="delete" class="del">Delete</button>';
+  '<button type="button" data-message-action="copy">Copy</button><button type="button" data-message-action="forward">Forward</button><button type="button" data-message-action="star">'+(message.starred?'Unstar':'Star')+'</button><button type="button" data-message-action="select">Select messages</button><button type="button" data-message-action="delete" class="del">Delete</button>';
  document.body.appendChild(menu);
  const placeMenu=()=>{
   const rect=anchor?.getBoundingClientRect?.()||{left:12,right:220,top:100,bottom:150};
@@ -1484,10 +1638,10 @@ window.openMessageMenuP=function(index,anchor){
 };
 async function messageActionP(action,index,emoji=''){
  const chat=CH[S.chat],message=chat?.m?.[index];if(!chat?.jid||!message?.id)return;
- if(action==='reply'){setReply(index);return}
  if(action==='select'){P.bulkMode=true;P.selectedMessageIds.add(message.id);drawMsgs();updateBulkBarP();return}
  if(action==='copy'){
-  const text=message.t||message.f||({img:'Photo',vid:'Video',vn:'Voice note',sticker:'Sticker'}[message.k]||'Attachment');
+  const text=message.t||(message.k==='sticker'?'':message.f||({img:'Photo',vid:'Video',vn:'Voice note'}[message.k]||'Attachment'));
+  if(!text){notifyP('This media message has no text to copy.');return}
   try{await navigator.clipboard.writeText(text);notifyP('Message copied')}catch{notifyP('Copy is not available in this browser')}
   return;
  }
@@ -1527,13 +1681,61 @@ document.addEventListener('click',event=>{
  void messageActionP('reaction',index,emoji);
 },true);
 
-async function downloadChatMediaP(index){
+async function chatAudioWaveformP(blob){
+ const AudioContextCtor=window.AudioContext||window.webkitAudioContext;
+ if(!AudioContextCtor||!(blob instanceof Blob)||!blob.size)return [];
+ let context;
+ try{
+  context=new AudioContextCtor();
+  const decoded=await context.decodeAudioData(await blob.arrayBuffer());
+  const samples=decoded.getChannelData(0),count=30,bars=[];
+  for(let i=0;i<count;i++){
+   const start=Math.floor(i*samples.length/count),end=Math.max(start+1,Math.floor((i+1)*samples.length/count));
+   let peak=0;
+   for(let j=start;j<end;j++)peak=Math.max(peak,Math.abs(samples[j]||0));
+   bars.push(Math.max(4,Math.min(30,4+Math.round(peak*52))));
+  }
+  return bars;
+ }catch{return []}
+ finally{try{await context?.close()}catch{}}
+}
+async function downloadChatMediaP(index,automatic=false){
  const chat=CH[S.chat],message=chat?.m?.[index];if(!chat?.jid||!message?.id||message.loading)return;
- if(message.u)return;
+ const account=S.cacc==='private'?'private':'public',key=account+'|'+chat.jid+'|'+message.id;
+ if(P.chatMediaUrls.has(key))return;
+ if(automatic){
+  if(P.autoMediaDownloads.has(key)||(P.autoMediaRetryAt.get(key)||0)>Date.now())return;
+  P.autoMediaDownloads.add(key);
+ }
  message.loading=true;drawMsgs();
- const account=S.cacc==='private'?'private':'public',endpoint='chats/'+account+'/'+encodeURIComponent(chat.jid)+'/media/'+encodeURIComponent(message.id)+'/download';
- try{await apiP(endpoint,{method:'POST',body:pack({})});P.messageFingerprints.delete(account+'|'+chat.jid+'|latest');await loadMessagesP(S.chat,0);notifyP('Media downloaded')}
- catch(error){message.loading=false;drawMsgs();notifyP(error.message)}
+ const endpoint='chats/'+account+'/'+encodeURIComponent(chat.jid)+'/media/'+encodeURIComponent(message.id)+'/download';
+ try{
+  if(!message.u&&!message.dl)await apiP(endpoint,{method:'POST',body:pack({})});
+  try{
+   const response=await fetch(API+'/chats/'+account+'/media/'+encodeURIComponent(message.id),{credentials:'same-origin',cache:'no-store'});
+   if(!response.ok)throw new Error('Downloaded media could not be read from Aharane storage.');
+   const blob=await response.blob();
+   if(blob.size){
+    const waveform=message.k==='vn'?await chatAudioWaveformP(blob):[];
+    await chatStoreP().writeMedia(account,chatIdentityP(account),message.id,blob,{mimeType:blob.type,fileName:message.f||'attachment',waveform});
+    if(waveform.length)message.wf=waveform;
+    const localUrl=URL.createObjectURL(blob),previous=P.chatMediaUrls.get(key);
+    if(previous)URL.revokeObjectURL(previous);
+    P.chatMediaUrls.set(key,localUrl);
+   }
+  }catch(cacheError){P.chatCacheError=String(cacheError?.message||cacheError)}
+  P.messageFingerprints.delete(account+'|'+chat.jid+'|latest');
+  await loadMessagesP(S.chat,0);
+  if(!automatic)notifyP(P.chatMediaUrls.has(key)?'Media downloaded and saved on this device':'Media downloaded');
+ }catch(error){
+  const current=CH[S.chat]?.jid===chat.jid?CH[S.chat].m.find(item=>item.id===message.id):null;
+  if(current)current.loading=false;else message.loading=false;
+  if(automatic)P.autoMediaRetryAt.set(key,Date.now()+120000);
+  drawMsgs();
+  if(!automatic)notifyP(error.message);
+ }finally{
+  if(automatic)P.autoMediaDownloads.delete(key);
+ }
 }
 window.downloadChatMediaP=downloadChatMediaP;
 function setOpenChatSearchCountP(){
@@ -1582,6 +1784,31 @@ function bindConversationSearchP(){
  if(next)next.onclick=()=>void focusOpenChatSearchP((Number(P.openChatSearchIndex)||0)+1);
  if(close)close.onclick=()=>{if(bar)bar.hidden=true;if(input)input.value='';scheduleOpenChatSearchP('');document.querySelectorAll('#msgs .chat-search-hit,#msgs .chat-search-hit-current').forEach(node=>node.classList.remove('chat-search-hit','chat-search-hit-current'))};
 }
+function observeVisibleAutoChatMediaP(){
+ P.autoMediaObserver?.disconnect();P.autoMediaObserver=null;
+ const root=Q('#msgs');
+ if(!root||S.chat===null||S.tab!=='chats'||!navigator.onLine||P.chatOffline||typeof IntersectionObserver==='undefined')return;
+ const account=S.cacc==='private'?'private':'public';
+ const eligible=message=>{
+  if(!message||message.mediaAvailable!==true||message.mediaUnavailable||message.loading||!message.id)return false;
+  const automaticKind=message.k==='sticker'||message.k==='vn';
+  const alreadyDownloaded=Boolean(message.u||message.dl);
+  if(!automaticKind&&!alreadyDownloaded)return false;
+  const key=account+'|'+CH[S.chat]?.jid+'|'+String(message.id);
+  return !P.chatMediaUrls.has(key);
+ };
+ P.autoMediaObserver=new IntersectionObserver(entries=>{
+  for(const entry of entries){
+   if(!entry.isIntersecting)continue;
+   const index=Number(entry.target.dataset.i),message=CH[S.chat]?.m[index];
+   if(eligible(message))void downloadChatMediaP(index,true);
+  }
+ },{root,rootMargin:'120px 0px',threshold:0.05});
+ root.querySelectorAll('.b[data-i]').forEach(b=>{
+  const index=Number(b.dataset.i),message=CH[S.chat]?.m[index];
+  if(eligible(message))P.autoMediaObserver.observe(b);
+ });
+}
 function preserveChatScrollDrawP(){
  const el=Q('#msgs'),top=el?.scrollTop||0,wasNearBottom=el?el.scrollHeight-el.scrollTop-el.clientHeight<120:true;
  const chat=S.chat==null?null:CH[S.chat];
@@ -1593,6 +1820,7 @@ function preserveChatScrollDrawP(){
  }
  drawMsgsBaseP();
  renderChatSyncStateP();
+ observeVisibleAutoChatMediaP();
  if(chat&&el){
   const messages=Array.isArray(chat.m)?chat.m:[];
   if(P.chatAnimationBaseline){
@@ -1615,6 +1843,7 @@ function preserveChatScrollDrawP(){
   }
  }
  if(el&&!wasNearBottom){el.scrollTop=top;Q('#jump')?.classList.add('on')}
+ if(chat){P.renderedChatKey=chatKey;P.renderedChatSignature=chatDomSignatureP(chat)}
 }
 function renderKeepingChatSearchP(){
  const old=Q('#cq'),focused=old===document.activeElement,start=old?.selectionStart,end=old?.selectionEnd;
@@ -1665,6 +1894,11 @@ async function openChatSearchHitP(jid,before){
 }
 async function accountActionP(id,action){try{await apiP('accounts/'+id+'/'+action,{method:'POST',body:pack({})});await refreshRuntimeP();render();notifyP('Account '+action+' requested')}catch(error){notifyP(error.message)}}
 function bindProductionP(){
+ const pairingOpen=S.tab==='home'&&S.sub==='pair';
+ document.body.classList.toggle('aharane-pairing-open',pairingOpen);
+ const bottomNavigation=Q('#nav');
+ if(bottomNavigation)bottomNavigation.style.display=pairingOpen?'none':'';
+ bindChatAppearancePageP();
  const exportSource=Q('#export-bot-source');if(exportSource)exportSource.onclick=()=>exportBotSourceP(exportSource);
  document.querySelectorAll('[data-open]').forEach(b=>b.onclick=async()=>{const name=b.dataset.open;if(typeof node(S.path)[name]==='object'){S.path.push(name);S.sel={};try{await loadTreeP(currentPathP())}catch(e){notifyP(e.message)}render()}else openLiveFileP(name).catch(e=>notifyP(e.message))});
  document.querySelectorAll('[data-m]').forEach(b=>b.onclick=()=>fileMenuP(b.dataset.m,b));
@@ -1710,11 +1944,13 @@ function bindProductionP(){
  };
  const search=Q('#cq');if(search)search.oninput=()=>{S.cq=search.value;scheduleChatSearchP(search.value)};
  const swap=Q('#chsw');if(swap)swap.onclick=switchChatsP;
+ const moreChats=Q('#chat-list-more');if(moreChats)moreChats.onclick=()=>{const menu=Q('#chat-list-more-menu');if(menu)closeChatListMenuP();else openChatListMenuP(moreChats)};
  const visibility=Q('#chat-visibility');if(visibility)visibility.onclick=()=>openChatVisibilityP();
  const pair=Q('#prod-pair-code');if(pair)pair.onclick=getPairCodeP;
  const qr=Q('#prod-qr-request');if(qr)qr.onclick=requestQrP;
  const cancelPair=Q('#prod-cancel-pairing');if(cancelPair)cancelPair.onclick=cancelPairingP;
- const pairBack=Q('#prod-pair-back');if(pairBack)pairBack.onclick=()=>{void cancelPairingP();S.sub=null;render()};
+ const pairBack=Q('#prod-pair-back');if(pairBack)pairBack.onclick=leavePairingP;
+ const pairBackBottom=Q('#prod-pair-back-bottom');if(pairBackBottom)pairBackBottom.onclick=leavePairingP;
  const repair=Q('#prod-pair-repair');if(repair)repair.onclick=repairPairP;
  const reconnect=Q('#prod-pair-reconnect');if(reconnect)reconnect.onclick=reconnectPairP;
  const openConfig=Q('#pair-open-config');if(openConfig)openConfig.onclick=()=>{
@@ -1723,10 +1959,7 @@ function bindProductionP(){
   C0=JSON.stringify(C);C0S[S.cprof]=C0;cfgD=false;DS[S.cprof]=false;openCfg();
  };
  const copy=Q('#prod-copy-code');if(copy)copy.onclick=()=>navigator.clipboard?.writeText(S.pin||'').then(()=>notifyP('Pairing code copied')).catch(()=>notifyP('Select and copy the code'));
- document.querySelectorAll('[data-pm]').forEach(b=>b.onclick=()=>{
-  void cancelPairingP();
-  S.pm=b.dataset.pm;S.pin=null;S.qrRequested=false;render();
- });
+ document.querySelectorAll('[data-pm]').forEach(b=>b.onclick=()=>selectPairMethodP(b.dataset.pm));
  const clear=Q('#lcl');if(clear)clear.onclick=clearActivityP;
  const starred=Q('#chat-starred');if(starred)starred.onclick=()=>openStarredMessagesP();
  const appearanceList=Q('#chat-appearance-list');if(appearanceList)appearanceList.remove();
@@ -1861,51 +2094,65 @@ function appearanceOptionsP(){
  const a=appearanceDraftP||{...CHAT_APPEARANCE_DEFAULTS_P};
  const choices=(field,items)=>'<div class="appearance-choices">'+items.map(([value,label])=>'<button type="button" class="appearance-choice '+(a[field]===value?'on':'')+'" data-app-choice="'+field+'" data-value="'+value+'">'+label+'</button>').join('')+'</div>';
  const toggle=(field,label,description)=>'<label class="appearance-toggle"><span><b>'+label+'</b><small>'+description+'</small></span><input type="checkbox" data-app-input="'+field+'" '+(a[field]?'checked':'')+'></label>';
- sheet('<div class="appearance-sheet-body"><div class="appearance-head"><div><h3>Chat appearance</h3><p class="sub">Changes apply across Private and Public chat views.</p></div></div>'+
- '<h4>Chat wallpaper</h4>'+choices('wallpaper',[['default','Default'],['sage','Sage'],['sand','Sand'],['slate','Slate'],['lavender','Lavender'],['dots','Dots'],['grid','Grid'],['custom','Custom']])+
- '<div class="appearance-inline"><button class="btn sm" type="button" data-app-action="upload">Choose image</button><button class="btn sm" type="button" data-app-action="clear-wallpaper">Remove custom image</button><input type="file" id="appearance-upload" accept="image/jpeg,image/png,image/webp" hidden></div>'+
- '<h4>Message bubbles</h4><div class="appearance-colours"><label>Incoming <input type="color" data-app-input="incomingBubble" value="'+escP(a.incomingBubble)+'"></label><label>Outgoing <input type="color" data-app-input="outgoingBubble" value="'+escP(a.outgoingBubble)+'"></label></div>'+
- '<label class="appearance-range"><span>Text size <b data-app-value="textScale">'+Number(a.textScale)+'%</b></span><input type="range" min="80" max="130" step="5" data-app-input="textScale" value="'+Number(a.textScale)+'"></label>'+
- '<label class="appearance-range"><span>Bubble roundness <b data-app-value="bubbleRadius">'+Number(a.bubbleRadius)+' px</b></span><input type="range" min="8" max="28" step="2" data-app-input="bubbleRadius" value="'+Number(a.bubbleRadius)+'"></label>'+
- '<h4>Message spacing</h4>'+choices('messageSpacing',[['compact','Compact'],['comfortable','Comfortable'],['spacious','Spacious']])+
- '<h4>Chat list</h4>'+choices('chatDensity',[['compact','Compact'],['comfortable','Comfortable']])+
- toggle('showTimestamps','Show message times','Display the time under each message')+
- toggle('showPreviews','Show message previews','Show the latest message in the chat list')+
- toggle('showAvatars','Show profile pictures','Keep contact and group avatars visible')+
- toggle('largerText','Larger interface text','Increase text size across the chat view')+
- toggle('reduceMotion','Reduce motion','Use fewer movement and transition effects')+
- '<div class="appearance-preview"><div class="d">Preview</div><div class="appearance-preview-bubble">Incoming message</div><div class="appearance-preview-bubble outgoing">Your message</div></div>'+
- '<div class="btns"><button class="btn" type="button" data-app-action="reset">Reset</button><span class="grow"></span><button class="btn" type="button" data-app-action="cancel">Cancel</button><button class="btn p" type="button" data-app-action="save">Save</button></div></div>');
- const root=Q('#sheet');root?.classList.add('appearance-sheet');
- root?.querySelectorAll('[data-app-choice]').forEach(button=>button.onclick=()=>{
-  appearanceDraftP[button.dataset.appChoice]=button.dataset.value;applyChatAppearanceP(appearanceDraftP);appearanceOptionsP();
+ return '<section class="chat-appearance-page" id="chat-appearance-page">'+
+  '<button class="btn sm" type="button" data-app-action="back">Back to More</button><h1 style="margin-top:14px">Chat appearance</h1><p class="sub">Changes apply across Private and Public chat views.</p>'+
+  '<h2>Chat wallpaper</h2><div class="card appearance-page-card">'+choices('wallpaper',[['default','Default'],['sage','Sage'],['sand','Sand'],['slate','Slate'],['lavender','Lavender'],['dots','Dots'],['grid','Grid'],['custom','Custom']])+'<div class="appearance-inline"><button class="btn sm" type="button" data-app-action="upload">Choose image</button><button class="btn sm" type="button" data-app-action="clear-wallpaper">Remove custom image</button><input type="file" id="appearance-upload" accept="image/jpeg,image/png,image/webp" hidden></div></div>'+
+  '<h2>Message bubbles</h2><div class="card appearance-page-card"><div class="appearance-colours"><label>Incoming <input type="color" data-app-input="incomingBubble" value="'+escP(a.incomingBubble)+'"></label><label>Outgoing <input type="color" data-app-input="outgoingBubble" value="'+escP(a.outgoingBubble)+'"></label></div>'+
+  '<label class="appearance-range"><span>Text size <b data-app-value="textScale">'+Number(a.textScale)+'%</b></span><input type="range" min="80" max="130" step="5" data-app-input="textScale" value="'+Number(a.textScale)+'"></label>'+
+  '<label class="appearance-range"><span>Bubble roundness <b data-app-value="bubbleRadius">'+Number(a.bubbleRadius)+' px</b></span><input type="range" min="8" max="28" step="2" data-app-input="bubbleRadius" value="'+Number(a.bubbleRadius)+'"></label>'+
+  '<div class="appearance-preview"><div class="d">Preview</div><div class="appearance-preview-bubble">Incoming message</div><div class="appearance-preview-bubble outgoing">Your message</div></div></div>'+
+  '<h2>Message spacing</h2><div class="card appearance-page-card">'+choices('messageSpacing',[['compact','Compact'],['comfortable','Comfortable'],['spacious','Spacious']])+'</div>'+
+  '<h2>Chat list</h2><div class="card appearance-page-card">'+choices('chatDensity',[['compact','Compact'],['comfortable','Comfortable']])+
+  toggle('showTimestamps','Show message times','Display the time under each message')+
+  toggle('showPreviews','Show message previews','Show the latest message in the chat list')+
+  toggle('showAvatars','Show profile pictures','Keep contact and group avatars visible')+
+  toggle('largerText','Larger interface text','Increase text size across the chat view')+
+  toggle('reduceMotion','Reduce motion','Use fewer movement and transition effects')+'</div>'+
+  '<div class="btns chat-appearance-actions"><button class="btn" type="button" data-app-action="reset">Reset</button><span class="grow"></span><button class="btn" type="button" data-app-action="cancel">Discard</button><button class="btn p" type="button" data-app-action="save">Save changes</button></div>'+
+  '</section>';
+}
+function chatAppearanceViewP(){return appearanceOptionsP()}
+window.chatAppearanceViewP=chatAppearanceViewP;
+function leaveChatAppearanceP(){
+ appearanceDraftP=null;applyChatAppearanceP(P.chatAppearance||CHAT_APPEARANCE_DEFAULTS_P);
+ S.sub=null;render();scrollTo(0,0);
+}
+function bindChatAppearancePageP(){
+ const root=Q('#chat-appearance-page');if(!root)return;
+ root.querySelectorAll('[data-app-choice]').forEach(button=>button.onclick=()=>{
+  appearanceDraftP[button.dataset.appChoice]=button.dataset.value;applyChatAppearanceP(appearanceDraftP);render();
  });
  root.oninput=event=>{
   const input=event.target.closest('[data-app-input]');if(!input)return;
   const key=input.dataset.appInput;
   appearanceDraftP[key]=input.type==='checkbox'?input.checked:(input.type==='range'?Number(input.value):input.value);
   applyChatAppearanceP(appearanceDraftP);
-  const display=root.querySelector('[data-app-value="'+key+'"]');if(display)display.textContent=key==='textScale'?input.value+'%':input.value+' px';
+  const display=root.querySelector('[data-app-value="'+key+'"]');
+  if(display)display.textContent=key==='textScale'?input.value+'%':input.value+' px';
  };
- root?.querySelectorAll('[data-app-action]').forEach(button=>button.onclick=async()=>{
+ root.querySelectorAll('[data-app-action]').forEach(button=>button.onclick=async()=>{
   const action=button.dataset.appAction;
+  if(action==='back'||action==='cancel'){leaveChatAppearanceP();return}
   if(action==='upload'){Q('#appearance-upload')?.click();return}
-  if(action==='cancel'){appearanceDraftP=null;applyChatAppearanceP(P.chatAppearance);closeSheet();return}
-  if(action==='reset'){appearanceDraftP={...CHAT_APPEARANCE_DEFAULTS_P};applyChatAppearanceP(appearanceDraftP);appearanceOptionsP();return}
+  if(action==='reset'){appearanceDraftP={...CHAT_APPEARANCE_DEFAULTS_P};applyChatAppearanceP(appearanceDraftP);render();return}
   if(action==='clear-wallpaper'){
-   try{const r=await apiP('chat-appearance/wallpaper',{method:'DELETE'});appearanceDraftP=r.appearance||{...appearanceDraftP,wallpaper:'default'};P.chatAppearanceVersion=Date.now();applyChatAppearanceP(appearanceDraftP);appearanceOptionsP();notifyP('Custom wallpaper removed')}
-   catch(error){notifyP(error.message)}return;
+   button.disabled=true;
+   try{const r=await apiP('chat-appearance/wallpaper',{method:'DELETE'});appearanceDraftP=r.appearance||{...appearanceDraftP,wallpaper:'default'};P.chatAppearanceVersion=Date.now();applyChatAppearanceP(appearanceDraftP);render();notifyP('Custom wallpaper removed')}
+   catch(error){button.disabled=false;notifyP(error.message)}
+   return;
   }
   if(action==='save'){
-   button.disabled=true;button.textContent='Saving…';
-   try{const r=await apiP('chat-appearance',{method:'PUT',body:pack({appearance:appearanceDraftP})});appearanceDraftP=r.appearance;P.chatAppearance=r.appearance;P.chatAppearanceVersion=Date.now();applyChatAppearanceP(r.appearance);appearanceDraftP=null;root.classList.remove('appearance-sheet');closeSheet();notifyP('Chat appearance saved')}
-   catch(error){button.disabled=false;button.textContent='Save';notifyP(error.message)}
+   button.disabled=true;button.textContent='Saving changes…';
+   try{
+    const r=await apiP('chat-appearance',{method:'PUT',body:pack({appearance:appearanceDraftP})});
+    P.chatAppearance=r.appearance||appearanceDraftP;P.chatAppearanceVersion=Date.now();applyChatAppearanceP(P.chatAppearance);appearanceDraftP=null;S.sub=null;render();scrollTo(0,0);notifyP('Chat appearance saved');
+   }catch(error){button.disabled=false;button.textContent='Save changes';notifyP(error.message)}
   }
  });
  const upload=Q('#appearance-upload');if(upload)upload.onchange=async()=>{
   const file=upload.files?.[0];upload.value='';if(!file)return;
   if(!['image/jpeg','image/png','image/webp'].includes(file.type)||file.size>2*1024*1024){notifyP('Choose a JPG, PNG or WebP image up to 2 MB.');return}
-  try{const r=await apiP('chat-appearance/wallpaper',{method:'POST',body:file,headers:{'Content-Type':file.type}});appearanceDraftP=r.appearance||appearanceDraftP;P.chatAppearanceVersion=Date.now();applyChatAppearanceP(appearanceDraftP);appearanceOptionsP();notifyP('Wallpaper image saved')}
+  try{const r=await apiP('chat-appearance/wallpaper',{method:'POST',body:file,headers:{'Content-Type':file.type}});appearanceDraftP=r.appearance||appearanceDraftP;P.chatAppearanceVersion=Date.now();applyChatAppearanceP(appearanceDraftP);render();notifyP('Wallpaper image saved')}
   catch(error){notifyP(error.message)}
  };
 }
@@ -1915,11 +2162,61 @@ async function loadChatAppearanceP(){
 }
 async function openChatAppearanceP(){
  const loaded=await loadChatAppearanceP();if(!loaded)return;
- appearanceDraftP={...loaded};appearanceOptionsP();
+ appearanceDraftP={...loaded};S.sub='chatappearance';render();scrollTo(0,0);
 }
 window.openChatAppearanceP=openChatAppearanceP;
+const STICKER_EMOJI_GROUPS_P={
+ Faces:['😀','😃','😄','😁','😆','😂','🤣','😊','😉','😍','🥰','😘','😎','🥳','😭','😴','🤔','🙄','😤','🥺'],
+ Reactions:['👍','👎','👏','🙌','🙏','🤝','💪','✌️','🤞','🫶','❤️','🧡','💛','💚','💙','💜','✨','🔥','💯','🎉'],
+ Animals:['🐶','🐱','🐼','🐸','🦊','🐻','🐵','🐧','🐥','🦄','🐢','🦋','🐝','🐙','🦖','🐳'],
+ Food:['🍕','🍔','🍟','🌮','🍿','🍩','🍪','🍉','🍓','🍇','🍍','🥑','☕','🧋','🍰','🎂'],
+ Objects:['💎','👑','🎁','🎈','🎯','⚽','🏆','💡','📌','💤','🚀','🌈','☀️','🌙','⭐','🌻']
+};
+let stickerTrayCategoryP='Faces';
+function renderStickerTrayP(){
+ const root=Q('#chat-sticker-tray');if(!root)return;
+ const categories=Object.keys(STICKER_EMOJI_GROUPS_P);
+ root.innerHTML='<div class="sticker-tray-head"><b>Sticker tray</b><span class="grow"></span><button type="button" data-sticker-upload>Use WebP sticker</button><button type="button" data-sticker-close aria-label="Close sticker tray">×</button></div>'+
+  '<div class="sticker-tray-tabs" role="tablist">'+categories.map(category=>'<button type="button" role="tab" aria-selected="'+(category===stickerTrayCategoryP)+'" class="'+(category===stickerTrayCategoryP?'active':'')+'" data-sticker-category="'+category+'">'+category+'</button>').join('')+'</div>'+
+  '<div class="sticker-tray-grid">'+STICKER_EMOJI_GROUPS_P[stickerTrayCategoryP].map(emoji=>'<button type="button" data-sticker-emoji="'+emoji+'" aria-label="Send '+emoji+' sticker">'+emoji+'</button>').join('')+'</div>'+
+  '<input type="file" data-sticker-file accept="image/webp" hidden>';
+ root.querySelectorAll('[data-sticker-category]').forEach(button=>button.onclick=()=>{stickerTrayCategoryP=button.dataset.stickerCategory;renderStickerTrayP()});
+ root.querySelector('[data-sticker-close]')?.addEventListener('click',()=>setStickerTrayOpenP(false));
+ root.querySelector('[data-sticker-upload]')?.addEventListener('click',()=>root.querySelector('[data-sticker-file]')?.click());
+ root.querySelector('[data-sticker-file]')?.addEventListener('change',async event=>{
+  const file=event.target.files?.[0];event.target.value='';if(!file)return;
+  if(file.type!=='image/webp'){notifyP('Choose a WebP sticker file.');return}
+  setStickerTrayOpenP(false);
+  try{await sendChatP({b:file,f:file.name||'sticker.webp',ts:Date.now()})}catch(error){notifyP(error.message)}
+ });
+ root.querySelectorAll('[data-sticker-emoji]').forEach(button=>button.onclick=async()=>{
+  const emoji=button.dataset.stickerEmoji;if(!emoji)return;
+  root.querySelectorAll('[data-sticker-emoji]').forEach(item=>item.disabled=true);
+  try{
+   const canvas=document.createElement('canvas');canvas.width=512;canvas.height=512;
+   const context=canvas.getContext('2d');if(!context)throw new Error('Sticker rendering is unavailable in this browser.');
+   context.clearRect(0,0,512,512);context.textAlign='center';context.textBaseline='middle';context.font='330px "Segoe UI Emoji", "Apple Color Emoji", "Noto Color Emoji", sans-serif';
+   context.lineJoin='round';context.lineWidth=30;context.strokeStyle='#ffffff';context.shadowColor='rgba(0,0,0,.16)';context.shadowBlur=22;context.strokeText(emoji,256,258);context.shadowBlur=0;context.fillText(emoji,256,258);
+   const blob=await new Promise((resolve,reject)=>canvas.toBlob(value=>value?resolve(value):reject(new Error('Could not render this emoji as a sticker.')),'image/webp',.92));
+   if(blob.type!=='image/webp')throw new Error('This browser cannot create WebP stickers. Choose a WebP sticker file instead.');
+   setStickerTrayOpenP(false);await sendChatP({b:blob,f:'emoji-sticker.webp',ts:Date.now()});
+  }catch(error){notifyP(error.message);root.querySelectorAll('[data-sticker-emoji]').forEach(item=>item.disabled=false)}
+ });
+}
+function setStickerTrayOpenP(open){
+ const root=Q('#chat-sticker-tray'),button=Q('#chat-sticker-toggle');if(!root||!button)return;
+ root.hidden=!open;button.setAttribute('aria-expanded',String(Boolean(open)));
+ if(open){renderStickerTrayP();root.scrollIntoView({block:'nearest',behavior:'smooth'})}
+}
+function ensureStickerTrayP(){
+ const chat=Q('#chat'),form=Q('#cf'),input=Q('#ci');if(!chat||!form||!input)return;
+ if(!Q('#chat-sticker-tray')){const tray=document.createElement('section');tray.id='chat-sticker-tray';tray.className='sticker-tray';tray.hidden=true;tray.setAttribute('aria-label','Sticker tray');chat.insertBefore(tray,form)}
+ if(!Q('#chat-sticker-toggle')){const button=document.createElement('button');button.type='button';button.id='chat-sticker-toggle';button.className='ib sticker-tray-toggle';button.textContent='🙂';button.setAttribute('aria-label','Open sticker tray');button.setAttribute('aria-expanded','false');form.insertBefore(button,input);button.onclick=()=>setStickerTrayOpenP(Q('#chat-sticker-tray')?.hidden!==false)}
+ if(!Q('#chat-sticker-tray').dataset.ready){Q('#chat-sticker-tray').dataset.ready='1';renderStickerTrayP()}
+}
 function ensureChatToolsP(){
  const header=Q('.ch');if(!header)return;
+ ensureStickerTrayP();
  const search=Q('#chat-search-toggle');
  const tools=[
   ['chat-info-action','Chat information','<circle cx="12" cy="12" r="9"/><path d="M12 11v5m0-8h.01"/>'],
@@ -2157,35 +2454,17 @@ function installBridgeP(){
   const paths=Object.keys(source||{}).map(name=>[...S.path,name].filter(Boolean).join('/'));
   exportSelectionZipP(paths,filename).catch(error=>notifyP(error.message));
  };
- openPairBaseP=openPair;openPair=async function(i){if(P.qrTimer){clearInterval(P.qrTimer);P.qrTimer=null}S.pin=null;S.qrRequested=false;try{await refreshRuntimeP()}catch(error){notifyP('Could not refresh account status: '+error.message)}openPairBaseP(i)};
+ openPairBaseP=openPair;openPair=async function(i){
+  // The native app always launches pairing from Home's Private/Public account rows.
+  // Keep the same navigation contract on web, regardless of the current tab.
+  if(P.qrTimer){clearInterval(P.qrTimer);P.qrTimer=null}
+  S.pin=null;S.qrRequested=false;S.pm='pin';qrSeenP='';S.tab='home';S.sub='pair';S.pi=i;
+  try{await refreshRuntimeP()}catch(error){notifyP('Could not refresh account status: '+error.message)}
+  openPairBaseP(i);
+ };
  const chatsBaseP=chatsV;chatsV=function(){
-  let html=chatsBaseP().replace('</button></div><p class="sub">','</button><button class="modeb" id="chat-visibility" aria-label="Configure chat visibility">'+ico('cfg')+'</button><button class="modeb" id="chat-starred" aria-label="Starred messages">★</button><button class="modeb" id="chat-appearance-list" aria-label="Chat appearance">Aa</button></div><p class="sub">');
-  const accountId=S.cacc==='public'?'public':'private';
-  const account=P.runtime?.accounts?.[accountId]||{};
-  if(P.runtime&&!P.offline&&CH.length===0&&!String(S.cq||'').trim()&&(S.fl||'all')==='all'&&!account.connected){
-   const accountName=accountId==='public'?'Public':'Private';
-   const needsRepair=['needs-pairing','reconnect-exhausted'].includes(account.state);
-   const linking=['pairing','connecting'].includes(account.state);
-   let title='Link your '+accountName+' WhatsApp account';
-   let copy='Connect this session to start receiving and viewing conversations.';
-   let action='<button class="btn p sm" data-pair-account="'+accountId+'">Link account</button>';
-   if(needsRepair){
-    title='Re-pair your '+accountName+' WhatsApp account';
-    copy='This session needs a fresh WhatsApp link before its conversations can load.';
-    action='<button class="btn p sm" data-pair-account="'+accountId+'">Re-pair account</button>';
-   }else if(linking){
-    title='Finish linking your '+accountName+' account';
-    copy='Complete the WhatsApp pairing steps. Your conversations will appear here when the session connects.';
-    action='<button class="btn p sm" data-pair-account="'+accountId+'">Continue pairing</button>';
-   }else if(account.registered){
-    title=accountName+' WhatsApp account is offline';
-    copy='Reconnect this session to load its conversations.';
-    action='<button class="btn p sm" data-account="'+accountId+'" data-action="reconnect">Reconnect account</button>';
-   }
-   const empty='<div class="chats-empty" aria-live="polite"><span class="chats-empty-mark">'+ico('chats')+'</span><strong>'+title+'</strong><p>'+copy+'</p>'+action+'</div>';
-   const start=html.indexOf('<div class="chats-empty">'),end=start<0?-1:html.indexOf('</div>',start)+6;
-   if(start>=0&&end>start)html=html.slice(0,start)+empty+html.slice(end);
-  }
+  let html=chatsBaseP().replace('</button></div><p class="sub">','</button><button class="modeb" id="chat-list-more" aria-label="More chat options" aria-haspopup="menu" aria-expanded="false" title="More"><svg viewBox="0 0 24 24" aria-hidden="true" fill="currentColor"><circle cx="12" cy="5" r="1.7"/><circle cx="12" cy="12" r="1.7"/><circle cx="12" cy="19" r="1.7"/></svg></button></div><p class="sub">');
+   // Pairing is intentionally launched only from Home's account rows, like the native app.
   if(P.chatOffline||P.offline)html='<div class="offline-chat-banner" role="status">Offline · showing conversations saved on this device.</div>'+html;
   return html.replace('<div class="card list">','<div id="chat-search-results">'+chatSearchPanelP()+'</div><div class="card list">');
  };
@@ -2197,12 +2476,35 @@ function installBridgeP(){
  unlink=function(i){accountActionP(accts[i]?.slot,'stop')};
  pinPane=pairViewP;qrPane=pairViewP;newQr=startQrP;
  svc=async action=>{try{await Promise.all(['private','public'].map(id=>apiP('accounts/'+id+'/'+(action==='start'?'reconnect':action),{method:'POST',body:pack({})})));await refreshRuntimeP();render()}catch(e){notifyP(e.message)}};
- openChatBase=openChat;openChat=function(i){const target=CH[i],animationAccount=S.cacc==='private'?'private':'public';if(target?.jid){setChatLoadStateP(animationAccount,target.jid,'loading');if(!target.m?.some(message=>message?.id))target.m=[]}P.chatAnimationKey=animationAccount+'|'+String(target?.jid||target?.n||i);P.chatAnimationSeen=new Set((target?.m||[]).filter(message=>message?.id).map(message=>String(message.id)));P.chatAnimationBaseline=true;P.bulkMode=false;P.selectedMessageIds.clear();openChatBase(i);ensureChatToolsP();updateBulkBarP();if(P.chatAppearance)applyChatAppearanceP(P.chatAppearance);else void loadChatAppearanceP();P.openChatSearchResults=[];P.openChatQuery='';if(Q('#chat-searchbar'))Q('#chat-searchbar').hidden=true;if(Q('#chat-search-input'))Q('#chat-search-input').value='';bindConversationSearchP();loadMessagesP(i).catch(e=>notifyP(e.message))};
+ openChatBase=openChat;openChat=function(i){
+  const target=CH[i],animationAccount=S.cacc==='private'?'private':'public',memoryKey=target?.jid?animationAccount+'|'+target.jid:'';
+  const hasLocalMessages=Array.isArray(target?.m)&&target.m.some(message=>message?.id||message?.localOutboxClientId);
+  const lastMemorySync=Number(P.chatMemorySyncedAt.get(memoryKey)||0);
+  const memoryFresh=hasLocalMessages&&lastMemorySync>0&&Date.now()-lastMemorySync<30000;
+  const reuseRenderedDom=P.renderedChatKey===memoryKey&&P.renderedChatSignature===chatDomSignatureP(target)&&Boolean(Q('#msgs')?.children.length);
+  if(target?.jid){setChatLoadStateP(animationAccount,target.jid,hasLocalMessages?'ready':'loading');if(!hasLocalMessages)target.m=[]}
+  P.chatAnimationKey=animationAccount+'|'+String(target?.jid||target?.n||i);
+  P.chatAnimationSeen=new Set((target?.m||[]).filter(message=>message?.id).map(message=>String(message.id)));
+  P.chatAnimationBaseline=true;P.bulkMode=false;P.selectedMessageIds.clear();
+  if(reuseRenderedDom){
+   const draw=drawMsgs;drawMsgs=function(){};
+   try{openChatBase(i)}finally{drawMsgs=draw}
+   renderChatSyncStateP();observeVisibleAutoChatMediaP();
+  }else openChatBase(i);
+  ensureChatToolsP();updateBulkBarP();
+  if(P.chatAppearance)applyChatAppearanceP(P.chatAppearance);else void loadChatAppearanceP();
+  P.openChatSearchResults=[];P.openChatQuery='';
+  if(Q('#chat-searchbar'))Q('#chat-searchbar').hidden=true;
+  if(Q('#chat-search-input'))Q('#chat-search-input').value='';
+  bindConversationSearchP();
+  P.renderedChatKey=memoryKey;P.renderedChatSignature=chatDomSignatureP(target);
+  if(!memoryFresh)loadMessagesP(i).catch(error=>notifyP(error.message));
+ };
  switchChats=switchChatsP;sendMsg=msg=>sendChatP(msg).catch(e=>{notifyP(e.message);throw e});attach=attachLiveP;
  bub=function(msg,first,last,index){
   const starred=msg.starred?'<span class="star-indicator" aria-label="Starred">★</span>':'';
   const select=P.bulkMode&&msg.id?'<button type="button" class="msg-select-marker '+(P.selectedMessageIds.has(msg.id)?'selected':'')+'" data-bulk-toggle="'+index+'" aria-label="Select message">'+(P.selectedMessageIds.has(msg.id)?'✓':'')+'</button>':'';
-  if(msg.dl)return '<div class="message-unit '+(msg.d==='o'?'outgoing':'incoming')+'"><div class="b '+(msg.d==='o'?'o ':'')+(first?'f ':'')+(last?'l':'')+'" data-i="'+index+'" data-message-id="'+escP(msg.id||'')+'"><button type="button" class="message-quick-actions" data-message-menu="'+index+'" aria-label="React or reply to message">☺</button>'+select+starred+'<a href="'+escP(msg.dl)+'" download="'+escP(msg.f||'attachment')+'" target="_blank" rel="noopener" style="color:inherit;text-decoration:none">'+escP(msg.f||'Attachment')+'</a><span class="mt">'+fmtT(msg.ts)+'</span></div>'+reactionMarkup(msg.reactions,index)+'</div>';
+  if(msg.dl)return '<div class="message-unit '+(msg.d==='o'?'outgoing':'incoming')+'"><div class="b '+(msg.d==='o'?'o ':'')+(first?'f ':'')+(last?'l':'')+'" data-i="'+index+'" data-message-id="'+escP(msg.id||'')+'"><button type="button" class="message-quick-actions" data-message-menu="'+index+'" aria-label="More message actions">☺</button>'+select+starred+'<a href="'+escP(msg.dl)+'" download="'+escP(msg.f||'attachment')+'" target="_blank" rel="noopener" style="color:inherit;text-decoration:none">'+escP(msg.f||'Attachment')+'</a><span class="mt">'+fmtT(msg.ts)+'</span></div>'+reactionMarkup(msg.reactions,index)+'</div>';
   let html=bubBase(msg,first,last,index);
   if(starred)html=html.replace('<span class="mt">',starred+'<span class="mt">');
   if(select)html=html.replace(/(<div class="b [^"]*"[^>]*>)/, '$1'+select);

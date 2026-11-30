@@ -32,6 +32,7 @@ try {
   // screens are still the real app; API fixtures are isolated to this screenshot run.
   let savedWorkflow = null;
   let offlineNetwork = false;
+  let pairingRequested = false;
   const sampleLibrary = [
     { category: "Triggers and events", nodes: [
       { type: "trigger.command", name: "Command trigger", description: "Start on an allowed WhatsApp command.", ports: { inputs: [], outputs: [{ id: "next", label: "Next", type: "exec" }, { id: "messageText", label: "Message text", type: "string" }] } },
@@ -78,12 +79,12 @@ try {
     else if (path === "status") body = {
       ok: true,
       accounts: {
-        private: { connected: false, registered: false },
-        public: { connected: false, registered: false }
+        private: { connected: false, registered: false, state: pairingRequested ? "pairing" : "not-paired", pairingInProgress: pairingRequested },
+        public: { connected: false, registered: false, state: "not-paired" }
       }
     };
     else if (path === "studio/snapshot") body = { ok: true, uptimeSeconds: 0 };
-    else if (path === "owners") body = { ok: true, owners: {} };
+    else if (path === "owners") body = { ok: true, owners: { privateOwnerNumber: "2348000000001", publicBotNumber: "2348000000002", publicOwnerNumber: "2348000000001" } };
     else if (path === "env") body = { ok: true, env: [] };
     else if (path === "metrics") body = { ok: true, hourlyMessages: [] };
     else if (path.startsWith("activity")) body = { ok: true, entries: [] };
@@ -112,6 +113,21 @@ try {
     else if (path === "engines/text_transform") body = { ok: true, engine: sampleEngine, executionAvailable: true };
     else if (path === "engines/text_transform/capabilities") body = { ok: true, revision: 1, capabilities: { contractVersion: 1, permissions: [], neverGranted: ["filesystem", "process", "shell", "whatsapp"], limits: { timeoutMs: 10000 } }, diagnostics: { findings: [] } };
     else if (path === "engines/text_transform/run") body = { ok: true, outcome: "success", outputs: { result: "sample" }, durationMs: 2, networkCalls: 0 };
+    else if (path === "accounts/private/pair-code" && route.request().method() === "POST") {
+      pairingRequested = true;
+      body = { ok: true, pairingCode: "ABCD1234" };
+    }
+    else if (path === "accounts/private/qr" && route.request().method() === "POST") {
+      pairingRequested = true;
+      body = { ok: true };
+    }
+    else if (path === "accounts/private/qr" && route.request().method() === "GET") {
+      body = { ok: true, qr: "aharane-pairing-test-qr", state: pairingRequested ? "pairing" : "not-paired", pairingInProgress: pairingRequested, pairingSucceeded: false, pairingError: "" };
+    }
+    else if (path === "accounts/private/cancel-pairing" && route.request().method() === "POST") {
+      pairingRequested = false;
+      body = { ok: true };
+    }
     else if (path === "chats/private") body = { ok: true, chats: sampleChats, preferences: { pinned: [], muted: [], archived: [] } };
     else if (path.startsWith("chats/private/") && path.includes("/sync")) body = {
       ok: true, messages: sampleMessages, pollUpdates: [],
@@ -206,6 +222,42 @@ try {
   if (!wireAlignment || wireAlignment.start > 3 || wireAlignment.end > 3) {
     throw new Error("Builder wire endpoints do not land on their source and destination sockets: " + JSON.stringify(wireAlignment));
   }
+  const socketAlignment = await page.evaluate(() => {
+    const cards = [...document.querySelectorAll('.wb-node-card')];
+    const source = cards.find(card => card.innerText.includes('Command trigger'));
+    const target = cards.find(card => card.innerText.includes('Send text'));
+    const nodeRect = source?.getBoundingClientRect();
+    const out = source?.querySelector('[data-wb-socket][data-direction="out"][data-socket="messageText"] .wb-socket');
+    const input = target?.querySelector('[data-wb-socket][data-direction="in"][data-socket="text"] .wb-socket');
+    if (!nodeRect || !out || !input) return null;
+    const a = out.getBoundingClientRect(), b = input.getBoundingClientRect(), targetRect=target.getBoundingClientRect();
+    return { outputOnRight: a.left+a.width/2 > nodeRect.left+nodeRect.width*.8,
+      inputOnLeft: b.left+b.width/2 < targetRect.left+targetRect.width*.2 };
+  });
+  if (!socketAlignment?.outputOnRight || !socketAlignment?.inputOnLeft) {
+    throw new Error("Data sockets are not on their intended node edges: " + JSON.stringify(socketAlignment));
+  }
+  const initialWireLabels = await page.locator("#wb-wires .wb-wire-label text").allTextContents();
+  if (!initialWireLabels.some(label => label.includes("Next") && label.includes("In"))) {
+    throw new Error("The execution wire must identify its source and destination ports: " + JSON.stringify(initialWireLabels));
+  }
+  const dataOut = page.locator('.wb-node-card').filter({ hasText: "Command trigger" }).locator('[data-wb-socket][data-direction="out"][data-socket="messageText"]').first();
+  const dataIn = page.locator('.wb-node-card').filter({ hasText: "Send text" }).locator('[data-wb-socket][data-direction="in"][data-socket="text"]').first();
+  await dataOut.locator(".wb-socket").click();
+  await page.waitForFunction(() => document.querySelectorAll(".wb-node-port-list.outputs .wb-port-row.pending").length === 1, null, { timeout: 5000 });
+  await dataIn.locator(".wb-socket").click();
+  await delay(250);
+  const typedDiagnostics = await page.evaluate(() => ({
+    labels: [...document.querySelectorAll("#wb-wires .wb-wire-label text")].map(node => node.textContent),
+    wireCount: document.querySelectorAll("#wb-wires path").length,
+    pending: [...document.querySelectorAll(".wb-port-row.pending")].map(node => node.getAttribute("aria-label")),
+    sockets: [...document.querySelectorAll(".wb-node-card [data-wb-socket]")].map(node => ({node:node.dataset.node,socket:node.dataset.socket,direction:node.dataset.direction,type:node.dataset.type})),
+    message: document.querySelector(".wb-inline-message")?.innerText || ""
+  }));
+  const typedLabels = typedDiagnostics.labels;
+  if (!typedLabels.some(label => label.includes("Message text") && label.includes("Text"))) {
+    throw new Error("The string wire must identify Message text → Text: " + JSON.stringify(typedDiagnostics));
+  }
   const libraryText = await page.locator(".wb-library-panel").innerText();
   if (libraryText.includes("Library snapshot") || libraryText.includes("sha256-")) throw new Error("Internal Library snapshot metadata is visible in the normal Builder UI.");
   if (await page.locator("#pill").isVisible()) throw new Error("The bot status pill should be hidden outside Home.");
@@ -232,7 +284,7 @@ try {
   await page.locator(".wb-node-card").last().click();
   await page.locator("[data-wb-config-field='value']").fill("a sample value");
   await page.locator("[data-wb-apply-config]").click();
-  await page.waitForFunction(() => document.querySelectorAll("#wb-wires path").length === 2, null, { timeout: 5000 });
+  await page.waitForFunction(() => document.querySelectorAll("#wb-wires path").length === 3, null, { timeout: 5000 });
   await shot("14-engine-node-added-to-builder");
   await page.locator(".wb-top-actions [data-wb-manage-engines]").click();
   await page.waitForSelector("[data-engine-open='text_transform']", { timeout: 15000 });
@@ -284,10 +336,26 @@ try {
   await page.waitForSelector(".chat-row-wrap", { timeout: 15000 });
   await delay(250);
   await shot("15-chat-list-mobile");
+  const overflowButton = page.locator("#chat-list-more");
+  if (await overflowButton.count() !== 1) throw new Error("The chat list should have exactly one three-dot overflow button.");
+  await overflowButton.click();
+  await page.waitForSelector("#chat-list-more-menu [data-chat-list-action='visibility']");
+  if (await page.locator("#chat-list-more-menu [data-chat-list-action='starred']").count() !== 1) {
+    throw new Error("Chat visibility and Starred messages must both stay inside the overflow menu.");
+  }
+  await shot("23-chat-list-overflow-mobile");
+  await overflowButton.click();
   await page.locator(".chat-row-wrap .row").first().click();
   await page.waitForSelector("#chat.open #msgs .b", { timeout: 15000 });
   await delay(250);
   await shot("16-chat-conversation-mobile");
+  await page.waitForFunction(() => !document.querySelector("#chat-sync-state.chat-loading-state"), null, { timeout: 15000 });
+  await page.locator('#msgs .b[data-i="4"]').evaluate(element => { element.dataset.instantReopenProbe = "preserved"; });
+  await page.locator("#cb").click();
+  await page.waitForSelector(".chat-row-wrap", { timeout: 10000 });
+  await page.locator(".chat-row-wrap .row").first().click();
+  await page.waitForFunction(() => document.querySelector('#msgs .b[data-i="4"]')?.dataset.instantReopenProbe === "preserved", null, { timeout: 5000 });
+  await shot("24-chat-instant-reopen-mobile");
   const mobileTarget = page.locator('#msgs .b[data-i="4"]');
   const mobileTargetBox = await mobileTarget.boundingBox();
   if (!mobileTargetBox) throw new Error("The sample message for the reaction picker is not visible.");
@@ -297,12 +365,20 @@ try {
   await page.mouse.up();
   await page.waitForSelector("#chat-message-pop [data-message-emoji-more]", { timeout: 5000 });
   await shot("20-chat-reaction-picker-mobile");
-  await page.locator('#chat-message-pop [data-message-action="reply"]').click();
-  await page.locator("#rpx").click();
-  await page.locator('#msgs [data-message-reply="4"]').click();
+  const replyRow = mobileTarget.locator('xpath=..');
+  const replyRowBox = await replyRow.boundingBox();
+  if (!replyRowBox) throw new Error("The full-width message row is not available for swipe-to-reply.");
+  await page.mouse.move(replyRowBox.x + replyRowBox.width - 115, replyRowBox.y + replyRowBox.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(replyRowBox.x + replyRowBox.width - 25, replyRowBox.y + replyRowBox.height / 2, { steps: 8 });
+  await page.mouse.up();
   await page.waitForSelector("#rpb.on", { timeout: 5000 });
   await delay(120);
   await shot("21-chat-reply-composer-mobile");
+  await page.locator("#chat-sticker-toggle").click();
+  await page.waitForSelector("#chat-sticker-tray [data-sticker-emoji]");
+  await shot("26-chat-sticker-tray-mobile");
+  await page.locator("#chat-sticker-toggle").click();
   await page.locator("#chat-search-toggle").click();
   await shot("17-chat-conversation-search-mobile");
   await page.locator("#chat-search-close").click();
@@ -315,11 +391,69 @@ try {
   await page.waitForSelector("#chat.open #msgs .b", { timeout: 15000 });
   await delay(200);
   await shot("19-chat-conversation-desktop");
+  await page.locator("#cb").click();
+  await page.setViewportSize({ width: 412, height: 915 });
+  await activateNav("More");
+  await page.locator("#view .row").filter({ hasText: "Chat appearance" }).click();
+  await page.waitForSelector("#chat-appearance-page");
+  if (await page.locator("#scrim.open").count()) throw new Error("Chat Appearance must be a page, not a bottom sheet.");
+  await shot("27-chat-appearance-page-mobile");
+  await page.locator("#chat-appearance-page [data-app-action='back']").click();
+
+  // Native flow: Home account row -> its dedicated pairing page -> Back to Home.
+  pairingRequested = false;
+  await page.reload({ waitUntil: "domcontentloaded" });
+  await page.waitForFunction(() => document.body.classList.contains("aharane-authenticated"), null, { timeout: 15000 });
+  await activateNav("Chats");
+  await page.waitForSelector(".chat-row-wrap", { timeout: 15000 });
+  if (await page.locator("#view [data-pair-account]").count() !== 0) {
+    throw new Error("Chats must not contain a WhatsApp pairing shortcut; pairing belongs to Home.");
+  }
+  await activateNav("Home");
+  await page.waitForSelector("#view [data-pair-account='private']", { timeout: 10000 });
+  await page.locator("#view [data-pair-account='private']").click();
+  await page.waitForSelector(".wa-pair-page", { timeout: 10000 });
+  if (await page.locator("#nav").evaluate(el => getComputedStyle(el).display) !== "none") {
+    throw new Error("Home-launched pairing should open as a full-screen page without bottom navigation.");
+  }
+  if (await page.locator(".wa-pair-page #wa-pair-title").innerText() !== "Link Private account") {
+    throw new Error("The Private pairing page did not open from its Home account row.");
+  }
+  await page.locator("#prod-pair-code").click();
+  await page.waitForSelector(".wa-pair-code-display strong", { timeout: 10000 });
+  if ((await page.locator(".wa-pair-code-display strong").innerText()).trim() !== "ABCD1234") {
+    throw new Error("The pairing-code response was not displayed in the code panel.");
+  }
+  await shot("29-whatsapp-pairing-code-mobile");
+  await page.locator('[data-pm="qr"]').click();
+  await page.locator("#prod-qr-request").click();
+  await page.waitForSelector("#prod-qr-panel svg", { timeout: 10000 });
+  await shot("30-whatsapp-pairing-qr-mobile");
+  await page.locator("#prod-pair-back").click();
+  await page.waitForSelector("#view [data-pair-account='private']", { timeout: 10000 });
+  if (await page.locator("#nav").evaluate(el => getComputedStyle(el).display) === "none") {
+    throw new Error("Back from pairing should restore Home navigation.");
+  }
+  await page.locator("#view [data-pair-account='public']").click();
+  await page.waitForSelector(".wa-pair-page", { timeout: 10000 });
+  if (!(await page.locator(".wa-pair-code-caption").innerText()).includes("+2348000000002")) {
+    throw new Error("The Public pairing page did not use its own saved WhatsApp number.");
+  }
+  await shot("31-whatsapp-public-pairing-mobile");
+  await page.locator("#prod-pair-back").click();
+  if (await page.locator("#nav").evaluate(el => getComputedStyle(el).display) === "none") {
+    throw new Error("Returning from Public pairing should restore Home navigation.");
+  }
+  pairingRequested = false;
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  await activateNav("Chats");
+  await page.locator(".chat-row-wrap .row").first().click();
+  await page.waitForSelector("#chat.open #msgs .b", { timeout: 15000 });
   const desktopTarget = page.locator('#msgs .b[data-i="5"]');
   const desktopTargetBox = await desktopTarget.boundingBox();
   if (!desktopTargetBox) throw new Error("The desktop sample reply is not visible.");
   await page.mouse.click(desktopTargetBox.x + desktopTargetBox.width / 2, desktopTargetBox.y + desktopTargetBox.height / 2, { button: "right" });
-  await page.waitForSelector("#chat-message-pop [data-message-action='reply']", { timeout: 5000 });
+  await page.waitForSelector("#chat-message-pop [data-message-emoji-more]", { timeout: 5000 });
   await shot("22-chat-reaction-picker-desktop");
   // Verify that the combined Node + Engine catalogue survives a browser restart
   // with the network unavailable. The service worker supplies the app shell and
@@ -329,6 +463,13 @@ try {
   await context.setOffline(true);
   await page.reload({ waitUntil: "domcontentloaded" });
   await page.waitForFunction(() => document.body.classList.contains("aharane-authenticated"), null, { timeout: 15000 });
+  await activateNav("Chats");
+  await page.waitForSelector(".chat-row-wrap", { timeout: 10000 });
+  await page.locator(".chat-row-wrap .row").first().click();
+  await page.waitForSelector("#chat.open #msgs .b", { timeout: 10000 });
+  await page.waitForFunction(() => document.querySelector("#msgs")?.innerText.includes("Did you get a chance to look at the latest update"));
+  await shot("28-offline-chat-cache-after-restart");
+  await page.locator("#cb").click();
   await activateNav("Files");
   await page.waitForSelector("[data-open-engine-library]", { timeout: 10000 });
   await page.locator("[data-open-engine-library]").click();

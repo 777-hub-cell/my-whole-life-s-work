@@ -24,10 +24,10 @@ Aharane uses the official `@whiskeysockets/baileys` package, pinned to `7.0.0-rc
 
 Aharane runs one bot engine with two independently authenticated WhatsApp sessions:
 
-- **Private session:** the Private Owner's own WhatsApp account. Its Chats tab displays new live messages received in that account's direct chats, group chats and supported LID chats; it does not import older WhatsApp history. Private bot commands are a separate permission and may run only when sent from that account's verified self-chat, using the narrow Account A pattern from MSCC.
-- **Public session:** the public-facing Aharane WhatsApp bot account. The Public Owner is the separate sender number you use to message this account; it must not be the bot account's own paired number. The session accepts direct messages only from that owner or explicitly allowlisted public senders.
-- **Owner identities:** Private Owner and Public Owner are separate phone-number identities and must be different. Public `ownerOnly` commands check only the Public Owner. A Private Owner does not inherit public owner privileges.
-- **Commands:** `commands/` and `private-commands/` are separate registries. Public and private commands cannot fall through into one another.
+- **Private session:** the Private Owner's own WhatsApp account. Its Chats tab displays new live messages received in that account's direct chats, group chats and supported LID chats; it does not import older WhatsApp history. Private bot commands use the `.` prefix and may run only when sent from that account's verified self-chat.
+- **Public session:** the public-facing Aharane WhatsApp bot account. Public commands use the `!` prefix and accept incoming direct one-to-one messages; ordinary public commands are not run from groups. Public group automations must be explicitly configured as visual workflows.
+- **Owner identities:** Private Owner and Public Owner are separate phone-number identities. Public `ownerOnly` commands check only the Public Owner. A Private Owner does not inherit Public Owner privileges.
+- **Commands:** `commands/` and `private-commands/` are separate registries. The built-in Public commands are `!ping`, `!help` and `!wiki <topic>` (also `!wikipedia <topic>`). Public and private commands cannot fall through into one another.
 - **Shared code:** `plugins/`, `lib/`, the bot engine and common configuration remain shared. A shared plugin must still enforce authorization if it registers its own message, event, HTTP or scheduled entry point.
 - **Sessions:** `/var/lib/aharane/whatsapp-auth` is retained as the existing public session. `/var/lib/aharane/whatsapp-auth-private` is the new private session. They are never allowed to share or nest auth directories.
 - **Recovery:** the Studio can stop, reconnect, restart and separately back up/re-pair either account. A rejected session is backed up before fresh authentication is created.
@@ -36,13 +36,12 @@ The Chats tab is a forward-only inbox, not a WhatsApp archive: full-history sync
 
 ## Pairing and owner setup
 
-Open Local Studio → **More / Pairing** (or the account-management screen) through the existing HTTPS site.
+Open Local Studio → **Home** → choose the **Private WhatsApp** or **Public WhatsApp** account row. Each account opens its own full-screen pairing page with pairing-code and QR-code methods. Back returns to Home.
 
-1. Set the Private Owner number and the different Public Owner number.
+1. Set the Private Owner number and the separate Public Owner number in Configuration.
 2. Save owner settings.
-3. Pair the **Private account** using the Private Owner number. Its private command console is that WhatsApp account's own chat.
-4. Pair the **Public account** using the phone number that will operate the public-facing Aharane bot. The existing session at `/var/lib/aharane/whatsapp-auth` is retained as Public; do not delete it.
-5. Add any other direct-message senders to the optional public allowlist. They do not become Public Owner.
+3. From Home, open **Private WhatsApp** and pair it using the Private Owner number. Its private command console is that account's own chat and uses the `.` prefix.
+4. From Home, open **Public WhatsApp** and pair the public-facing bot number. The existing session at `/var/lib/aharane/whatsapp-auth` is retained as Public; do not delete it. Send `!ping`, `!help` or `!wiki <topic>` to the Public account in a direct chat to test its built-in commands.
 
 The API also provides account-scoped routes under `/api/accounts/private/*` and `/api/accounts/public/*` for pairing, reconnect, restart, stop and safe re-pair. The older `/api/pair-code` endpoint remains a public-session alias for compatibility.
 

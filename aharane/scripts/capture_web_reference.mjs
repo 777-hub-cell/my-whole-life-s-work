@@ -69,7 +69,8 @@ try {
     { id: "sample-chat-03", fromMe: false, text: "Great! I especially like how quickly the messages appear.", timestamp: Date.now() - 38 * 60_000, status: "read", type: "text", pushName: "Mira" },
     { id: "sample-chat-04", fromMe: true, text: "I’m checking the mobile layout and message controls too.", timestamp: Date.now() - 35 * 60_000, status: "read", type: "text" },
     { id: "sample-chat-05", fromMe: false, text: "That works perfectly. Thanks!", timestamp: Date.now() - 3 * 60_000, status: "read", type: "text", pushName: "Mira", reactions: [{ emoji: "👍", actor: "You" }, { emoji: "👍", actor: "Quincy" }, { emoji: "❤️", actor: "Mira" }] },
-    { id: "sample-chat-06", fromMe: true, text: "Thanks! I’ll keep the next review aligned with this.", timestamp: Date.now() - 2 * 60_000, status: "read", type: "text", quotedMessageId: "sample-chat-05", quotedMessageText: "That works perfectly. Thanks!" }
+    { id: "sample-chat-06", fromMe: true, text: "Thanks! I’ll keep the next review aligned with this.", timestamp: Date.now() - 2 * 60_000, status: "read", type: "text", quotedMessageId: "sample-chat-05", quotedMessageText: "That works perfectly. Thanks!" },
+    { id: "sample-chat-07", fromMe: false, text: "", timestamp: Date.now() - 90_000, status: "read", type: "sticker", mediaAvailable: true, pushName: "Mira", fileName: "reaction.webp" }
   ];
   await page.route("**/aharane/api/**", async route => {
     const path = new URL(route.request().url()).pathname.replace("/aharane/api/", "");
@@ -396,10 +397,13 @@ try {
   await page.waitForSelector("#rpb.on", { timeout: 5000 });
   await delay(120);
   await shot("21-chat-reply-composer-mobile");
-  await page.locator("#chat-sticker-toggle").click();
-  await page.waitForSelector("#chat-sticker-tray [data-sticker-emoji]");
-  await shot("26-chat-sticker-tray-mobile");
-  await page.locator("#chat-sticker-toggle").click();
+  const incomingSticker = page.locator('#msgs .b[data-message-id="sample-chat-07"]');
+  await incomingSticker.waitFor({ state: "visible" });
+  const stickerLoad = incomingSticker.locator("[data-download]");
+  if (await stickerLoad.count() !== 1 || (await stickerLoad.innerText()).trim() !== "Load sticker") {
+    throw new Error("Incoming stickers with available media must expose one Load sticker action.");
+  }
+  await shot("26-incoming-sticker-load-mobile");
   await page.locator("#chat-search-toggle").click();
   await shot("17-chat-conversation-search-mobile");
   await page.locator("#chat-search-close").click();

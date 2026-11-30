@@ -422,10 +422,10 @@ try {
   await page.waitForSelector(".chat-row-wrap", { timeout: 10000 });
   await page.locator("#inbox-tools").click();
   await page.locator("#sheet #inbox-appearance").click();
-  await page.waitForSelector("#chat-appearance-page");
-  if (await page.locator("#scrim.open").count()) throw new Error("Chat Appearance must be a page, not a bottom sheet.");
-  await shot("27-chat-appearance-page-mobile");
-  await page.locator("#chat-appearance-page [data-app-action='back']").click();
+  await page.waitForSelector("#sheet.appearance-sheet .appearance-sheet-body");
+  if (await page.locator("#scrim.open").count() !== 1) throw new Error("Chat Appearance must open the current appearance sheet.");
+  await shot("27-chat-appearance-sheet-mobile");
+  await page.locator("#sheet [data-app-action='cancel']").click();
 
   // Native flow: Home account row -> its dedicated pairing page -> Back to Home.
   pairingRequested = false;

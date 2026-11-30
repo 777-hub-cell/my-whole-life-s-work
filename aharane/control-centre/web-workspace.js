@@ -19,7 +19,7 @@ const W={
  editorName:'',editorId:'',editorVersion:'1',editorInputs:'query:string',
  editorOutputs:'results:list',editorHosts:'',
  editorCode:'export async function run(inputs) {\n  return { results: [inputs.query] }\n}',
- engineTestInputs:'{}',engineResult:null,workspaceFraction:.52,resizing:null
+ engineTestInputs:'{}',engineResult:null,workspaceFraction:.52,resizing:null,wireObserver:null
 };
 const esc=v=>String(v==null?'':v).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const clone=v=>JSON.parse(JSON.stringify(v));
@@ -53,6 +53,17 @@ function def(type){
  return custom?.definition||custom||null;
 }
 function selectedNode(){return W.draft?.nodes.find(node=>node.id===W.selectedNodeId)||null}
+function normalizedPortType(type){return type==='text'?'string':type}
+function portTypesCompatible(sourceType,targetType){
+ const source=normalizedPortType(sourceType),target=normalizedPortType(targetType);
+ return source===target||(source==='image'&&target==='media');
+}
+function canConnectPort(pending,candidate){
+ if(!pending||!candidate||pending.nodeId===candidate.nodeId||pending.direction===candidate.direction)return false;
+ const source=pending.direction==='out'?pending:candidate;
+ const target=pending.direction==='in'?pending:candidate;
+ return portTypesCompatible(source.type,target.type);
+}
 function markDirty(){W.dirty=true;W.validation=null;W.testResult=null}
 function note(message,kind='info'){W.message=message;W.messageKind=kind;renderWorkspace()}
 function nodeAccent(type,category){
@@ -198,8 +209,12 @@ function addNode(type){
 function portMarkup(node,definition,direction){
  const ports=definition?.ports?.[direction]||[];if(!ports.length)return'';
  return '<div class="wb-node-port-list '+(direction==='inputs'?'inputs':'outputs')+'">'+ports.map(port=>{
-  const output=direction==='outputs',key=node.id+'|'+port.id+'|'+(output?'out':'in'),pending=W.pendingSocket?.key===key;
-  return '<div class="wb-port-row '+(output?'out':'in')+'"><button type="button" class="wb-socket type-'+esc(port.type)+' '+(pending?'pending':'')+'" data-wb-socket data-node="'+esc(node.id)+'" data-socket="'+esc(port.id)+'" data-direction="'+(output?'out':'in')+'" data-type="'+esc(port.type)+'" aria-label="'+(output?'Output ':'Input ')+esc(port.label||port.id)+'"></button><span>'+esc(port.label||port.id)+'</span><small>'+esc(port.type)+'</small></div>';
+  const output=direction==='outputs',socketDirection=output?'out':'in',key=node.id+'|'+port.id+'|'+socketDirection;
+  const pending=W.pendingSocket?.key===key;
+  const candidate={nodeId:node.id,socketId:port.id,direction:socketDirection,type:port.type,key};
+  const connectable=Boolean(W.pendingSocket&&!pending&&canConnectPort(W.pendingSocket,candidate));
+  const incompatible=Boolean(W.pendingSocket&&!pending&&!connectable);
+  return '<div class="wb-port-row '+(output?'out':'in')+'"><button type="button" class="wb-socket type-'+esc(port.type)+' '+(pending?'pending':'')+(connectable?' connectable':'')+(incompatible?' incompatible':'')+'" data-wb-socket data-node="'+esc(node.id)+'" data-socket="'+esc(port.id)+'" data-direction="'+socketDirection+'" data-type="'+esc(port.type)+'" aria-label="'+(output?'Output ':'Input ')+esc(port.label||port.id)+(connectable?', compatible connection target':'')+'"></button><span>'+esc(port.label||port.id)+'</span><small>'+esc(port.type)+'</small></div>';
  }).join('')+'</div>';
 }
 function renderNode(node,index){
@@ -316,6 +331,14 @@ function updateZoom(){
  if(world)world.style.transform='scale('+W.zoom+')';
  if(label)label.textContent=Math.round(W.zoom*100)+'%';
 }
+function watchBuilderGeometry(){
+ if(typeof ResizeObserver==='undefined')return;
+ const viewport=document.getElementById('wb-viewport'),world=document.getElementById('wb-world');
+ if(!viewport||!world)return;
+ W.wireObserver=new ResizeObserver(()=>{if(S.sub==='web-builder')requestAnimationFrame(drawWires)});
+ [viewport,world,...world.querySelectorAll('[data-wb-node]')].forEach(element=>W.wireObserver.observe(element));
+}
+window.addEventListener('resize',()=>{if(S.sub==='web-builder')requestAnimationFrame(drawWires)});
 function drawWires(){
  const world=document.getElementById('wb-world'),svg=document.getElementById('wb-wires');if(!world||!svg)return;
  const rect=world.getBoundingClientRect(),paths=[];
@@ -339,12 +362,13 @@ function fitCanvas(){
  updateZoom();requestAnimationFrame(()=>{viewport.scrollLeft=Math.max(0,minX*W.zoom-60);viewport.scrollTop=Math.max(0,minY*W.zoom-50);drawWires()});
 }
 function renderWorkspace(){
+ W.wireObserver?.disconnect();W.wireObserver=null;
  nav();if(typeof pill==='function')pill();
  const view=document.getElementById('view');if(!view)return;
  document.body.classList.add('aharane-workspace-open');view.className='pg wb-view';
  if(S.sub==='web-builder'){
   view.innerHTML=W.draft?renderBuilderPage():'<main class="wb-workspace"><div class="wb-topbar"><button class="wb-back" data-wb-back>‹ Home</button><h1>Visual command builder</h1></div><div class="wb-loading">Loading your command library…</div></main>';
-  bindBuilder();if(W.draft){applyPaneSplit();updateZoom();requestAnimationFrame(drawWires)}if(!W.builderReady&&!W.loading)void loadBuilder();
+  bindBuilder();if(W.draft){applyPaneSplit();updateZoom();watchBuilderGeometry();requestAnimationFrame(()=>requestAnimationFrame(drawWires))}if(!W.builderReady&&!W.loading)void loadBuilder();
  }else if(S.sub==='web-engines'){
   view.innerHTML='<main class="wb-workspace wb-engine-screen">'+renderEnginePage()+'</main>';
   bindEnginePage();if(!W.enginesReady&&!W.engineBusy)void loadEngines();
@@ -352,14 +376,30 @@ function renderWorkspace(){
 }
 function connectSockets(button){
  const current={nodeId:button.dataset.node,socketId:button.dataset.socket,direction:button.dataset.direction,type:button.dataset.type,key:button.dataset.node+'|'+button.dataset.socket+'|'+button.dataset.direction};
- if(!W.pendingSocket){W.pendingSocket=current;renderWorkspace();return}
- const first=W.pendingSocket;if(first.key===current.key){W.pendingSocket=null;renderWorkspace();return}
+ if(!W.pendingSocket){W.pendingSocket=current;W.message='Choose one of the highlighted compatible sockets.';W.messageKind='info';renderWorkspace();return}
+ const first=W.pendingSocket;
+ if(first.key===current.key){W.pendingSocket=null;W.message='Connection cancelled.';W.messageKind='info';renderWorkspace();return}
  const output=first.direction==='out'?first:current.direction==='out'?current:null;
  const input=first.direction==='in'?first:current.direction==='in'?current:null;
- if(!output||!input||output.type!==input.type||output.nodeId===input.nodeId){note('Connect an output to a matching input on a different node.','error');W.pendingSocket=null;return}
- if(W.draft.edges.some(edge=>edge.from===output.nodeId&&edge.fromSocket===output.socketId&&edge.to===input.nodeId&&edge.toSocket===input.socketId)){note('That connection already exists.','error');W.pendingSocket=null;return}
+ if(!output||!input||output.nodeId===input.nodeId){
+  note('Choose a highlighted socket on a different node and in the opposite direction.','error');return;
+ }
+ if(!portTypesCompatible(output.type,input.type)){
+  note('These socket types cannot connect ('+output.type+' → '+input.type+'). Choose a highlighted socket or cancel.','error');return;
+ }
+ const duplicate=W.draft.edges.some(edge=>edge.from===output.nodeId&&edge.fromSocket===output.socketId&&edge.to===input.nodeId&&edge.toSocket===input.socketId);
+ if(duplicate){W.pendingSocket=null;note('Those sockets are already connected.','info');return}
+ let replaced=0;
+ W.draft.edges=W.draft.edges.filter(edge=>{
+  const fillsInput=edge.to===input.nodeId&&edge.toSocket===input.socketId;
+  const occupiesExecOutput=output.type==='exec'&&edge.from===output.nodeId&&edge.fromSocket===output.socketId;
+  if(fillsInput||occupiesExecOutput){replaced++;return false}
+  return true;
+ });
  W.draft.edges.push({id:uid(),from:output.nodeId,fromSocket:output.socketId,to:input.nodeId,toSocket:input.socketId});
- W.pendingSocket=null;markDirty();W.message='Connection added.';renderWorkspace();
+ W.pendingSocket=null;markDirty();
+ W.message=replaced?'Connection added; replaced '+replaced+' existing connection'+(replaced===1?'':'s')+'.':'Connection added.';
+ W.messageKind='success';renderWorkspace();
 }
 function updateConfigField(target){
  if(!W.configDraft)return;

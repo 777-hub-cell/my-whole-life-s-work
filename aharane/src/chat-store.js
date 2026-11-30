@@ -760,13 +760,28 @@ export function createChatStore({ dataDir, logger = console, onChange = () => {}
       if (!row.sourceMessage || row.size > MAX_MEDIA_BYTES) return null
       let source
       try { source = reviveMessage(JSON.parse(row.sourceMessage)) } catch { return null }
-      let buffer
-      try {
-        const data = await downloadMedia(source, socket)
-        buffer = Buffer.isBuffer(data) ? data : Buffer.from(data || [])
-      } catch {
-        // A transport/reupload failure is retryable. Retain encrypted source metadata.
-        logger.warn?.({ event: 'chat-media.download-failed', accountId: account, messageId: key })
+      let buffer, lastDownloadError
+      for (let attempt = 0; attempt < 2; attempt += 1) {
+        try {
+          const data = await downloadMedia(source, socket)
+          buffer = Buffer.isBuffer(data) ? data : Buffer.from(data || [])
+          lastDownloadError = null
+          break
+        } catch (error) {
+          lastDownloadError = error
+          if (attempt === 0) await new Promise(resolve => setTimeout(resolve, 200))
+        }
+      }
+      if (lastDownloadError) {
+        // Keep the encrypted source so the user can retry later. Log only a
+        // bounded error class/code; Baileys errors can contain private media URLs.
+        logger.warn?.({
+          event: 'chat-media.download-failed',
+          accountId: account,
+          messageId: key,
+          attempts: 2,
+          failure: String(lastDownloadError?.code || lastDownloadError?.name || 'unknown').slice(0, 80),
+        })
         throw Object.assign(new Error('Attachment could not be retrieved. Check this account’s connection and retry.'), { status: 502 })
       }
       if (!buffer.length || buffer.length > MAX_MEDIA_BYTES) throw Object.assign(new Error('Attachment is empty or exceeds the 24 MB limit.'), { status: 413 })

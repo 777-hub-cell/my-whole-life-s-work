@@ -133,6 +133,12 @@ const customDefinitions = new Map()
 const engineDefinitions = new Map()
 const enginePortType = type => type === 'text' ? 'string' : type
 
+export function arePortTypesCompatible(sourceType, targetType) {
+  const source = enginePortType(sourceType)
+  const target = enginePortType(targetType)
+  return source === target || (source === 'image' && target === 'media')
+}
+
 export function registerEngineNode(input) {
   const manifest = validateEngineManifest(input)
   const type = 'engine.' + manifest.id
@@ -550,7 +556,7 @@ export function validateWorkflow(input) {
     const source = findPort(from, 'outputs', edge.fromSocket)
     const target = findPort(to, 'inputs', edge.toSocket)
     if (!source || !target) issue(to.id, 'error', 'A connection uses a socket that does not exist.', 'Reconnect using the visible sockets.', edge.id)
-    else if (source.type !== target.type) issue(to.id, 'error', 'Cannot connect ' + source.type + ' to ' + target.type + '.', 'Connect sockets with matching types.', edge.id)
+    else if (!arePortTypesCompatible(source.type, target.type)) issue(to.id, 'error', 'Cannot connect ' + source.type + ' to ' + target.type + '.', 'Connect compatible sockets. Images can also feed a general Media input.', edge.id)
     if (source?.type === 'exec' && outputEdges(workflow, from.id, edge.fromSocket).length > 1) issue(from.id, 'error', 'An execution output has more than one connection.', 'Use a condition or repeat node for branches.', edge.id)
   }
 

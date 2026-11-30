@@ -366,9 +366,14 @@ body.aharane-workspace-open .top,body.aharane-workspace-open .nav{display:none}
 .wb-node-config{width:27px;height:27px;border:1px solid var(--line);border-radius:8px;background:var(--surf);color:var(--ink);font-size:18px;line-height:1}
 .wb-node-code{padding:5px 10px;border-bottom:1px solid var(--line);font:8px var(--mono);color:var(--mut);letter-spacing:.02em}
 .wb-node-ports{display:grid;grid-template-columns:1fr 1fr;gap:5px;padding:7px 8px}.wb-node-port-list{display:flex;flex-direction:column;gap:5px;min-width:0}
-.wb-port-row{display:flex;align-items:center;gap:5px;min-width:0;color:var(--mut);font-size:8px}.wb-port-row.out{justify-content:flex-end}.wb-port-row small{font:7px var(--mono);opacity:.8}
-.wb-socket{flex:0 0 11px;width:11px;height:11px;padding:0;border:2px solid var(--acc);border-radius:50%;background:var(--surf)}
-.wb-socket.type-string{border-color:#3f78b9}.wb-socket.type-number{border-color:#a47a35}.wb-socket.type-boolean{border-color:#9868a5}.wb-socket.type-message{border-color:#4a8992}.wb-socket.type-exec{border-color:#64877a}.wb-socket.pending{background:var(--acc);box-shadow:0 0 0 4px color-mix(in srgb,var(--acc) 20%,transparent)}
+.wb-port-row{display:flex;align-items:center;gap:4px;min-width:0;min-height:32px;color:var(--mut);font-size:9px}.wb-port-row.out{justify-content:flex-end}.wb-port-row small{font:7px var(--mono);opacity:.8}
+.wb-socket{position:relative;flex:0 0 28px;width:28px;height:28px;min-width:28px;padding:0;border:0;border-radius:8px;background:transparent;touch-action:manipulation;cursor:crosshair}
+.wb-socket::before{content:"";position:absolute;inset:8px;border:2px solid var(--acc);border-radius:50%;background:var(--surf);transition:background .12s,box-shadow .12s,transform .12s}
+.wb-socket.type-string::before{border-color:#3f78b9}.wb-socket.type-number::before{border-color:#a47a35}.wb-socket.type-boolean::before{border-color:#9868a5}.wb-socket.type-message::before{border-color:#4a8992}.wb-socket.type-exec::before{border-color:#64877a}
+.wb-socket.connectable::before{background:var(--soft);box-shadow:0 0 0 4px color-mix(in srgb,var(--acc) 18%,transparent);transform:scale(1.12)}
+.wb-socket.incompatible{opacity:.3}
+.wb-socket.pending::before{background:var(--acc);box-shadow:0 0 0 5px color-mix(in srgb,var(--acc) 24%,transparent);transform:scale(1.16)}
+.wb-socket:focus-visible{outline:2px solid var(--acc);outline-offset:1px}
 .wb-port-row span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .wb-node-foot{display:flex;justify-content:space-between;padding:5px 9px;border-top:1px solid var(--line);font-size:7px;color:var(--mut);letter-spacing:.1em}.wb-node-warning{padding:6px 9px;color:var(--bad);font-size:9px;background:color-mix(in srgb,var(--bad) 7%,var(--surf))}
 .wb-node-card.accent-trigger .wb-node-head{background:color-mix(in srgb,#3fae8c 19%,var(--surf))}.wb-node-card.accent-message .wb-node-head{background:color-mix(in srgb,#5a8fd6 18%,var(--surf))}.wb-node-card.accent-people .wb-node-head{background:color-mix(in srgb,#c9a24d 18%,var(--surf))}.wb-node-card.accent-group .wb-node-head{background:color-mix(in srgb,#a085d4 18%,var(--surf))}.wb-node-card.accent-condition .wb-node-head{background:color-mix(in srgb,#b18acb 18%,var(--surf))}.wb-node-card.accent-flow .wb-node-head{background:color-mix(in srgb,#65b6b0 18%,var(--surf))}.wb-node-card.accent-variable .wb-node-head{background:color-mix(in srgb,#e0b24a 18%,var(--surf))}.wb-node-card.accent-media .wb-node-head{background:color-mix(in srgb,#548bcd 18%,var(--surf))}

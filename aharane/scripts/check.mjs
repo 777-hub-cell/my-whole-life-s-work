@@ -5,6 +5,7 @@ const files = [
   'src/policy.js',
   'src/update-manager.js',
   'src/account-runtime.js',
+  'src/command-cooldown.js',
   'src/command-registry.js',
   'src/command-parser.js',
   'src/authorization.js',

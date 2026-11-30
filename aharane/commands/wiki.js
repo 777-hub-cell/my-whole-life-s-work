@@ -2,7 +2,7 @@ const WIKI_API = 'https://en.wikipedia.org/w/api.php'
 const USER_AGENT = 'Aharane/1.0 (+https://github.com/777-hub-cell/my-whole-life-s-work)'
 
 function clean(value, max = 1800) {
-  return String(value ?? '').replace(/\\s+/g, ' ').trim().slice(0, max)
+  return String(value ?? '').replace(/\s+/g, ' ').trim().slice(0, max)
 }
 
 async function wikiJson(params) {
@@ -73,7 +73,7 @@ export default {
     try {
       const article = await wikipediaArticle(query)
       if (!article) return reply(`I could not find a Wikipedia article for “${query}”.`)
-      return reply([`📚 ${article.title}`, '', article.extract, '', article.url].join('\\n'))
+      return reply([`📚 ${article.title}`, '', article.extract, '', article.url].join('\n'))
     } catch (error) {
       return reply(error?.message || 'Wikipedia lookup failed. Please try again.')
     }

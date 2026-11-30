@@ -55,15 +55,9 @@ async function writeLibrarySnapshotP(patch={}){
  return meta;
 }
 function libraryCacheStatusP(){
- if(!W.libraryMeta&&!W.libraryStale&&!W.libraryCacheError)return '';
- const version=W.libraryMeta?.catalogueVersion||'unavailable';
- const saved=W.libraryMeta?.savedAt?new Date(W.libraryMeta.savedAt).toLocaleString():'';
- const copy=W.libraryStale
-  ?'Showing the last verified Library snapshot'+(saved?' saved '+saved:'')+' · '+version+' · refresh when connected'
-  :W.libraryCacheError
-   ?'Library cache issue: '+W.libraryCacheError
-   :'Library snapshot '+version+(saved?' · verified '+saved:'');
- return '<div class="wb-library-cache-status" role="status">'+esc(copy)+'</div>';
+ if(W.libraryStale)return '<div class="wb-library-cache-status" role="status">Using your saved node library while offline</div>';
+ if(W.libraryCacheError)return '<div class="wb-library-cache-status" role="status">Your saved node library is safe. Refresh will retry.</div>';
+ return '';
 }
 const notify=m=>typeof toast==='function'?toast(m):console.info(m);
 async function api(path,opts){
@@ -449,17 +443,23 @@ function zoomCanvasAt(clientX,clientY,nextZoom){
  requestAnimationFrame(drawWires);
 }
 function drawWires(){
- const world=document.getElementById('wb-world'),svg=document.getElementById('wb-wires');if(!world||!svg)return;
- const rect=world.getBoundingClientRect(),paths=[];
+ const svg=document.getElementById('wb-wires');if(!svg)return;
+ const rect=svg.getBoundingClientRect(),viewBox=svg.viewBox?.baseVal;
+ const scaleX=(Number(viewBox?.width)||2400)/Math.max(1,rect.width);
+ const scaleY=(Number(viewBox?.height)||1800)/Math.max(1,rect.height);
+ const paths=[];
  (W.draft?.edges||[]).forEach(edge=>{
   const from=document.querySelector('[data-wb-wire-anchor][data-node="'+CSS.escape(edge.from)+'"][data-socket="'+CSS.escape(edge.fromSocket)+'"][data-direction="out"]');
   const to=document.querySelector('[data-wb-wire-anchor][data-node="'+CSS.escape(edge.to)+'"][data-socket="'+CSS.escape(edge.toSocket)+'"][data-direction="in"]');
   if(!from||!to)return;
   const a=from.getBoundingClientRect(),b=to.getBoundingClientRect();
-  const x1=(a.left+a.width/2-rect.left)/W.zoom,y1=(a.top+a.height/2-rect.top)/W.zoom,x2=(b.left+b.width/2-rect.left)/W.zoom,y2=(b.top+b.height/2-rect.top)/W.zoom;
-  const bend=Math.max(38,Math.abs(x2-x1)*.48);
+  const x1=(a.left+a.width/2-rect.left)*scaleX,y1=(a.top+a.height/2-rect.top)*scaleY;
+  const x2=(b.left+b.width/2-rect.left)*scaleX,y2=(b.top+b.height/2-rect.top)*scaleY;
+  const dx=x2-x1,backward=dx<0;
+  const bend=Math.max(44,Math.min(180,Math.abs(dx)*.48));
+  const c1x=x1+(backward?-bend:bend),c2x=x2+(backward?-bend:bend);
   const color=edge.fromSocket==='yes'?'#27855e':edge.fromSocket==='no'?'#c14e54':from.dataset.type==='string'?'#3f78b9':from.dataset.type==='number'?'#a47a35':from.dataset.type==='boolean'?'#9868a5':from.dataset.type==='message'?'#4a8992':'#64877a';
-  paths.push('<path d="M'+x1+' '+y1+' C'+(x1+bend)+' '+y1+' '+(x2-bend)+' '+y2+' '+x2+' '+y2+'" stroke="'+color+'" stroke-width="2.5" fill="none" stroke-linecap="round"/><circle cx="'+x2+'" cy="'+y2+'" r="4" fill="'+color+'"/>');
+  paths.push('<path d="M'+x1+' '+y1+' C'+c1x+' '+y1+' '+c2x+' '+y2+' '+x2+' '+y2+'" stroke="'+color+'" stroke-width="3" fill="none" stroke-linecap="round"/><circle cx="'+x1+'" cy="'+y1+'" r="3.5" fill="'+color+'"/><circle cx="'+x2+'" cy="'+y2+'" r="4.5" fill="var(--surf)" stroke="'+color+'" stroke-width="2.5"/>');
  });
  svg.innerHTML=paths.join('');
 }

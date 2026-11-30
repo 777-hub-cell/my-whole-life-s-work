@@ -704,3 +704,145 @@ body.aharane-workspace-open .app{height:100dvh;min-height:100dvh;overflow:hidden
  from{opacity:0;transform:translate3d(-5px,3px,0)}
  to{opacity:1;transform:translate3d(0,0,0)}
 }
+
+
+/* Chat polish: explicit bubble contrast, sticker-first messages and easy touch reply. */
+#pill[hidden]{display:none!important}
+.chat .b.o{color:var(--chat-outgoing-text,#17221c)}
+.chat .b:not(.o){color:var(--chat-incoming-text,#17221c)}
+.chat .b.sticker-bubble{
+ background:transparent!important;
+ border-color:transparent!important;
+ box-shadow:none!important;
+ padding:3px 2px;
+ overflow:visible;
+}
+.chat .sticker-media{
+ position:relative;
+ display:block;
+ width:clamp(112px,34vw,176px);
+ max-width:100%;
+ height:auto;
+ padding:0;
+ border:0;
+ border-radius:0;
+ overflow:visible;
+ background:transparent;
+ box-shadow:none;
+}
+.chat .sticker-media img{
+ display:block;
+ width:100%;
+ max-height:210px;
+ object-fit:contain;
+ border-radius:0;
+}
+.chat .sticker-label{
+ position:absolute;
+ right:-5px;
+ bottom:5px;
+ padding:3px 7px;
+ border:1px solid color-mix(in srgb,var(--line) 75%,transparent);
+ border-radius:99px;
+ background:var(--surf);
+ color:var(--mut);
+ font-size:9px;
+ font-weight:700;
+ letter-spacing:.06em;
+ text-transform:uppercase;
+ box-shadow:var(--sh);
+}
+.chat .sticker-bubble>.mt{
+ display:inline-flex;
+ margin:3px 0 0 5px;
+ padding:2px 6px;
+ border-radius:99px;
+ background:var(--surf);
+ color:var(--mut);
+ font-size:10px;
+}
+.message-reply-quick{
+ display:none;
+ position:absolute;
+ top:-14px;
+ right:43px;
+ z-index:4;
+ width:30px;
+ height:30px;
+ padding:0;
+ place-items:center;
+ border:1px solid var(--line);
+ border-radius:50%;
+ background:var(--surf);
+ color:var(--ink);
+ font-size:17px;
+ line-height:1;
+ box-shadow:var(--sh);
+ cursor:pointer;
+}
+@media(hover:hover) and (pointer:fine){
+ .message-unit .b:hover .message-reply-quick,
+ .message-unit .b:focus-within .message-reply-quick{display:grid}
+}
+@media(max-width:600px){
+ .message-reply-quick{display:grid;right:8px;top:-13px;width:28px;height:28px}
+ .message-unit .b:has(.message-reply-quick){padding-top:13px}
+ .chat .sticker-media{width:clamp(108px,38vw,164px)}
+}
+#chat-sync-state.chat-loading-state{
+ display:flex;
+ align-items:center;
+ gap:12px;
+ min-height:76px;
+ margin:10px 12px;
+ padding:12px 14px;
+ border:1px solid var(--line);
+ border-radius:16px;
+ background:color-mix(in srgb,var(--surf) 94%,var(--acc) 6%);
+ color:var(--ink);
+}
+.chat-loading-spinner{
+ display:block;
+ width:26px;
+ height:26px;
+ flex:0 0 26px;
+ border:3px solid color-mix(in srgb,var(--acc) 22%,var(--line));
+ border-top-color:var(--acc);
+ border-radius:50%;
+ animation:chat-loading-spin .78s linear infinite;
+}
+.chat-loading-copy{display:flex;flex-direction:column;gap:3px;min-width:0}
+.chat-loading-copy strong{font-size:13px;font-weight:700}
+.chat-loading-copy small{font-size:11px;color:var(--mut)}
+.chat-loading-skeleton{display:flex;flex-direction:column;gap:5px;margin-left:auto;width:62px;flex:0 0 62px}
+.chat-loading-skeleton i{
+ display:block;
+ height:6px;
+ border-radius:99px;
+ background:linear-gradient(90deg,var(--line),color-mix(in srgb,var(--acc) 18%,var(--surf)),var(--line));
+ background-size:200% 100%;
+ animation:chat-loading-shimmer 1.25s ease-in-out infinite;
+}
+.chat-loading-skeleton i:nth-child(2){width:78%;align-self:flex-end}
+.chat-loading-skeleton i:nth-child(3){width:56%}
+@keyframes chat-loading-spin{to{transform:rotate(360deg)}}
+@keyframes chat-loading-shimmer{0%{background-position:100% 0}100%{background-position:-100% 0}}
+@media(prefers-reduced-motion:reduce){
+ .chat-loading-spinner,.chat-loading-skeleton i{animation:none}
+}
+
+.chat .sticker-placeholder{
+ display:flex;
+ align-items:center;
+ justify-content:center;
+ flex-direction:column;
+ gap:4px;
+ width:88px;
+ min-height:82px;
+ border:1px dashed var(--line);
+ border-radius:18px;
+ color:var(--acc);
+ background:color-mix(in srgb,var(--surf) 88%,var(--acc) 12%);
+ font-size:25px;
+}
+.chat .sticker-placeholder span{font-size:10px;font-weight:700;letter-spacing:.05em;text-transform:uppercase;color:var(--mut)}

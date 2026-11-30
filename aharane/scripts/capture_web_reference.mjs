@@ -459,7 +459,7 @@ try {
       viewText: await page.locator("#view").innerText().catch(() => "unavailable"),
       viewHtml: await page.locator("#view").innerHTML().catch(() => "missing #view"),
       navLabels: await page.locator("#nav button").allTextContents().catch(() => []),
-      navDisplay: await page.locator("#nav").evaluate(el => getComputedStyle(el).display).catch(() => "missing #nav"),
+      navDisplay: await page.locator(".nav").evaluate(el => getComputedStyle(el).display).catch(() => "missing .nav"),
       statusFixture: apiFixtureTrace,
       browserErrors
     };
@@ -468,7 +468,7 @@ try {
   }
   await page.locator("#view [data-pair-account='private']").click();
   await page.waitForSelector("#view h1", { timeout: 10000 });
-  if (await page.locator("#nav").evaluate(el => getComputedStyle(el).display) !== "none") {
+  if (await page.locator(".nav").evaluate(el => getComputedStyle(el).display) !== "none") {
     throw new Error("Home-launched pairing should open as a full-screen page without bottom navigation.");
   }
   if (await page.locator("#view h1").innerText() !== "Link Private account") {
@@ -486,7 +486,7 @@ try {
   await shot("30-whatsapp-pairing-qr-mobile");
   await page.locator("#prod-pair-back").click();
   await page.waitForFunction(() => {
-    const nav = document.querySelector("#nav");
+    const nav = document.querySelector(".nav");
     return Boolean(nav) && getComputedStyle(nav).display !== "none";
   }, null, { timeout: 10000 });
   await activateNav("Home");
@@ -499,7 +499,7 @@ try {
   await shot("31-whatsapp-public-pairing-mobile");
   await page.locator("#prod-pair-back").click();
   await page.waitForFunction(() => {
-    const nav = document.querySelector("#nav");
+    const nav = document.querySelector(".nav");
     return Boolean(nav) && getComputedStyle(nav).display !== "none";
   }, null, { timeout: 10000 });
   await activateNav("Home");

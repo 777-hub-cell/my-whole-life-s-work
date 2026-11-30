@@ -278,7 +278,10 @@ try {
   await page.mouse.down();
   await delay(650);
   await page.mouse.up();
-  await page.waitForSelector("#chat-message-pop [data-message-emoji-more]", { timeout: 5000 });
+  await page.waitForSelector("#chat-message-pop .message-emoji-row [data-message-emoji]", { timeout: 5000 });
+  if (await page.locator("#chat-message-pop .message-emoji-row [data-message-emoji]").count() < 6) {
+    throw new Error("The message menu should expose the supported quick-reaction choices.");
+  }
   await shot("20-chat-reaction-picker-mobile");
   const replyRow = mobileTarget.locator('xpath=..');
   const replyRowBox = await replyRow.boundingBox();

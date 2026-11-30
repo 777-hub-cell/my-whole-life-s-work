@@ -1241,6 +1241,15 @@ async function loadMessagesP(index=S.chat,before=0,beforeId=''){
    if(S.chat===index)drawMsgs();
   }
  }
+  if(!before&&cached&&Number(cached.syncedAt)>0&&Date.now()-Number(cached.syncedAt)<30000){
+   await applyOutboxToChatP(c,account);
+   P.chatOffline=!navigator.onLine;
+   setChatLoadStateP(account,jid,c.m.length?'ready':'empty');
+   P.messageFingerprints.set(fingerprintKey,JSON.stringify(rows.map(m=>[m.id,m.timestamp,m.type,m.text,m.status,m.mediaUrl,m.viewOnceViewed,m.reactions,m.mediaAvailable,m.ptt,m.quotedMessageId,m.quotedMessageText,m.deletedByRemote])));
+   if(S.chat===index)drawMsgs();
+   return c.m;
+  }
+
  try{
   const base='chats/'+account+'/'+encodeURIComponent(jid);
   let payload,initialFetch=false;
@@ -1996,8 +2005,58 @@ async function openChatAppearanceP(){
  appearanceDraftP={...loaded};S.sub='chatappearance';render();scrollTo(0,0);
 }
 window.openChatAppearanceP=openChatAppearanceP;
+const STICKER_EMOJI_GROUPS_P={
+ Faces:['😀','😃','😄','😁','😆','😂','🤣','😊','😉','😍','🥰','😘','😎','🥳','😭','😴','🤔','🙄','😤','🥺'],
+ Reactions:['👍','👎','👏','🙌','🙏','🤝','💪','✌️','🤞','🫶','❤️','🧡','💛','💚','💙','💜','✨','🔥','💯','🎉'],
+ Animals:['🐶','🐱','🐼','🐸','🦊','🐻','🐵','🐧','🐥','🦄','🐢','🦋','🐝','🐙','🦖','🐳'],
+ Food:['🍕','🍔','🍟','🌮','🍿','🍩','🍪','🍉','🍓','🍇','🍍','🥑','☕','🧋','🍰','🎂'],
+ Objects:['💎','👑','🎁','🎈','🎯','⚽','🏆','💡','📌','💤','🚀','🌈','☀️','🌙','⭐','🌻']
+};
+let stickerTrayCategoryP='Faces';
+function renderStickerTrayP(){
+ const root=Q('#chat-sticker-tray');if(!root)return;
+ const categories=Object.keys(STICKER_EMOJI_GROUPS_P);
+ root.innerHTML='<div class="sticker-tray-head"><b>Sticker tray</b><span class="grow"></span><button type="button" data-sticker-upload>Use WebP sticker</button><button type="button" data-sticker-close aria-label="Close sticker tray">×</button></div>'+
+  '<div class="sticker-tray-tabs" role="tablist">'+categories.map(category=>'<button type="button" role="tab" aria-selected="'+(category===stickerTrayCategoryP)+'" class="'+(category===stickerTrayCategoryP?'active':'')+'" data-sticker-category="'+category+'">'+category+'</button>').join('')+'</div>'+
+  '<div class="sticker-tray-grid">'+STICKER_EMOJI_GROUPS_P[stickerTrayCategoryP].map(emoji=>'<button type="button" data-sticker-emoji="'+emoji+'" aria-label="Send '+emoji+' sticker">'+emoji+'</button>').join('')+'</div>'+
+  '<input type="file" data-sticker-file accept="image/webp" hidden>';
+ root.querySelectorAll('[data-sticker-category]').forEach(button=>button.onclick=()=>{stickerTrayCategoryP=button.dataset.stickerCategory;renderStickerTrayP()});
+ root.querySelector('[data-sticker-close]')?.addEventListener('click',()=>setStickerTrayOpenP(false));
+ root.querySelector('[data-sticker-upload]')?.addEventListener('click',()=>root.querySelector('[data-sticker-file]')?.click());
+ root.querySelector('[data-sticker-file]')?.addEventListener('change',async event=>{
+  const file=event.target.files?.[0];event.target.value='';if(!file)return;
+  if(file.type!=='image/webp'){notifyP('Choose a WebP sticker file.');return}
+  setStickerTrayOpenP(false);
+  try{await sendChatP({b:file,f:file.name||'sticker.webp',ts:Date.now()})}catch(error){notifyP(error.message)}
+ });
+ root.querySelectorAll('[data-sticker-emoji]').forEach(button=>button.onclick=async()=>{
+  const emoji=button.dataset.stickerEmoji;if(!emoji)return;
+  root.querySelectorAll('[data-sticker-emoji]').forEach(item=>item.disabled=true);
+  try{
+   const canvas=document.createElement('canvas');canvas.width=512;canvas.height=512;
+   const context=canvas.getContext('2d');if(!context)throw new Error('Sticker rendering is unavailable in this browser.');
+   context.clearRect(0,0,512,512);context.textAlign='center';context.textBaseline='middle';context.font='330px "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", sans-serif';
+   context.lineJoin='round';context.lineWidth=30;context.strokeStyle='#ffffff';context.shadowColor='rgba(0,0,0,.16)';context.shadowBlur=22;context.strokeText(emoji,256,258);context.shadowBlur=0;context.fillText(emoji,256,258);
+   const blob=await new Promise((resolve,reject)=>canvas.toBlob(value=>value?resolve(value):reject(new Error('Could not render this emoji as a sticker.')),'image/webp',.92));
+   if(blob.type!=='image/webp')throw new Error('This browser cannot create WebP stickers. Choose a WebP sticker file instead.');
+   setStickerTrayOpenP(false);await sendChatP({b:blob,f:'emoji-sticker.webp',ts:Date.now()});
+  }catch(error){notifyP(error.message);root.querySelectorAll('[data-sticker-emoji]').forEach(item=>item.disabled=false)}
+ });
+}
+function setStickerTrayOpenP(open){
+ const root=Q('#chat-sticker-tray'),button=Q('#chat-sticker-toggle');if(!root||!button)return;
+ root.hidden=!open;button.setAttribute('aria-expanded',String(Boolean(open)));
+ if(open){renderStickerTrayP();root.scrollIntoView({block:'nearest',behavior:'smooth'})}
+}
+function ensureStickerTrayP(){
+ const chat=Q('#chat'),form=Q('#cf'),input=Q('#ci');if(!chat||!form||!input)return;
+ if(!Q('#chat-sticker-tray')){const tray=document.createElement('section');tray.id='chat-sticker-tray';tray.className='sticker-tray';tray.hidden=true;tray.setAttribute('aria-label','Sticker tray');chat.insertBefore(tray,form)}
+ if(!Q('#chat-sticker-toggle')){const button=document.createElement('button');button.type='button';button.id='chat-sticker-toggle';button.className='ib sticker-tray-toggle';button.textContent='🙂';button.setAttribute('aria-label','Open sticker tray');button.setAttribute('aria-expanded','false');form.insertBefore(button,input);button.onclick=()=>setStickerTrayOpenP(Q('#chat-sticker-tray')?.hidden!==false)}
+ if(!Q('#chat-sticker-tray').dataset.ready){Q('#chat-sticker-tray').dataset.ready='1';renderStickerTrayP()}
+}
 function ensureChatToolsP(){
  const header=Q('.ch');if(!header)return;
+ ensureStickerTrayP();
  const search=Q('#chat-search-toggle');
  const tools=[
   ['chat-info-action','Chat information','<circle cx="12" cy="12" r="9"/><path d="M12 11v5m0-8h.01"/>'],
@@ -2275,7 +2334,7 @@ function installBridgeP(){
  unlink=function(i){accountActionP(accts[i]?.slot,'stop')};
  pinPane=pairViewP;qrPane=pairViewP;newQr=startQrP;
  svc=async action=>{try{await Promise.all(['private','public'].map(id=>apiP('accounts/'+id+'/'+(action==='start'?'reconnect':action),{method:'POST',body:pack({})})));await refreshRuntimeP();render()}catch(e){notifyP(e.message)}};
- openChatBase=openChat;openChat=function(i){const target=CH[i],animationAccount=S.cacc==='private'?'private':'public';if(target?.jid){setChatLoadStateP(animationAccount,target.jid,'loading');if(!target.m?.some(message=>message?.id))target.m=[]}P.chatAnimationKey=animationAccount+'|'+String(target?.jid||target?.n||i);P.chatAnimationSeen=new Set((target?.m||[]).filter(message=>message?.id).map(message=>String(message.id)));P.chatAnimationBaseline=true;P.bulkMode=false;P.selectedMessageIds.clear();openChatBase(i);ensureChatToolsP();updateBulkBarP();if(P.chatAppearance)applyChatAppearanceP(P.chatAppearance);else void loadChatAppearanceP();P.openChatSearchResults=[];P.openChatQuery='';if(Q('#chat-searchbar'))Q('#chat-searchbar').hidden=true;if(Q('#chat-search-input'))Q('#chat-search-input').value='';bindConversationSearchP();loadMessagesP(i).catch(e=>notifyP(e.message))};
+ openChatBase=openChat;openChat=function(i){const target=CH[i],animationAccount=S.cacc==='private'?'private':'public';if(target?.jid){const hasLocalMessages=Array.isArray(target.m)&&target.m.length>0;setChatLoadStateP(animationAccount,target.jid,hasLocalMessages?'ready':'loading');if(!hasLocalMessages)target.m=[]}P.chatAnimationKey=animationAccount+'|'+String(target?.jid||target?.n||i);P.chatAnimationSeen=new Set((target?.m||[]).filter(message=>message?.id).map(message=>String(message.id)));P.chatAnimationBaseline=true;P.bulkMode=false;P.selectedMessageIds.clear();openChatBase(i);ensureChatToolsP();updateBulkBarP();if(P.chatAppearance)applyChatAppearanceP(P.chatAppearance);else void loadChatAppearanceP();P.openChatSearchResults=[];P.openChatQuery='';if(Q('#chat-searchbar'))Q('#chat-searchbar').hidden=true;if(Q('#chat-search-input'))Q('#chat-search-input').value='';bindConversationSearchP();loadMessagesP(i).catch(e=>notifyP(e.message))};
  switchChats=switchChatsP;sendMsg=msg=>sendChatP(msg).catch(e=>{notifyP(e.message);throw e});attach=attachLiveP;
  bub=function(msg,first,last,index){
   const starred=msg.starred?'<span class="star-indicator" aria-label="Starred">★</span>':'';

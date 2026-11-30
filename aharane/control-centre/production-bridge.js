@@ -912,15 +912,19 @@ async function selectPairMethodP(method){
  S.pm=method;render();
 }
 async function leavePairingP(){
- if(pairAttemptActiveP())await cancelPairingP({silent:true});
- else{
+ if(pairAttemptActiveP()){
+  const cancelled=await cancelPairingP({silent:true});
+  if(!cancelled)return;
+ }else{
   if(P.qrTimer){clearInterval(P.qrTimer);P.qrTimer=null}
   S.pin=null;S.qrRequested=false;qrSeenP='';
  }
- // Pairing is a Home destination in the native app; Back always returns there.
- S.tab='home';S.sub=null;
- try{await refreshRuntimeP()}catch(error){notifyP('Could not refresh account status: '+error.message)}
- render();
+ // Return to Home immediately; refreshing the account state must not delay navigation.
+ S.tab='home';S.sub=null;render();
+ try{
+  await refreshRuntimeP();
+  if(S.tab==='home'&&!S.sub)render();
+ }catch(error){notifyP('Could not refresh account status: '+error.message)}
 }
 
 async function requestQrP(){

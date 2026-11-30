@@ -447,7 +447,12 @@ function drawWires(){
  const rect=svg.getBoundingClientRect(),viewBox=svg.viewBox?.baseVal;
  const scaleX=(Number(viewBox?.width)||2400)/Math.max(1,rect.width);
  const scaleY=(Number(viewBox?.height)||1800)/Math.max(1,rect.height);
- const paths=[];
+ const nodes=W.draft?.nodes||[],paths=[];
+ const portLabel=(nodeId,socketId,direction)=>{
+  const node=nodes.find(item=>item.id===nodeId),definition=node?def(node.type):null;
+  const list=definition?.ports?.[direction==='out'?'outputs':'inputs']||[];
+  const port=list.find(item=>item.id===socketId);return String(port?.label||port?.id||socketId);
+ };
  (W.draft?.edges||[]).forEach(edge=>{
   const from=document.querySelector('[data-wb-wire-anchor][data-node="'+CSS.escape(edge.from)+'"][data-socket="'+CSS.escape(edge.fromSocket)+'"][data-direction="out"]');
   const to=document.querySelector('[data-wb-wire-anchor][data-node="'+CSS.escape(edge.to)+'"][data-socket="'+CSS.escape(edge.toSocket)+'"][data-direction="in"]');
@@ -455,11 +460,16 @@ function drawWires(){
   const a=from.getBoundingClientRect(),b=to.getBoundingClientRect();
   const x1=(a.left+a.width/2-rect.left)*scaleX,y1=(a.top+a.height/2-rect.top)*scaleY;
   const x2=(b.left+b.width/2-rect.left)*scaleX,y2=(b.top+b.height/2-rect.top)*scaleY;
-  const dx=x2-x1,backward=dx<0;
-  const bend=Math.max(44,Math.min(180,Math.abs(dx)*.48));
+  const dx=x2-x1,backward=dx<0,bend=Math.max(44,Math.min(180,Math.abs(dx)*.48));
   const c1x=x1+(backward?-bend:bend),c2x=x2+(backward?-bend:bend);
   const color=edge.fromSocket==='yes'?'#27855e':edge.fromSocket==='no'?'#c14e54':from.dataset.type==='string'?'#3f78b9':from.dataset.type==='number'?'#a47a35':from.dataset.type==='boolean'?'#9868a5':from.dataset.type==='message'?'#4a8992':'#64877a';
-  paths.push('<path d="M'+x1+' '+y1+' C'+c1x+' '+y1+' '+c2x+' '+y2+' '+x2+' '+y2+'" stroke="'+color+'" stroke-width="3" fill="none" stroke-linecap="round"/><circle cx="'+x1+'" cy="'+y1+'" r="3.5" fill="'+color+'"/><circle cx="'+x2+'" cy="'+y2+'" r="4.5" fill="var(--surf)" stroke="'+color+'" stroke-width="2.5"/>');
+  const sourceLabel=portLabel(edge.from,edge.fromSocket,'out'),targetLabel=portLabel(edge.to,edge.toSocket,'in');
+  const fullLabel=sourceLabel+' → '+targetLabel,label=fullLabel.length>38?fullLabel.slice(0,35)+'…':fullLabel;
+  const midX=.125*x1+.375*c1x+.375*c2x+.125*x2,midY=(y1+y2)/2;
+  const width=Math.max(82,Math.min(290,label.length*6.8+18)),height=24,top=midY-27;
+  paths.push('<path d="M'+x1+' '+y1+' C'+c1x+' '+y1+' '+c2x+' '+y2+' '+x2+' '+y2+'" stroke="'+color+'" stroke-width="3" fill="none" stroke-linecap="round"><title>'+esc(fullLabel)+' ('+esc(from.dataset.type||'')+')</title></path>'+
+   '<circle cx="'+x1+'" cy="'+y1+'" r="3.5" fill="'+color+'"/><circle cx="'+x2+'" cy="'+y2+'" r="4.5" fill="var(--surf)" stroke="'+color+'" stroke-width="2.5"/>'+
+   '<g class="wb-wire-label" aria-label="'+esc(fullLabel)+'"><rect x="'+(midX-width/2)+'" y="'+(top-height/2)+'" width="'+width+'" height="'+height+'" rx="8" fill="var(--surf)" stroke="'+color+'" stroke-width="1.2"/><text x="'+midX+'" y="'+(top+4)+'" text-anchor="middle" fill="var(--ink)" font-size="11" font-family="var(--body)">'+esc(label)+'</text><title>'+esc(fullLabel)+'</title></g>');
  });
  svg.innerHTML=paths.join('');
 }

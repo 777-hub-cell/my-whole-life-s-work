@@ -830,3 +830,19 @@ body.aharane-workspace-open .app{height:100dvh;min-height:100dvh;overflow:hidden
 @media(prefers-reduced-motion:reduce){
  .chat-loading-spinner,.chat-loading-skeleton i{animation:none}
 }
+
+.chat .sticker-placeholder{
+ display:flex;
+ align-items:center;
+ justify-content:center;
+ flex-direction:column;
+ gap:4px;
+ width:88px;
+ min-height:82px;
+ border:1px dashed var(--line);
+ border-radius:18px;
+ color:var(--acc);
+ background:color-mix(in srgb,var(--surf) 88%,var(--acc) 12%);
+ font-size:25px;
+}
+.chat .sticker-placeholder span{font-size:10px;font-weight:700;letter-spacing:.05em;text-transform:uppercase;color:var(--mut)}

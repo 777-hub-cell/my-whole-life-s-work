@@ -944,16 +944,19 @@ test('Web chat restores offline conversations and uses an encrypted idempotent o
 
 
 
-test('Public command cooldown logging never references an undeclared command name', async () => {
+test('Public command cooldown is keyed by sender and command, and logs the command safely', async () => {
  const index=await read('../src/index.js')
+ const cooldown=await read('../src/command-cooldown.js')
  const start=index.indexOf("const prefix = sessionId === 'private' ? PRIVATE_COMMAND_PREFIX : PUBLIC_COMMAND_PREFIX")
  const end=index.indexOf('const visualWorkflows = visualCommandStore.findCommand(sessionId, parsedCommand.name)',start)
  const handler=index.slice(start,end)
  const commandDeclaration=handler.indexOf("const command = parsedCommand.name.slice(0, 40)")
- const cooldownGuard=handler.indexOf("if (!allowCommand(sessionId + ':' + commandIdentity))")
+ const cooldownGuard=handler.indexOf("if (!allowCommand(sessionId, commandIdentity, parsedCommand.name))")
  assert.ok(start>=0&&end>start, 'The live command dispatch block must be present.')
- assert.ok(commandDeclaration>=0&&cooldownGuard>commandDeclaration, 'The command name must exist before cooldown logging can use it.')
+ assert.ok(commandDeclaration>=0&&cooldownGuard>commandDeclaration, 'The parsed command must exist before the cooldown check.')
  assert.ok(handler.includes("reason: 'rate-limited'"), 'Rate-limited commands must produce a safe diagnostic.')
+ assert.ok(cooldown.includes('JSON.stringify([account, identity, command])'), 'The rate limit must be scoped to the sender and command.')
+ assert.ok(index.includes("allowCommand(sessionId, senderJid || remoteJid, 'visual-message')"), 'Message-trigger workflows must use their own cooldown bucket.')
 })
 
 test('WhatsApp pairing opens only from Home and returns to Home like the native app', async () => {

@@ -31,6 +31,7 @@ try {
   // Use the actual production web UI with deterministic test fixtures. The browser
   // screens are still the real app; API fixtures are isolated to this screenshot run.
   let savedWorkflow = null;
+  let offlineNetwork = false;
   const sampleLibrary = [
     { category: "Triggers and events", nodes: [
       { type: "trigger.command", name: "Command trigger", description: "Start on an allowed WhatsApp command.", ports: { inputs: [], outputs: [{ id: "next", label: "Next", type: "exec" }, { id: "messageText", label: "Message text", type: "string" }] } },
@@ -71,6 +72,7 @@ try {
   ];
   await page.route("**/aharane/api/**", async route => {
     const path = new URL(route.request().url()).pathname.replace("/aharane/api/", "");
+    if (offlineNetwork) { await route.abort('internetdisconnected'); return; }
     let body;
     if (path === "auth/status") body = { ok: true, setupRequired: false };
     else if (path === "status") body = {
@@ -290,7 +292,31 @@ try {
   await page.mouse.click(desktopTargetBox.x + desktopTargetBox.width / 2, desktopTargetBox.y + desktopTargetBox.height / 2, { button: "right" });
   await page.waitForSelector("#chat-message-pop [data-message-action='reply']", { timeout: 5000 });
   await shot("22-chat-reaction-picker-desktop");
-  console.log("Captured mobile and desktop Studio, Builder, Engine, Chat, reaction and quoted-reply screens using isolated sample chat data.");
+  // Verify that the combined Node + Engine catalogue survives a browser restart
+  // with the network unavailable. The service worker supplies the app shell and
+  // IndexedDB supplies the last verified catalogue; no synthetic API data is used.
+  await page.evaluate(async () => { if (navigator.serviceWorker) await navigator.serviceWorker.ready; });
+  offlineNetwork = true;
+  await context.setOffline(true);
+  await page.reload({ waitUntil: "domcontentloaded" });
+  await page.waitForFunction(() => document.body.classList.contains("aharane-authenticated"), null, { timeout: 15000 });
+  await activateNav("Files");
+  await page.waitForSelector("[data-open-engine-library]", { timeout: 10000 });
+  await page.locator("[data-open-engine-library]").click();
+  await page.waitForSelector("[data-engine-open='text_transform']", { timeout: 10000 });
+  await shot("23-offline-engine-library-after-restart");
+  await page.locator("[data-engine-open='text_transform']").click();
+  await page.waitForSelector(".wb-engine-detail", { timeout: 10000 });
+  if (await page.locator("[data-engine-edit]").count()) throw new Error("An offline cached Engine must not expose server-only source editing.");
+  await shot("24-offline-cached-engine-manifest");
+  await page.locator("[data-engine-list]").click();
+  await page.locator("[data-engine-back]").click();
+  await activateNav("Home");
+  await page.locator("[data-open-web-builder]").click();
+  await page.waitForSelector("[data-wb-add='trigger.command']", { timeout: 10000 });
+  await page.waitForSelector(".wb-library-panel .wb-lib-node", { timeout: 10000 });
+  await shot("25-offline-node-library-after-restart");
+  console.log("Captured mobile/desktop Studio plus an offline-restart verification of the cached Engine and Node Library.");
 } finally {
   if (browser) await browser.close();
   try { process.kill(-server.pid, "SIGTERM"); } catch {}

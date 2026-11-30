@@ -19,7 +19,7 @@ const W={
  editorName:'',editorId:'',editorVersion:'1',editorInputs:'query:string',
  editorOutputs:'results:list',editorHosts:'',
  editorCode:'export async function run(inputs) {\n  return { results: [inputs.query] }\n}',
- engineTestInputs:'{}',engineResult:null,workspaceFraction:.56,resizing:null
+ engineTestInputs:'{}',engineResult:null,workspaceFraction:.56,resizing:null,libraryStale:false,libraryMeta:null,libraryCacheError:'',engineCachedOnly:false
 };
 const esc=v=>String(v==null?'':v).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const clone=v=>JSON.parse(JSON.stringify(v));
@@ -27,6 +27,44 @@ const uid=()=>crypto.randomUUID?crypto.randomUUID():'node-'+Date.now().toString(
 const WEB_LIBRARY_CACHE_KEY='aharane-web-node-library-v1';
 function readNodeLibraryCache(){try{const value=JSON.parse(localStorage.getItem(WEB_LIBRARY_CACHE_KEY)||'null');return value?.version===1&&Array.isArray(value.groups)?value:null}catch{return null}}
 function saveNodeLibraryCache(groups,customNodes){try{localStorage.setItem(WEB_LIBRARY_CACHE_KEY,JSON.stringify({version:1,groups,customNodes:Array.isArray(customNodes)?customNodes:[],savedAt:Date.now()}));return true}catch{return false}}
+function libraryStoreP(){return window.AharaneLibraryLocalStore||null}
+async function readLibrarySnapshotP(){
+ const store=libraryStoreP();if(!store)return null;
+ try{return await store.read()}
+ catch(error){W.libraryCacheError=String(error?.message||error);return null}
+}
+function applyLibrarySnapshotP(snapshot,stale=true){
+ if(!snapshot)return false;
+ W.groups=snapshot.groups;W.customNodes=snapshot.customNodes;W.engines=snapshot.engines;
+ W.libraryMeta={catalogueVersion:snapshot.catalogueVersion,sha256:snapshot.sha256,savedAt:snapshot.savedAt,schemaVersion:snapshot.schemaVersion};
+ W.libraryStale=Boolean(stale);W.libraryCacheError='';
+ return true;
+}
+async function writeLibrarySnapshotP(patch={}){
+ const current=await readLibrarySnapshotP();
+ const legacy=readNodeLibraryCache();
+ const input={
+  groups:patch.groups??current?.groups??legacy?.groups??W.groups??[],
+  customNodes:patch.customNodes??current?.customNodes??legacy?.customNodes??W.customNodes??[],
+  engines:patch.engines??current?.engines??W.engines??[],
+ };
+ const store=libraryStoreP();
+ if(!store||!store.validate(input))throw new Error('The new Library catalogue failed validation; the last known-good snapshot was retained.');
+ const meta=await store.write(input);
+ W.libraryMeta=meta;W.libraryStale=false;W.libraryCacheError='';
+ return meta;
+}
+function libraryCacheStatusP(){
+ if(!W.libraryMeta&&!W.libraryStale&&!W.libraryCacheError)return '';
+ const version=W.libraryMeta?.catalogueVersion||'unavailable';
+ const saved=W.libraryMeta?.savedAt?new Date(W.libraryMeta.savedAt).toLocaleString():'';
+ const copy=W.libraryStale
+  ?'Showing the last verified Library snapshot'+(saved?' saved '+saved:'')+' · '+version+' · refresh when connected'
+  :W.libraryCacheError
+   ?'Library cache issue: '+W.libraryCacheError
+   :'Library snapshot '+version+(saved?' · verified '+saved:'');
+ return '<div class="wb-library-cache-status" role="status">'+esc(copy)+'</div>';
+}
 const notify=m=>typeof toast==='function'?toast(m):console.info(m);
 async function api(path,opts){
  opts=Object.assign({credentials:'same-origin',cache:'no-store'},opts||{});
@@ -100,7 +138,7 @@ function openWorkspace(subpage,returnTab){
 }
 function openWebCommandBuilder(){
  W.returnTab='home';W.account='private';W.builderReady=false;W.loading=false;W.draft=null;
- W.workflows=[];const cachedLibrary=readNodeLibraryCache();W.groups=cachedLibrary?.groups||[];W.customNodes=cachedLibrary?.customNodes||[];W.isNew=true;W.dirty=false;W.message='';
+ W.workflows=[];const cachedLibrary=readNodeLibraryCache();W.groups=cachedLibrary?.groups||[];W.customNodes=cachedLibrary?.customNodes||[];W.isNew=true;W.dirty=false;W.message='';W.libraryStale=Boolean(cachedLibrary);W.libraryMeta=null;
  W.category='All';W.search='';W.selectedNodeId=null;W.pendingSocket=null;W.configNodeId=null;W.configDraft=null;W.validation=null;W.testResult=null;W.zoom=.72;
  openWorkspace('web-builder','home');void loadBuilder();
 }
@@ -121,18 +159,33 @@ window.openWebEngineLibrary=openWebEngineLibrary;
 
 async function loadBuilder(){
  if(W.loading)return;W.loading=true;renderWorkspace();
+ let cached=null;
  try{
+  cached=await readLibrarySnapshotP();
+  if(S.sub!=='web-builder')return;
+  if(cached){
+   applyLibrarySnapshotP(cached,true);
+   W.draft=W.draft||newDraft(W.account);W.isNew=!W.workflows.length;W.builderReady=true;
+   renderWorkspace();
+  }
   const response=await api('visual-commands?account='+W.account);
   if(S.sub!=='web-builder')return;
+  const groups=Array.isArray(response.library)?response.library:(cached?.groups||W.groups||[]);
+  const customNodes=Array.isArray(response.customNodes)?response.customNodes:(cached?.customNodes||W.customNodes||[]);
+  const store=libraryStoreP();
+  if(store&&!store.validate({groups,customNodes,engines:cached?.engines||W.engines||[]})){
+   throw new Error('The server returned a Library catalogue that did not pass client schema validation.');
+  }
   W.workflows=Array.isArray(response.workflows)?response.workflows:[];
-  if(Array.isArray(response.library)&&response.library.length)W.groups=response.library;
-  if(Array.isArray(response.customNodes))W.customNodes=response.customNodes;
-  saveNodeLibraryCache(W.groups,W.customNodes);
+  W.groups=groups;W.customNodes=customNodes;saveNodeLibraryCache(W.groups,W.customNodes);
+  try{await writeLibrarySnapshotP({groups:W.groups,customNodes:W.customNodes,engines:cached?.engines||W.engines||[]})}
+  catch(error){W.libraryCacheError=String(error?.message||error)}
+  W.libraryStale=false;
   W.draft=W.workflows[0]?clone(W.workflows[0]):newDraft(W.account);
   W.isNew=!W.workflows.length;W.dirty=false;W.selectedNodeId=W.draft.nodes[0]?.id||null;
   W.validation=W.draft.validation||null;W.message='';W.builderReady=true;
  }catch(error){
-  W.draft=W.draft||newDraft(W.account);W.message=error.message;W.messageKind='error';W.builderReady=true;
+  W.draft=W.draft||newDraft(W.account);W.message=error.message;W.messageKind=cached||W.groups.length?'info':'error';W.libraryStale=Boolean(cached||W.groups.length);W.builderReady=true;
  }finally{W.loading=false;renderWorkspace()}
 }
 function switchBuilderAccount(account){
@@ -265,7 +318,7 @@ function renderNode(node,index){
   if(!nodes.length)return'';
   return '<section class="wb-lib-category"><div class="wb-lib-category-title">'+esc(name)+' <small>'+nodes.length+'</small></div><div class="wb-lib-grid">'+nodes.map(node=>'<button type="button" class="wb-lib-node accent-'+nodeAccent(node.type,name)+'" data-wb-add="'+esc(node.type)+'"><span class="wb-lib-icon">'+glyph(node.type)+'</span><span><b>'+esc(node.name)+'</b><small>'+esc(node.description||'')+'</small></span><i>＋</i></button>').join('')+'</div></section>';
  }).join('');
- return '<section class="wb-library-panel"><div class="wb-library-heading"><div><small>NODE LIBRARY</small><h2>Available nodes</h2><p>'+W.groups.reduce((sum,group)=>sum+(group.nodes||[]).length,0)+' nodes ready to add</p></div></div><label class="wb-search-wrap"><span>⌕</span><input id="wb-search" value="'+esc(W.search)+'" placeholder="Search nodes…" aria-label="Search nodes"></label><div class="wb-category-chips">'+categories.map(category=>'<button type="button" class="'+(W.category===category?'active':'')+'" data-wb-category="'+esc(category)+'">'+esc(category)+'</button>').join('')+'</div><div class="wb-lib-scroll">'+(visible||'<p class="wb-muted">No node types match this search.</p>')+'</div></section>';
+ return '<section class="wb-library-panel">'+libraryCacheStatusP()+'<div class="wb-library-heading"><div><small>NODE LIBRARY</small><h2>Available nodes</h2><p>'+W.groups.reduce((sum,group)=>sum+(group.nodes||[]).length,0)+' nodes ready to add</p></div></div><label class="wb-search-wrap"><span>⌕</span><input id="wb-search" value="'+esc(W.search)+'" placeholder="Search nodes…" aria-label="Search nodes"></label><div class="wb-category-chips">'+categories.map(category=>'<button type="button" class="'+(W.category===category?'active':'')+'" data-wb-category="'+esc(category)+'">'+esc(category)+'</button>').join('')+'</div><div class="wb-lib-scroll">'+(visible||'<p class="wb-muted">No node types match this search.</p>')+'</div></section>';
 }
 const NODE_EXTRA_FIELDS={
  'trigger.command':[['command','Command name','text'],['aliases','Aliases, comma-separated or one per line','textarea'],['maxMessagesPerRun','Maximum messages per execution (1–500)','number']],
@@ -673,11 +726,11 @@ async function deleteWorkflow(){
  finally{W.busy=false;renderWorkspace()}
 }
 function renderEngineHeader(){
- return '<header class="wb-topbar"><button type="button" class="wb-back" data-engine-back><span>‹</span> '+(W.engineReturn==='builder'?'Command Builder':'Files')+'</button><div class="wb-brand"><small>REUSABLE CAPABILITIES</small><h1>Engine library</h1></div><div class="wb-top-actions"><button type="button" class="wb-action secondary" data-engine-refresh>Refresh</button><button type="button" class="wb-action primary" data-engine-new>＋ Create Engine</button></div></header>';
+ return '<header class="wb-topbar"><button type="button" class="wb-back" data-engine-back><span>‹</span> '+(W.engineReturn==='builder'?'Command Builder':'Files')+'</button><div class="wb-brand"><small>REUSABLE CAPABILITIES</small><h1>Engine library</h1></div><div class="wb-top-actions"><button type="button" class="wb-action secondary" data-engine-refresh>Refresh</button><button type="button" class="wb-action primary" data-engine-new '+(!navigator.onLine?'disabled title="Connect to Aharane to create an Engine"':'')+'>＋ Create Engine</button></div></header>';
 }
 function renderEngineList(){
  const rows=W.engines.filter(item=>!W.engineSearch||String(item.name+' '+item.id).toLowerCase().includes(W.engineSearch.toLowerCase()));
- return renderEngineHeader()+'<div class="wb-engine-intro"><h2>Engines</h2><p>Reusable JavaScript capabilities for your commands. Engines run in Aharane’s restricted server-side runtime; the browser never evaluates Engine source.</p></div>'+(W.engineMessage?'<div class="wb-inline-message error">'+esc(W.engineMessage)+'</div>':'')+
+ return renderEngineHeader()+'<div class="wb-engine-intro">'+libraryCacheStatusP()+'<h2>Engines</h2><p>Reusable JavaScript capabilities for your commands. Engines run in Aharane’s restricted server-side runtime; the browser never evaluates Engine source.</p></div>'+(W.engineMessage?'<div class="wb-inline-message error">'+esc(W.engineMessage)+'</div>':'')+
  '<div class="wb-engine-list-toolbar"><label class="wb-search-wrap"><span>⌕</span><input id="wb-engine-search" value="'+esc(W.engineSearch)+'" placeholder="Search Engines"></label><span>'+W.engines.length+' saved</span></div>'+
  (rows.length?'<div class="wb-engine-list">'+rows.map(engine=>'<button type="button" class="wb-engine-row" data-engine-open="'+esc(engine.id)+'"><span class="wb-engine-icon">E</span><span class="wb-engine-name"><b>'+esc(engine.name)+'</b><small>'+esc(engine.id)+' · v'+esc(engine.version)+' · '+(engine.inputs||[]).length+' inputs / '+(engine.outputs||[]).length+' outputs</small><small>'+esc(engine.description||'')+'</small></span><span>›</span></button>').join('')+'</div>':'<div class="wb-empty-state"><span>⌘</span><b>No Engines yet</b><p>Create a reusable Engine, define its inputs and outputs, then use it from the Command Builder.</p><button class="wb-action primary" data-engine-new>Create your first Engine</button></div>');
 }
@@ -689,32 +742,68 @@ function renderEngineEditor(){
 }
 function renderEngineDetail(){
  const engine=W.engine,manifest=engine.manifest||engine;
- return '<section class="wb-engine-detail"><div class="wb-engine-detail-head"><div><small>ENGINE DETAILS</small><h2>'+esc(manifest.name)+'</h2><p>'+esc(manifest.id)+' · version '+esc(manifest.version)+' · revision '+esc(engine.revision||1)+'</p></div><div><button class="wb-action secondary" data-engine-edit>Edit</button> <button class="wb-action danger" data-engine-delete>Delete</button></div></div><p>'+esc(manifest.description||'Reusable capability executed by the server-side sandbox.')+'</p>'+
+ const actions=W.engineCachedOnly
+  ?'<button class="wb-action secondary" data-engine-list>Back to library</button>'
+  :'<button class="wb-action secondary" data-engine-edit>Edit</button> <button class="wb-action danger" data-engine-delete>Delete</button>';
+ const testing=W.engineCachedOnly
+  ?'<div class="wb-inline-message">Cached Engine manifest · connect to Aharane to view full details, edit source, or run this Engine.</div>'
+  :'<label class="wb-config-field"><span>Safe test inputs (JSON)</span><textarea id="wb-engine-inputs" rows="4">'+esc(W.engineTestInputs||'{}')+'</textarea></label><div class="wb-engine-detail-actions"><button class="wb-action primary" data-engine-run>Run saved revision in sandbox</button><button class="wb-action secondary" data-engine-list>Back to library</button></div>';
+ return '<section class="wb-engine-detail"><div class="wb-engine-detail-head"><div><small>ENGINE DETAILS</small><h2>'+esc(manifest.name)+'</h2><p>'+esc(manifest.id)+' · version '+esc(manifest.version)+' · revision '+esc(engine.revision||1)+'</p></div><div>'+actions+'</div></div><p>'+esc(manifest.description||'Reusable capability executed by the server-side sandbox.')+'</p>'+
  '<div class="wb-engine-ports"><section><b>Inputs</b>'+(manifest.inputs||[]).map(port=>'<span>'+esc(port.id)+' · '+esc(port.type)+(port.required===false?' · optional':' · required')+'</span>').join('')+'</section><section><b>Outputs</b>'+(manifest.outputs||[]).map(port=>'<span>'+esc(port.id)+' · '+esc(port.type)+'</span>').join('')+'</section></div>'+
  '<h3>Sandbox capabilities</h3><pre class="wb-json">'+esc(JSON.stringify(W.caps?.capabilities||{permissions:manifest.permissions||[],allowedHosts:manifest.allowedHosts||[]},null,2))+'</pre>'+
  (W.caps?.diagnostics?.findings?.length?'<h3>Static diagnostics</h3>'+W.caps.diagnostics.findings.map(item=>'<div class="wb-config-note">'+esc(item.severity+' · '+item.message)+'</div>').join(''):'')+
- '<label class="wb-config-field"><span>Safe test inputs (JSON)</span><textarea id="wb-engine-inputs" rows="4">'+esc(W.engineTestInputs||'{}')+'</textarea></label><div class="wb-engine-detail-actions"><button class="wb-action primary" data-engine-run>Run saved revision in sandbox</button><button class="wb-action secondary" data-engine-list>Back to library</button></div>'+
+ testing+
  (W.engineResult?'<h3>Latest safe test result</h3><pre class="wb-json">'+esc(JSON.stringify(W.engineResult,null,2))+'</pre>':'')+'<p class="wb-engine-safety">Tests run a saved immutable Engine revision. Source is never evaluated in this browser.</p></section>';
 }
 function renderEnginePage(){if(W.engineMode==='list')return renderEngineList();if(W.engineMode==='editor')return renderEngineHeader()+renderEngineEditor();return renderEngineHeader()+(W.engine?renderEngineDetail():'<div class="wb-loading">'+esc(W.engineMessage||'Loading Engine details…')+'</div>')}
 async function loadEngines(){
  if(W.engineBusy)return;W.engineBusy=true;renderWorkspace();
- try{const result=await api('engines');W.engines=Array.isArray(result.engines)?result.engines:[];W.enginesReady=true;W.engineMessage=''}
- catch(error){W.enginesReady=true;W.engineMessage=error.message}
- finally{W.engineBusy=false;renderWorkspace()}
+ let cached=null;
+ try{
+  cached=await readLibrarySnapshotP();
+  if(S.sub==='web-engines'&&cached){
+   applyLibrarySnapshotP(cached,true);W.enginesReady=true;W.engineMessage='';renderWorkspace();
+  }
+  const result=await api('engines');
+  const engines=Array.isArray(result.engines)?result.engines:null;
+  if(!engines||!libraryStoreP()?.validate({groups:cached?.groups||W.groups||[],customNodes:cached?.customNodes||W.customNodes||[],engines})){
+   throw new Error('The server Engine catalogue did not pass client schema validation.');
+  }
+  W.engines=engines;W.enginesReady=true;W.engineMessage='';
+  try{await writeLibrarySnapshotP({engines:W.engines})}
+  catch(error){W.libraryCacheError=String(error?.message||error)}
+  W.libraryStale=false;
+ }catch(error){
+  W.enginesReady=true;
+  if(cached){applyLibrarySnapshotP(cached,true);W.engineMessage=''}
+  else W.engineMessage=error.message;
+ }finally{W.engineBusy=false;renderWorkspace()}
 }
 async function openEngine(id){
- W.engineMode='detail';W.engine=null;W.caps=null;W.engineResult=null;W.engineMessage='';renderWorkspace();
- try{const result=await api('engines/'+encodeURIComponent(id));W.engine=result.engine;W.caps=await api('engines/'+encodeURIComponent(id)+'/capabilities');const manifest=W.engine.manifest||W.engine;W.engineTestInputs=JSON.stringify(Object.fromEntries((manifest.inputs||[]).map(port=>[port.id,port.type==='number'?0:port.type==='boolean'?false:port.type==='list'?[]:'sample'])),null,2)}
- catch(error){W.engineMessage=error.message}
+ const cached=W.engines.find(item=>String(item.id)===String(id))||null;
+ W.engineMode='detail';W.engine=null;W.engineCachedOnly=false;W.caps=null;W.engineResult=null;W.engineMessage='';renderWorkspace();
+ try{
+  const result=await api('engines/'+encodeURIComponent(id));
+  W.engine=result.engine;W.engineCachedOnly=false;
+  W.caps=await api('engines/'+encodeURIComponent(id)+'/capabilities');
+  const manifest=W.engine.manifest||W.engine;
+  W.engineTestInputs=JSON.stringify(Object.fromEntries((manifest.inputs||[]).map(port=>[port.id,port.type==='number'?0:port.type==='boolean'?false:port.type==='list'?[]:'sample'])),null,2);
+ }catch(error){
+  if(cached){
+   W.engine=cached;W.engineCachedOnly=true;
+   W.caps={capabilities:{permissions:cached.permissions||[],allowedHosts:cached.allowedHosts||[],executionAvailable:false}};
+   W.engineMessage='';
+  }else W.engineMessage=error.message;
+ }
  renderWorkspace();
 }
 function newEngine(){
- W.editingId=null;W.engineMode='editor';W.engine=null;W.editorName='';W.editorId='';W.editorVersion='1';W.editorInputs='query:string';W.editorOutputs='results:list';W.editorHosts='';
+ if(!navigator.onLine){W.engineMessage='Connect to Aharane before creating an Engine.';renderWorkspace();return}
+ W.engineCachedOnly=false;W.editingId=null;W.engineMode='editor';W.engine=null;W.editorName='';W.editorId='';W.editorVersion='1';W.editorInputs='query:string';W.editorOutputs='results:list';W.editorHosts='';
  W.editorCode='export async function run(inputs) {\n  return { results: [inputs.query] }\n}';renderWorkspace();
 }
 function editEngine(){
- if(!W.engine)return;const engine=W.engine,manifest=engine.manifest||engine;
+ if(!W.engine||W.engineCachedOnly)return;const engine=W.engine,manifest=engine.manifest||engine;
  W.editingId=manifest.id;W.engineMode='editor';W.editorName=manifest.name||'';W.editorId=manifest.id||'';W.editorVersion=String(manifest.version||1);
  W.editorInputs=(manifest.inputs||[]).map(port=>port.id+':'+port.type).join(', ');W.editorOutputs=(manifest.outputs||[]).map(port=>port.id+':'+port.type).join(', ');
  W.editorHosts=(manifest.allowedHosts||[]).join(', ');W.editorCode=String(engine.code||'');renderWorkspace();
@@ -740,6 +829,7 @@ async function saveEngine(){
   W.engineBusy=true;renderWorkspace();
   const result=await api(W.editingId?'engines/'+encodeURIComponent(W.editingId):'engines',{method:W.editingId?'PUT':'POST',body});
   W.engine=result.engine;W.engineMode='detail';W.engineMessage='Engine saved.';W.engines=await api('engines').then(response=>response.engines||[]);
+  try{await writeLibrarySnapshotP({engines:W.engines})}catch(error){W.libraryCacheError=String(error?.message||error)}
   W.caps=await api('engines/'+encodeURIComponent(id)+'/capabilities');notify('Engine saved');
  }catch(error){W.engineMessage=error.message}
  finally{W.engineBusy=false;renderWorkspace()}
@@ -747,7 +837,7 @@ async function saveEngine(){
 async function deleteEngine(){
  if(!W.engine)return;const id=(W.engine.manifest||W.engine).id;
  if(!confirm('Delete Engine "'+id+'"? Existing workflows may prevent deletion.'))return;
- try{await api('engines/'+encodeURIComponent(id),{method:'DELETE',body:{confirm:true}});W.engine=null;W.caps=null;W.engineResult=null;W.engineMode='list';W.engines=await api('engines').then(response=>response.engines||[]);W.engineMessage='Engine deleted.'}
+ try{await api('engines/'+encodeURIComponent(id),{method:'DELETE',body:{confirm:true}});W.engine=null;W.caps=null;W.engineResult=null;W.engineMode='list';W.engines=await api('engines').then(response=>response.engines||[]);try{await writeLibrarySnapshotP({engines:W.engines})}catch(error){W.libraryCacheError=String(error?.message||error)}W.engineMessage='Engine deleted.'}
  catch(error){W.engineMessage=error.message}
  renderWorkspace();
 }
@@ -763,7 +853,7 @@ function bindEnginePage(){
   const button=event.target.closest('[data-engine-back],[data-engine-list],[data-engine-refresh],[data-engine-new],[data-engine-open],[data-engine-edit],[data-engine-cancel],[data-engine-save],[data-engine-delete],[data-engine-run]');
   if(!button)return;
   if(button.hasAttribute('data-engine-back')){if(W.engineReturn==='builder'){S.sub='web-builder';renderWorkspace()}else backFromWorkspace();return}
-  if(button.hasAttribute('data-engine-list')){W.engineMode='list';W.engine=null;W.caps=null;W.engineResult=null;renderWorkspace();return}
+  if(button.hasAttribute('data-engine-list')){W.engineMode='list';W.engine=null;W.engineCachedOnly=false;W.caps=null;W.engineResult=null;renderWorkspace();return}
   if(button.hasAttribute('data-engine-refresh')){W.enginesReady=false;await loadEngines();return}
   if(button.hasAttribute('data-engine-new')){newEngine();return}
   if(button.dataset.engineOpen){await openEngine(button.dataset.engineOpen);return}

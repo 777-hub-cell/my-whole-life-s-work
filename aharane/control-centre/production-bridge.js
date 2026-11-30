@@ -93,23 +93,28 @@ async function restoreOfflineWorkspaceP(reason){
   if(unlocked?.value!==true)return false;
   const last=await chatStoreP().meta('active-account');
   const preferred=last?.value==='public'?'public':'private';
-  for(const account of [preferred,preferred==='private'?'public':'private']){
-   const cached=await readChatCacheP(account,'chat-list','');
-   if(!cached)continue;
-   P.owners={};
-   P.runtime={accounts:{
-    private:{connected:false,registered:true,state:'offline'},
-    public:{connected:false,registered:true,state:'offline'},
-   }};
-   P.snapshot={uptimeSeconds:0};P.metrics={};P.activity=[];P.env=[];
-   P.offline=true;P.chatOffline=true;P.chatLoaded=true;P.chatCacheError='';
-   P.chatJid='';S.chat=null;S.cacc=account;S.tab='chats';S.sub=null;
-   applyChatListP(cached,'');
-   document.body.classList.remove('aharane-booting');
-   document.body.classList.add('aharane-authenticated');
-   render();
-   return true;
+  let cachedChats=null,account=preferred;
+  for(const candidate of [preferred,preferred==='private'?'public':'private']){
+   const cached=await readChatCacheP(candidate,'chat-list','');
+   if(cached){cachedChats=cached;account=candidate;break}
   }
+  let cachedLibrary=null;
+  try{cachedLibrary=await window.AharaneLibraryLocalStore?.read?.()}catch(error){P.libraryCacheError=String(error?.message||error)}
+  const hasLibrary=Boolean(cachedLibrary&&(cachedLibrary.groups?.length||cachedLibrary.customNodes?.length||cachedLibrary.engines?.length));
+  if(!cachedChats&&!hasLibrary)return false;
+  P.owners={};
+  P.runtime={accounts:{
+   private:{connected:false,registered:true,state:'offline'},
+   public:{connected:false,registered:true,state:'offline'},
+  }};
+  P.snapshot={uptimeSeconds:0};P.metrics={};P.activity=[];P.env=[];
+  P.offline=true;P.chatOffline=true;P.chatLoaded=Boolean(cachedChats);P.chatCacheError='';
+  P.chatJid='';S.chat=null;S.cacc=account;S.tab=cachedChats?'chats':'home';S.sub=null;
+  if(cachedChats)applyChatListP(cachedChats,'');
+  document.body.classList.remove('aharane-booting');
+  document.body.classList.add('aharane-authenticated');
+  render();
+  return true;
  }catch(error){P.chatCacheError=String(error?.message||error)}
  return false;
 }

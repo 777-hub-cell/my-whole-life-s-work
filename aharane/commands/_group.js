@@ -5,6 +5,12 @@ export function groupCommand(definition) {
     }
   }
 }
+const stripDevice = value => String(value || '').replace(/:\d+(?=@)/, '')
+/** True when the participant is the linked bot account itself (id, LID or phone number, device suffix ignored). */
+export function isBotParticipant(participant, socket) {
+  const own = [socket?.user?.id, socket?.user?.lid].map(stripDevice).filter(Boolean)
+  return [participant?.id, participant?.lid, participant?.phoneNumber].map(stripDevice).filter(Boolean).some(id => own.includes(id))
+}
 export function targetParticipant(rawArgs, metadata) {
   const value=String(rawArgs||'').trim()
   const jid=/^\d{7,15}$/.test(value)?value+'@s.whatsapp.net':value

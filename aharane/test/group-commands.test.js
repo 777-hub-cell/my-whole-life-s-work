@@ -86,3 +86,13 @@ test('poll rejects duplicate options without sending',async()=>{
  assert.match(output,/unique options/)
  assert.equal(calls.filter(c=>c[0]==='sendMessage').length,0)
 })
+test('remove and demote refuse to target the bot account itself',async()=>{
+ for(const command of ['remove','demote']) {
+  const {socket,calls}=connection(fixture('admin'))
+  socket.user={id:bot.replace('@',':7@')}
+  let output
+  await dispatchCommand({registry,rawText:'!'+command+' '+bot,auth:proof(),context:{socket,reply:async v=>{output=v}}})
+  assert.match(output,/cannot target the bot account/,command)
+  assert.equal(calls.filter(c=>c[0]==='groupParticipantsUpdate').length,0,command)
+ }
+})

@@ -983,7 +983,7 @@ function mapMessageP(row){
  if(row.viewOnce){
   m.k='once';m.id=row.id;m.type=row.type;m.f=row.type==='video'?'View-once video':'View-once photo';
   m.viewed=row.viewOnceViewed===true;m.unavailable=row.mediaUnavailable||'';
- }else if(row.type==='sticker'){m.k='sticker';m.u=row.mediaUrl||'';m.f='Sticker'}else if(row.type==='image'){m.k='img';m.u=row.mediaUrl||'';m.f=row.fileName||'Image'}
+ }else if(row.type==='sticker'||(row.type==='image'&&/sticker/i.test(String(row.fileName||'')))){m.k='sticker';m.u=row.mediaUrl||'';m.f='Sticker'}else if(row.type==='image'){m.k='img';m.u=row.mediaUrl||'';m.f=row.fileName||'Image'}
  else if(row.type==='video'){m.k='vid';m.u=row.mediaUrl||'';m.f=row.fileName||'Video'}
  else if(row.type==='audio'){m.k='vn';m.u=row.mediaUrl||'';m.f=row.fileName||'Audio'}
  else if(row.type==='document'){m.f=row.fileName||'Attachment';m.z=fsz(row.size||0);m.dl=row.mediaUrl||''}

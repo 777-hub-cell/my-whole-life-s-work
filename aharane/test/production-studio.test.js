@@ -718,7 +718,7 @@ test('web chat appearance, first-open loading, stickers and quick reply stay con
  const app=await read('../control-centre/app.js')
  const bridge=await read('../control-centre/production-bridge.js')
  const css=await read('../control-centre/styles.css')
- assert.ok(app.includes('applyPrefs();\\nfunction h2x'), 'Saved appearance must be applied during startup.')
+ assert.ok(app.includes('applyPrefs();\nfunction h2x'), 'Saved appearance must be applied during startup.')
  assert.ok(app.includes("sec('Settings'"), 'Chat preferences belong under Settings.')
  assert.ok(app.includes('openChatAppearanceP()'))
  assert.ok(app.includes('data-message-reply="${ix}"'))

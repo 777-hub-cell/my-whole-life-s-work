@@ -443,7 +443,7 @@ try {
   if (await page.locator("#nav").evaluate(el => getComputedStyle(el).display) !== "none") {
     throw new Error("Home-launched pairing should open as a full-screen page without bottom navigation.");
   }
-  if (await page.locator("#view h1 #wa-pair-title").innerText() !== "Link Private account") {
+  if (await page.locator("#view h1").innerText() !== "Link Private account") {
     throw new Error("The Private pairing page did not open from its Home account row.");
   }
   await page.locator("#prod-pair-code").click();

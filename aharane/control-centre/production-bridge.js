@@ -784,7 +784,7 @@ function pairViewP(){
  if(!phone){
   methodPanel='<div class="wa-pair-empty"><span class="wa-pair-empty-icon" aria-hidden="true">＋</span><strong>Add the WhatsApp number first</strong><p>Save the '+(id==='private'?'Private Owner':'Public bot')+' number in Configuration. Aharane will use that saved number for pairing.</p><button class="btn p" id="pair-open-config" type="button">Open Configuration</button></div>';
  }else if(a.pairingSucceeded){
-  methodPanel='<div class="wa-pair-success-panel"><span class="wa-pair-success-mark" aria-hidden="true">✓</span><strong>Connection complete</strong><p>Your '+accountLabel.toLowerCase()+' WhatsApp account is now linked to Aharane.</p><button class="btn p" type="button" id="prod-pair-back">Back to accounts</button></div>';
+  methodPanel='<div class="wa-pair-success-panel"><span class="wa-pair-success-mark" aria-hidden="true">✓</span><strong>Connection complete</strong><p>Your '+accountLabel.toLowerCase()+' WhatsApp account is now linked to Aharane.</p></div>';
  }else if(isQr){
   const qrContent=S.qrRequested
    ?'<span class="wa-pair-spinner" aria-hidden="true"></span><span>Preparing your QR code…</span>'
@@ -814,14 +814,14 @@ function pairViewP(){
   ?'<div class="wa-pair-number"><span>WhatsApp number</span><strong>+'+escP(phone)+'</strong></div>'
   :'';
  return '<main class="wa-pair-page" aria-labelledby="wa-pair-title">'+
-  '<div class="wa-pair-topbar"><button class="wa-pair-back" id="prod-pair-back" type="button"><span aria-hidden="true">‹</span><span>Back</span></button><span class="wa-pair-top-label">WHATSAPP LINK</span></div>'+
+  '<div class="wa-pair-topbar"><button class="wa-pair-back" id="prod-pair-back" type="button"><span aria-hidden="true">‹</span><span>Back to accounts</span></button><span class="wa-pair-top-label">WHATSAPP LINK</span></div>'+
   '<section class="wa-pair-intro"><span class="wa-pair-brand-mark" aria-hidden="true">'+ico('home')+'</span><div class="wa-pair-intro-copy"><h1 id="wa-pair-title">Link '+accountLabel+' account</h1><p>Connect your WhatsApp account to Aharane.</p></div><span class="wa-pair-status '+statusKind+'"><i aria-hidden="true"></i>'+escP(statusLabel)+'</span></section>'+
   numberMarkup+
   notice+
   (a.pairingSucceeded?'':'<div class="wa-pair-method-switch" role="tablist" aria-label="Choose a pairing method"><button type="button" role="tab" aria-selected="'+(!isQr)+'" class="'+(isQr?'':'active')+'" data-pm="pin">Pairing code</button><button type="button" role="tab" aria-selected="'+isQr+'" class="'+(isQr?'active':'')+'" data-pm="qr">QR code</button></div>')+
   '<div class="wa-pair-layout"><section class="card wa-pair-code-card" aria-label="'+(isQr?'QR code pairing':'Pairing code connection')+'">'+methodPanel+progress+cancel+'</section>'+
   '<section class="card wa-pair-steps"><div class="wa-pair-steps-heading"><span class="wa-pair-kicker">FOLLOW THESE STEPS</span><h2>Finish on your phone</h2><p>Keep WhatsApp open while you complete the link.</p></div><ol>'+stepMarkup+'</ol><div class="wa-pair-security"><span aria-hidden="true">◇</span><p>Only approve a pairing request that you started. Never share a QR code or pairing code with anyone.</p></div></section></div>'+
-  (a.pairingSucceeded?'<div class="wa-pair-bottom-action"><button class="btn p wa-pair-primary" type="button" id="prod-pair-back">Back to accounts</button></div>':'')+
+  ''+
   '</main>';
 }
 
@@ -872,6 +872,7 @@ function startPairMonitorP(){
 function startQrP(){startPairMonitorP()}
 function pairAttemptActiveP(){
  const id=accts[S.pi]?.slot==='public'?'public':'private',account=P.runtime?.accounts?.[id]||{};
+ if(account.pairingSucceeded)return false;
  return Boolean(S.pin||S.qrRequested||account.pairingInProgress);
 }
 async function cancelPairingP(options={}){

@@ -569,6 +569,25 @@ fun AharaneApp(
         val remoteMessageId = try {
             repository.sendText(conversation, queued.text, quoted, clientMessageId)
         } catch (error: Exception) {
+            if (error is kotlinx.coroutines.CancellationException) {
+                // The screen or effect that started this send went away. The message was not rejected,
+                // so it goes back in the queue (same idempotency key) instead of being marked FAILED.
+                withContext(kotlinx.coroutines.NonCancellable) {
+                    local.updateOutgoingMessage(conversation.key, clientMessageId, "PENDING", null)
+                }
+                throw error
+            }
+            if (error is java.io.IOException) {
+                // No usable connection (timeout, DNS, refused). Keep it queued; it is retried automatically.
+                local.updateOutgoingMessage(
+                    conversation.key, clientMessageId, "PENDING",
+                    "Waiting for a connection. This message will send automatically."
+                )
+                if (activeConversation?.key == conversation.key) {
+                    publishMessages(conversation.key, local.messages(conversation.key))
+                }
+                return
+            }
             val uncertain = (error as? AharaneApiException)?.statusCode == 409
             val explanation = if (uncertain) {
                 "WhatsApp delivery is uncertain: the server may already have received this message. Aharane did not resend it to avoid a duplicate. Check the conversation before retrying."
@@ -601,13 +620,29 @@ fun AharaneApp(
         local.updateOutgoingMedia(conversation.key, clientMessageId, "SENDING", null)
         if (activeConversation?.key == conversation.key) publishMessages(conversation.key, local.messages(conversation.key))
 
-        val remoteMessageId = try {
-            val bytes = withContext(Dispatchers.IO) {
+        val bytes = try {
+            withContext(Dispatchers.IO) {
                 encryptedMediaCache.read(
                     conversation.key.account.apiValue, conversation.key.jid, clientMessageId,
                     queued.cachePath, queued.cacheSha256
                 )
             }
+        } catch (error: Exception) {
+            if (error is kotlinx.coroutines.CancellationException) {
+                withContext(kotlinx.coroutines.NonCancellable) {
+                    local.updateOutgoingMedia(conversation.key, clientMessageId, "PENDING", null)
+                }
+                throw error
+            }
+            // A missing or tampered protected copy will not fix itself, so this is a real failure, not a retry.
+            local.updateOutgoingMedia(
+                conversation.key, clientMessageId, "FAILED",
+                "The protected copy of this attachment could not be read, so it was not sent."
+            )
+            if (activeConversation?.key == conversation.key) publishMessages(conversation.key, local.messages(conversation.key))
+            return
+        }
+        val remoteMessageId = try {
             repository.sendMedia(
                 conversation, bytes, queued.mimeType, queued.fileName, queued.caption,
                 isVoiceNote = queued.isVoiceNote,
@@ -615,6 +650,20 @@ fun AharaneApp(
                 clientMessageId = clientMessageId
             )
         } catch (error: Exception) {
+            if (error is kotlinx.coroutines.CancellationException) {
+                withContext(kotlinx.coroutines.NonCancellable) {
+                    local.updateOutgoingMedia(conversation.key, clientMessageId, "PENDING", null)
+                }
+                throw error
+            }
+            if (error is java.io.IOException) {
+                local.updateOutgoingMedia(
+                    conversation.key, clientMessageId, "PENDING",
+                    "Waiting for a connection. This attachment will send automatically."
+                )
+                if (activeConversation?.key == conversation.key) publishMessages(conversation.key, local.messages(conversation.key))
+                return
+            }
             val uncertain = (error as? AharaneApiException)?.statusCode == 409
             val explanation = if (uncertain) {
                 "WhatsApp delivery is uncertain. Aharane did not resend this attachment to avoid a duplicate. Check the conversation before retrying."

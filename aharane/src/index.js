@@ -12,6 +12,7 @@ import pino from 'pino'
 import makeWASocket, { Browsers, DisconnectReason, useMultiFileAuthState, WAMessageStubType, downloadMediaMessage, getKeyAuthor, jidNormalizedUser } from '@itsliaaa/baileys'
 import { getLibraryCatalogue, libraryCatalogueResponse, invokeLibraryConversion } from './library-catalogue.js'
 import { createUpdateCoordinator, registerUpdateRoutes } from './update-coordinator.js'
+import { createLibraryPublisher, registerLibraryPublishingRoutes } from './library-publisher.js'
 import { createPollVoteEnvelope, decryptIncomingPollVote } from './chat-polls.js'
 import {
   isPrivateVisibleChatJid,
@@ -1534,6 +1535,9 @@ const updateCoordinator = await createUpdateCoordinator({
   libraryVersion: () => getLibraryCatalogue().catalogueVersion,
 })
 registerUpdateRoutes(app, { requireAdmin, coordinator: updateCoordinator })
+const libraryPublisher = createLibraryPublisher({ dataDir: DATA_DIR, logger })
+await libraryPublisher.load()
+registerLibraryPublishingRoutes(app, { requireAdmin, publisher: libraryPublisher })
 
 app.get('/api/library', requireAdmin, (req, res) => {
   const result = libraryCatalogueResponse({ account: req.query.account, ifNoneMatch: req.headers['if-none-match'],

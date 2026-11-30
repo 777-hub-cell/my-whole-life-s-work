@@ -2,9 +2,9 @@
 
 The public registry loads only `aharane/commands/`; the private registry loads only the sibling `aharane/private-commands/`. Private execution still requires the authenticated Private session's exact owner self-chat, fromMe origin and the configured Private Owner. Public Owner and Private Owner roles remain separate.
 
-There are 68 canonical public implementations (aliases are not counted). Underscore helpers are not commands. Each implementation carries category, description, usage and example metadata. `!help <command>` resolves nested command usage and discovery only includes permitted commands.
+There are 76 canonical public implementations (aliases are not counted). Underscore helpers are not commands. Each implementation carries category, description, usage and example metadata. `!help <command>` resolves nested command usage and discovery only includes permitted commands.
 
-Public direct messages can use general/tools commands. Group commands opt in with `allowGroups`; each run fetches fresh metadata from the authenticated socket, checks the exact incoming participant and bot membership, and fails closed on unavailable metadata. Administration also requires the sender and bot to be administrators. No UI role flags are used. Participant changes check WhatsApp's returned status before confirming. No private commands are exposed in public help.
+Public direct messages can use general, tools, fun and game commands. Group commands opt in with `allowGroups`; each run fetches fresh metadata from the authenticated socket, checks the exact incoming participant and bot membership, and fails closed on unavailable metadata. Administration also requires the sender and bot to be administrators. No UI role flags are used. Participant changes check WhatsApp's returned status before confirming. No private commands are exposed in public help.
 
 Commands use bounded inputs and replies. Network-independent tools perform actual transformations/calculations. Cryptographic randomness uses Node crypto; hashes are not encryption. URL extraction never fetches arbitrary destinations. Group commands use tested transport adapters; mocked tests do not prove live WhatsApp integration.
 
@@ -76,7 +76,17 @@ Commands use bounded inputs and replies. Network-independent tools perform actua
 | `remove` | `commands/admin/remove.js` | `test/group-commands.test.js` |
 | `promote` | `commands/admin/promote.js` | `test/group-commands.test.js` |
 | `demote` | `commands/admin/demote.js` | `test/group-commands.test.js` |
+| `coinflip` | `commands/fun/coinflip.js` | `test/fun-game-commands.test.js` |
+| `eightball` | `commands/fun/eightball.js` | `test/fun-game-commands.test.js` |
+| `mock` | `commands/fun/mock.js` | `test/fun-game-commands.test.js` |
+| `clap` | `commands/fun/clap.js` | `test/fun-game-commands.test.js` |
+| `rps` | `commands/game/rps.js` | `test/fun-game-commands.test.js` |
+| `guess` | `commands/game/guess.js` | `test/fun-game-commands.test.js` |
+| `trivia` | `commands/game/trivia.js` | `test/fun-game-commands.test.js` |
+| `answer` | `commands/game/answer.js` | `test/fun-game-commands.test.js` |
 | `help` | `commands/help.js` | `test/public-commands.test.js` |
 | `ping` | `commands/ping.js` | `test/command-registry.test.js` |
+
+`trivia` keeps one live question per chat in memory for two minutes (lost on restart by design); `answer` only checks that chat's question. `mock` and `clap` bound their input; `rps`, `guess`, `eightball` and `coinflip` use Node crypto randomness. There is deliberately no public AI command: the existing AI reply service spends the owner's provider key and is a private reply drafter, so exposing it to every chat would be an unmetered quota risk. Media-processing and download commands are not implemented because they need new dependencies or arbitrary network fetches; they are not claimed.
 
 All backend checks run through GitHub Actions `npm run check`. No live-server or production change is needed for these tests.

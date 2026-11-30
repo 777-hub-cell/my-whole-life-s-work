@@ -139,7 +139,27 @@ export function getLibraryAvailability({ account = 'public', session, library = 
   }
   return result
 }
-function makeAssets(account) {
+// Declarative-only edits that a reviewed publication may layer over the built-in
+// definitions. Ports, handlers, capabilities and account scopes are never overridable:
+// a publication can change presentation and configuration, never executable behaviour.
+const OVERRIDABLE = Object.freeze({
+  engine: Object.freeze(['name', 'description', 'category', 'deprecated']),
+  node: Object.freeze(['name', 'description', 'category', 'deprecated', 'configurationFields']),
+})
+function checkOverrides(overrides) {
+  if (!object(overrides) || Object.keys(overrides).length > 1000) fail('invalid publication overrides')
+  const known = new Map(makeAssets('', {}).map(asset => [asset.id, asset.kind]))
+  for (const [id, change] of Object.entries(overrides)) {
+    const kind = known.get(id)
+    if (!kind) fail('publication references an unknown asset')
+    if (!object(change) || !Object.keys(change).length) fail('publication change must be a non-empty object')
+    exact(change, OVERRIDABLE[kind])
+  }
+}
+function applyOverrides(assets, overrides) {
+  return assets.map(asset => Object.hasOwn(overrides, asset.id) ? { ...asset, ...structuredClone(overrides[asset.id]) } : asset)
+}
+function makeAssets(account, overrides = activeRelease.overrides) {
   const base = (id, kind, name, description, category) => ({
     id, kind, name, description, category, version: manifest.version, schemaVersion: 1,
     minimumAppVersion: manifest.minimumAppVersion, accountScopes: ['private', 'public'], capabilities: [], deprecated: false,
@@ -164,9 +184,26 @@ function makeAssets(account) {
   }).filter(node => !account || node.accountScopes.includes(account))
   // Keep Engine operations visible only where at least one included node uses them.
   for (const engine of engines) engine.operations = engine.operations.filter(operation => nodes.some(node => node.engineId === engine.id && node.operationId === operation.id))
-  return validateCatalogueAssets([...engines.filter(engine => engine.operations.length), ...nodes].sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
+  const assets = [...engines.filter(engine => engine.operations.length), ...nodes].sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
+  return validateCatalogueAssets(applyOverrides(assets, overrides))
 }
 const snapshots = new Map()
+let activeRelease = Object.freeze({ sequence: 0, overrides: Object.freeze({}) })
+const catalogueHash = assets => createHash('sha256').update(JSON.stringify({ schemaVersion: 1, minimumAppVersion: manifest.minimumAppVersion, assets }), 'utf8').digest('hex')
+export const activeLibraryRelease = () => activeRelease
+/** Validates overrides against the strict schema for both accounts without activating them. */
+export function previewLibraryOverrides(overrides) {
+  checkOverrides(overrides)
+  return { public: catalogueHash(makeAssets('public', overrides)), private: catalogueHash(makeAssets('private', overrides)) }
+}
+/** Activates an already-published release. Throws, leaving the current release active, if it no longer validates. */
+export function setActiveLibraryRelease({ sequence, overrides }) {
+  if (!Number.isSafeInteger(sequence) || sequence < 0) fail('invalid release sequence')
+  previewLibraryOverrides(overrides)
+  const frozen = Object.freeze(structuredClone(overrides))
+  snapshots.clear()
+  activeRelease = Object.freeze({ sequence, overrides: frozen })
+}
 export function getLibraryCatalogue(account) {
   if (account != null && account !== '' && !['private', 'public'].includes(account)) throw new Error('Account must be private or public.')
   const key = account || ''

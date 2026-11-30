@@ -31,6 +31,7 @@ try {
   // Use the actual production web UI with deterministic test fixtures. The browser
   // screens are still the real app; API fixtures are isolated to this screenshot run.
   let savedWorkflow = null;
+  let offlineNetwork = false;
   const sampleLibrary = [
     { category: "Triggers and events", nodes: [
       { type: "trigger.command", name: "Command trigger", description: "Start on an allowed WhatsApp command.", ports: { inputs: [], outputs: [{ id: "next", label: "Next", type: "exec" }, { id: "messageText", label: "Message text", type: "string" }] } },
@@ -54,8 +55,24 @@ try {
     code: "export async function run(inputs, context) { return { result: String(inputs.value ?? '') } }",
     revision: 1, sha256: "test-fixture"
   };
+  // Synthetic conversations are used only by this isolated screenshot run.
+  const sampleChats = [
+    { jid: "2348000000001@s.whatsapp.net", name: "Mira", group: false, unreadCount: 2, lastMessage: "That works perfectly. Thanks!", timestamp: Date.now() - 2 * 60_000, fromMe: false },
+    { jid: "120363000000001@g.us", name: "Design Team", group: true, unreadCount: 4, lastMessage: "I’ve shared the latest mock-up.", timestamp: Date.now() - 11 * 60_000, fromMe: false },
+    { jid: "2348000000002@s.whatsapp.net", name: "Quincy", group: false, unreadCount: 0, lastMessage: "See you tomorrow.", timestamp: Date.now() - 56 * 60_000, fromMe: true },
+    { jid: "120363000000002@g.us", name: "Family Group", group: true, unreadCount: 0, lastMessage: "Dinner at 7?", timestamp: Date.now() - 4 * 60 * 60_000, fromMe: false }
+  ];
+  const sampleMessages = [
+    { id: "sample-chat-01", fromMe: false, text: "Hey! Did you get a chance to look at the latest update?", timestamp: Date.now() - 42 * 60_000, status: "read", type: "text", pushName: "Mira" },
+    { id: "sample-chat-02", fromMe: true, text: "Yes, I’ve reviewed it. The conversation screen is coming together nicely.", timestamp: Date.now() - 40 * 60_000, status: "read", type: "text" },
+    { id: "sample-chat-03", fromMe: false, text: "Great! I especially like how quickly the messages appear.", timestamp: Date.now() - 38 * 60_000, status: "read", type: "text", pushName: "Mira" },
+    { id: "sample-chat-04", fromMe: true, text: "I’m checking the mobile layout and message controls too.", timestamp: Date.now() - 35 * 60_000, status: "read", type: "text" },
+    { id: "sample-chat-05", fromMe: false, text: "That works perfectly. Thanks!", timestamp: Date.now() - 3 * 60_000, status: "read", type: "text", pushName: "Mira", reactions: [{ emoji: "👍", actor: "You" }, { emoji: "👍", actor: "Quincy" }, { emoji: "❤️", actor: "Mira" }] },
+    { id: "sample-chat-06", fromMe: true, text: "Thanks! I’ll keep the next review aligned with this.", timestamp: Date.now() - 2 * 60_000, status: "read", type: "text", quotedMessageId: "sample-chat-05", quotedMessageText: "That works perfectly. Thanks!" }
+  ];
   await page.route("**/aharane/api/**", async route => {
     const path = new URL(route.request().url()).pathname.replace("/aharane/api/", "");
+    if (offlineNetwork) { await route.abort('internetdisconnected'); return; }
     let body;
     if (path === "auth/status") body = { ok: true, setupRequired: false };
     else if (path === "status") body = {
@@ -95,6 +112,14 @@ try {
     else if (path === "engines/text_transform") body = { ok: true, engine: sampleEngine, executionAvailable: true };
     else if (path === "engines/text_transform/capabilities") body = { ok: true, revision: 1, capabilities: { contractVersion: 1, permissions: [], neverGranted: ["filesystem", "process", "shell", "whatsapp"], limits: { timeoutMs: 10000 } }, diagnostics: { findings: [] } };
     else if (path === "engines/text_transform/run") body = { ok: true, outcome: "success", outputs: { result: "sample" }, durationMs: 2, networkCalls: 0 };
+    else if (path === "chats/private") body = { ok: true, chats: sampleChats, preferences: { pinned: [], muted: [], archived: [] } };
+    else if (path.startsWith("chats/private/") && path.includes("/sync")) body = {
+      ok: true, messages: sampleMessages, pollUpdates: [],
+      deletedMessageIds: [], remoteDeletedMessages: [],
+      hasOlder: false, hasNewer: false
+    };
+    else if (path.startsWith("chats/private/") && path.endsWith("/messages")) body = { ok: true, messages: sampleMessages, hasMore: false, nextBefore: null };
+    else if (path.startsWith("chats/private/") && path.includes("/search")) body = { ok: true, results: [] };
     else body = { ok: true };
     await route.fulfill({
       status: 200,
@@ -158,6 +183,32 @@ try {
   await page.locator("[data-wb-cancel-config]").last().click();
   await page.waitForFunction(() => document.querySelectorAll("#wb-wires path").length === 1, null, { timeout: 5000 });
   if (await page.locator("#wb-wires path").count() !== 1) throw new Error("Adding an action did not automatically connect the previous execution output.");
+  const wireAlignment = await page.evaluate(() => {
+    const svg = document.querySelector("#wb-wires");
+    const path = svg?.querySelector("path");
+    const source = document.querySelector('[data-wb-wire-anchor][data-direction="out"]');
+    const target = document.querySelector('[data-wb-wire-anchor][data-direction="in"]');
+    if (!svg || !path || !source || !target) return null;
+    const screen = point => {
+      const local = svg.createSVGPoint();
+      local.x = point.x; local.y = point.y;
+      const transformed = local.matrixTransform(svg.getScreenCTM());
+      return { x: transformed.x, y: transformed.y };
+    };
+    const start = screen(path.getPointAtLength(0));
+    const end = screen(path.getPointAtLength(path.getTotalLength()));
+    const a = source.getBoundingClientRect(), b = target.getBoundingClientRect();
+    return {
+      start: Math.hypot(start.x - (a.left + a.width / 2), start.y - (a.top + a.height / 2)),
+      end: Math.hypot(end.x - (b.left + b.width / 2), end.y - (b.top + b.height / 2))
+    };
+  });
+  if (!wireAlignment || wireAlignment.start > 3 || wireAlignment.end > 3) {
+    throw new Error("Builder wire endpoints do not land on their source and destination sockets: " + JSON.stringify(wireAlignment));
+  }
+  const libraryText = await page.locator(".wb-library-panel").innerText();
+  if (libraryText.includes("Library snapshot") || libraryText.includes("sha256-")) throw new Error("Internal Library snapshot metadata is visible in the normal Builder UI.");
+  if (await page.locator("#pill").isVisible()) throw new Error("The bot status pill should be hidden outside Home.");
   if (await page.locator(".wb-inline-message.error").count()) throw new Error("Builder displayed an error while automatically connecting nodes.");
   const splitter = page.locator("[data-wb-resize]");
   const splitterBox = await splitter.boundingBox();
@@ -224,7 +275,77 @@ try {
   await shot("12-desktop-engine-details");
   await page.locator("[data-engine-edit]").click();
   await shot("13-desktop-engine-editor");
-  console.log("Captured mobile and desktop Studio, Builder canvas, node configuration and Engine screens.");
+
+  // Capture the production Chat UI with isolated, clearly synthetic API fixtures.
+  await page.locator("[data-engine-back]").click();
+  await page.locator("[data-wb-back]").click();
+  await page.setViewportSize({ width: 412, height: 915 });
+  await activateNav("Chats");
+  await page.waitForSelector(".chat-row-wrap", { timeout: 15000 });
+  await delay(250);
+  await shot("15-chat-list-mobile");
+  await page.locator(".chat-row-wrap .row").first().click();
+  await page.waitForSelector("#chat.open #msgs .b", { timeout: 15000 });
+  await delay(250);
+  await shot("16-chat-conversation-mobile");
+  const mobileTarget = page.locator('#msgs .b[data-i="4"]');
+  const mobileTargetBox = await mobileTarget.boundingBox();
+  if (!mobileTargetBox) throw new Error("The sample message for the reaction picker is not visible.");
+  await page.mouse.move(mobileTargetBox.x + mobileTargetBox.width / 2, mobileTargetBox.y + mobileTargetBox.height / 2);
+  await page.mouse.down();
+  await delay(650);
+  await page.mouse.up();
+  await page.waitForSelector("#chat-message-pop [data-message-emoji-more]", { timeout: 5000 });
+  await shot("20-chat-reaction-picker-mobile");
+  await page.locator('#chat-message-pop [data-message-action="reply"]').click();
+  await page.locator("#rpx").click();
+  await page.locator('#msgs [data-message-reply="4"]').click();
+  await page.waitForSelector("#rpb.on", { timeout: 5000 });
+  await delay(120);
+  await shot("21-chat-reply-composer-mobile");
+  await page.locator("#chat-search-toggle").click();
+  await shot("17-chat-conversation-search-mobile");
+  await page.locator("#chat-search-close").click();
+
+  await page.locator("#cb").click();
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  await delay(200);
+  await shot("18-chat-list-desktop");
+  await page.locator(".chat-row-wrap .row").first().click();
+  await page.waitForSelector("#chat.open #msgs .b", { timeout: 15000 });
+  await delay(200);
+  await shot("19-chat-conversation-desktop");
+  const desktopTarget = page.locator('#msgs .b[data-i="5"]');
+  const desktopTargetBox = await desktopTarget.boundingBox();
+  if (!desktopTargetBox) throw new Error("The desktop sample reply is not visible.");
+  await page.mouse.click(desktopTargetBox.x + desktopTargetBox.width / 2, desktopTargetBox.y + desktopTargetBox.height / 2, { button: "right" });
+  await page.waitForSelector("#chat-message-pop [data-message-action='reply']", { timeout: 5000 });
+  await shot("22-chat-reaction-picker-desktop");
+  // Verify that the combined Node + Engine catalogue survives a browser restart
+  // with the network unavailable. The service worker supplies the app shell and
+  // IndexedDB supplies the last verified catalogue; no synthetic API data is used.
+  await page.evaluate(async () => { if (navigator.serviceWorker) await navigator.serviceWorker.ready; });
+  offlineNetwork = true;
+  await context.setOffline(true);
+  await page.reload({ waitUntil: "domcontentloaded" });
+  await page.waitForFunction(() => document.body.classList.contains("aharane-authenticated"), null, { timeout: 15000 });
+  await activateNav("Files");
+  await page.waitForSelector("[data-open-engine-library]", { timeout: 10000 });
+  await page.locator("[data-open-engine-library]").click();
+  await page.waitForSelector("[data-engine-open='text_transform']", { timeout: 10000 });
+  await shot("23-offline-engine-library-after-restart");
+  await page.locator("[data-engine-open='text_transform']").click();
+  await page.waitForSelector(".wb-engine-detail", { timeout: 10000 });
+  if (await page.locator("[data-engine-edit]").count()) throw new Error("An offline cached Engine must not expose server-only source editing.");
+  await shot("24-offline-cached-engine-manifest");
+  await page.locator("[data-engine-list]").click();
+  await page.locator("[data-engine-back]").click();
+  await activateNav("Home");
+  await page.locator("[data-open-web-builder]").click();
+  await page.waitForSelector("[data-wb-add='trigger.command']", { timeout: 10000 });
+  await page.waitForSelector(".wb-library-panel .wb-lib-node", { timeout: 10000 });
+  await shot("25-offline-node-library-after-restart");
+  console.log("Captured mobile/desktop Studio plus an offline-restart verification of the cached Engine and Node Library.");
 } finally {
   if (browser) await browser.close();
   try { process.kill(-server.pid, "SIGTERM"); } catch {}

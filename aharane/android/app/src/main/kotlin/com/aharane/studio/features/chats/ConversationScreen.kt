@@ -14,6 +14,8 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.unit.IntOffset
 import kotlin.math.roundToInt
 
@@ -58,6 +60,8 @@ import androidx.compose.material.icons.outlined.Stop
 import androidx.compose.material.icons.outlined.Videocam
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
@@ -230,6 +234,7 @@ fun ConversationScreen(
     }
     val keyboardController = LocalSoftwareKeyboardController.current
     val focusManager = LocalFocusManager.current
+    val composerFocusRequester = remember(conversation.key.account.apiValue, conversation.key.jid) { FocusRequester() }
     // The keyboard Send action and the visible send control share one guarded path.
     // A disconnected session never drops the locally saved draft.
     val sendDraft by rememberUpdatedState(newValue = {
@@ -871,7 +876,25 @@ fun ConversationScreen(
                                 !message.senderName.isNullOrBlank() && previous.senderName == message.senderName &&
                                 sameDay(previous.timestampMillis, message.timestampMillis),
                             reply = message.replyToMessageId?.let { id -> messages.firstOrNull { it.messageId == id && it.key == conversation.key } },
-                            onReply = { replyTo = message },
+                            onReply = {
+                                replyTo = message
+                                conversationScope.launch {
+                                    delay(100)
+                                    composerFocusRequester.requestFocus()
+                                    keyboardController?.show()
+                                }
+                            },
+                            onOpenQuoted = {
+                                val quotedIndex = visible.indexOfFirst {
+                                    it.messageId == message.replyToMessageId && it.key == conversation.key
+                                }
+                                if (quotedIndex >= 0) {
+                                    conversationScope.launch {
+                                        listState.animateScrollToItem(quotedIndex + if (hasOlderMessages) 1 else 0)
+                                    }
+                                }
+                            },
+                            onReact = { emoji -> onReactMessage(message, emoji) },
                             onRetryOutgoing = { onRetryOutgoingMessage(message) },
                             onOpenMedia = {
                                 keyboardController?.hide()
@@ -880,7 +903,7 @@ fun ConversationScreen(
                             },
                             onKeepOffline = { onKeepMediaOffline(message) },
                             onViewOnce = { onViewOnce(message) },
-                            onStar = { actionMessage = message },
+                            onMoreActions = { actionMessage = message },
                             connected = connected,
                             mediaPreview = mediaPreviews[mediaKey(message)],
                             mediaPreviewUnavailable = message.messageId in mediaPreviewErrors,
@@ -1041,7 +1064,7 @@ fun ConversationScreen(
                             cursorBrush = SolidColor(StudioPalette.Accent),
                             value = draft,
                             onValueChange = { draft = it },
-                            modifier = Modifier.fillMaxWidth().testTag("conversation-composer"),
+                            modifier = Modifier.fillMaxWidth().focusRequester(composerFocusRequester).testTag("conversation-composer"),
                             enabled = !voiceRecording,
                             minLines = 1,
                             maxLines = 4,
@@ -1202,18 +1225,33 @@ fun ConversationScreen(
         val selected = actionMessage!!
         androidx.compose.ui.window.Dialog(onDismissRequest = { actionMessage = null }) {
             Column(
-                Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp))
-                    .background(StudioPalette.Surface).padding(18.dp),
-                verticalArrangement = Arrangement.spacedBy(5.dp)
+                Modifier.fillMaxWidth().widthIn(max = 360.dp)
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(StudioPalette.Surface)
+                    .padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Text("Message actions", color = StudioPalette.Ink, fontSize = 17.sp, fontWeight = FontWeight.Bold)
-                Text(
-                    selected.text.ifBlank { messageAttachmentLabel(selected.kind) },
-                    color = StudioPalette.Muted,
-                    fontSize = 12.sp,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
+                Column(
+                    Modifier.fillMaxWidth().clip(RoundedCornerShape(11.dp))
+                        .background(StudioPalette.Background).padding(horizontal = 11.dp, vertical = 9.dp),
+                    verticalArrangement = Arrangement.spacedBy(3.dp)
+                ) {
+                    Text(
+                        if (selected.direction == MessageDirection.OUTGOING) "You"
+                        else selected.senderName?.takeIf { it.isNotBlank() } ?: "Message",
+                        color = StudioPalette.Accent,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Text(
+                        selected.text.ifBlank { messageAttachmentLabel(selected.kind) },
+                        color = StudioPalette.Ink,
+                        fontSize = 12.sp,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                Box(Modifier.fillMaxWidth().height(1.dp).background(StudioPalette.Line))
                 if (
                     aiReplyAvailable &&
                     selected.direction == MessageDirection.INCOMING &&
@@ -1234,17 +1272,6 @@ fun ConversationScreen(
                 StudioPaletteAction(if (selected.isStarred) "Remove star" else "Star message") {
                     onStarMessage(selected)
                     actionMessage = null
-                }
-                Text("React", color = StudioPalette.Muted, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    listOf("❤️", "👍", "😂", "😮", "😢", "🙏").forEach { emoji ->
-                        androidx.compose.material3.TextButton(onClick = {
-                            onReactMessage(selected, emoji)
-                            actionMessage = null
-                        }) {
-                            Text(emoji, fontSize = 20.sp)
-                        }
-                    }
                 }
                 if (!selected.isViewOnce && selected.kind in setOf(
                     MessageKind.IMAGE, MessageKind.VIDEO, MessageKind.AUDIO,
@@ -1267,7 +1294,7 @@ fun ConversationScreen(
                     deleteMessage = selected
                     actionMessage = null
                 }
-                StudioPaletteAction("Cancel") { actionMessage = null }
+                StudioPaletteAction("Close") { actionMessage = null }
             }
         }
     }
@@ -1598,6 +1625,30 @@ private fun ConversationDayDivider(timestamp: Long) {
     }
 }
 
+private data class MessageReactionChip(
+    val emoji: String,
+    val count: Int,
+    val fromMe: Boolean
+)
+
+private fun summarizeMessageReactions(rawReactions: List<String>): List<MessageReactionChip> {
+    val parsed = rawReactions.mapNotNull { raw ->
+        val entry = runCatching { org.json.JSONObject(raw) }.getOrNull()
+        val emoji = if (entry != null) entry.optString("emoji") else raw
+        val actor = entry?.optString("actor").orEmpty()
+        emoji.trim().takeIf { it.isNotBlank() && !it.startsWith("{") }?.let {
+            it to actor.equals("You", ignoreCase = true)
+        }
+    }
+    return parsed.groupBy { it.first }.map { (emoji, entries) ->
+        MessageReactionChip(
+            emoji = emoji,
+            count = entries.size,
+            fromMe = entries.any { it.second }
+        )
+    }
+}
+
 @Composable
 private fun MessageBubble(
     message: ChatMessage,
@@ -1609,11 +1660,13 @@ private fun MessageBubble(
     groupedWithPrevious: Boolean,
     reply: ChatMessage?,
     onReply: () -> Unit,
+    onOpenQuoted: () -> Unit,
+    onReact: (String) -> Unit,
     onRetryOutgoing: () -> Unit,
     onOpenMedia: () -> Unit,
     onKeepOffline: () -> Unit,
     onViewOnce: () -> Unit,
-    onStar: () -> Unit,
+    onMoreActions: () -> Unit,
     connected: Boolean,
     mediaPreview: ImageBitmap?,
     mediaPreviewUnavailable: Boolean,
@@ -1654,6 +1707,11 @@ private fun MessageBubble(
         return
     }
     val outgoing = message.direction == MessageDirection.OUTGOING
+    val reactionChips = remember(message.reactions) { summarizeMessageReactions(message.reactions) }
+    var messageActionsOpen by remember(message.messageId) { mutableStateOf(false) }
+    var showMoreReactions by remember(message.messageId) { mutableStateOf(false) }
+    val quickReactions = listOf("👍", "❤️", "😂", "😮", "😢", "🙏")
+    val extraReactions = listOf("🔥", "👏", "🎉", "😍", "🥰", "💯", "🤔", "😭", "🙌", "😎", "🥳", "👀", "✅", "🤝", "💪", "✨", "😅")
     val swipeOffset = remember(message.messageId) { ComposeAnimatable(0f) }
     val swipeThreshold = with(LocalDensity.current) { 64.dp.toPx() }
     val swipeLimit = with(LocalDensity.current) { 98.dp.toPx() }
@@ -1730,7 +1788,12 @@ private fun MessageBubble(
             }
         }
         Column(
-            Modifier.widthIn(max = 310.dp)
+            Modifier.widthIn(max = 310.dp),
+            horizontalAlignment = if (outgoing) Alignment.End else Alignment.Start
+        ) {
+        Box {
+        Column(
+            Modifier
                 .clip(
                     RoundedCornerShape(
                         topStart = if (groupedWithPrevious) 9.dp else maxOf(appearance.bubbleRadius.dp, 17.dp),
@@ -1748,7 +1811,10 @@ private fun MessageBubble(
                 )
                 .combinedClickable(
                     onClick = {},
-                    onLongClick = { if (connected) onStar() }
+                    onLongClick = {
+                        showMoreReactions = false
+                        messageActionsOpen = true
+                    }
                 )
                 .testTag("message-bubble-" + message.messageId)
                 .padding(horizontal = 12.dp, vertical = 8.dp)
@@ -1765,25 +1831,46 @@ private fun MessageBubble(
             }
             val quotedPreview = reply?.let { it.text.ifBlank { messageAttachmentLabel(it.kind) } }
                 ?.takeIf { it.isNotBlank() } ?: message.quotedMessageText?.takeIf { it.isNotBlank() }
+            val quotedAuthor = when {
+                reply?.direction == MessageDirection.OUTGOING -> "You"
+                !reply?.senderName.isNullOrBlank() -> reply?.senderName.orEmpty()
+                reply != null && isGroup -> "Group member"
+                reply != null -> "Contact"
+                else -> "Reply"
+            }
             if (!message.replyToMessageId.isNullOrBlank() && !quotedPreview.isNullOrBlank()) {
-                Column(
-                    Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp))
-                        .background(if (outgoing) Color.White.copy(alpha = .13f) else StudioPalette.Background)
-                        .padding(horizontal = 8.dp, vertical = 6.dp)
+                Row(
+                    Modifier.fillMaxWidth()
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(if (outgoing) Color.White.copy(alpha = .14f) else StudioPalette.Background)
+                        .clickable(enabled = reply != null, onClick = onOpenQuoted)
+                        .testTag("message-quoted-preview-${message.messageId}")
+                        .padding(horizontal = 8.dp, vertical = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(
-                        if (reply?.direction == MessageDirection.OUTGOING) "You" else "Reply",
-                        color = chatReadableForeground(if (outgoing) Color.White.copy(alpha = .13f).compositeOver(bubble) else StudioPalette.Background),
-                        fontSize = 10.5.sp,
-                        fontWeight = FontWeight.Bold
+                    Box(
+                        Modifier.width(3.dp).heightIn(min = 34.dp)
+                            .clip(RoundedCornerShape(2.dp))
+                            .background(StudioPalette.Accent)
                     )
-                    Text(
-                        quotedPreview,
-                        color = chatReadableForeground(if (outgoing) Color.White.copy(alpha = .13f).compositeOver(bubble) else StudioPalette.Background),
-                        fontSize = 11.5.sp,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                    Column(Modifier.weight(1f).padding(start = 8.dp)) {
+                        Text(
+                            quotedAuthor,
+                            color = StudioPalette.Accent,
+                            fontSize = 10.5.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            quotedPreview,
+                            color = chatReadableForeground(
+                                if (outgoing) Color.White.copy(alpha = .14f).compositeOver(bubble)
+                                else StudioPalette.Background
+                            ),
+                            fontSize = 11.5.sp,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
                 Spacer(Modifier.height(6.dp))
             }
@@ -1917,6 +2004,143 @@ private fun MessageBubble(
                     }
                 }
             }
+        }
+        DropdownMenu(
+            expanded = messageActionsOpen,
+            onDismissRequest = { messageActionsOpen = false },
+            modifier = Modifier.width(304.dp)
+                .testTag("message-reaction-menu-${message.messageId}")
+        ) {
+            Column(
+                Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 7.dp),
+                verticalArrangement = Arrangement.spacedBy(7.dp)
+            ) {
+                Row(
+                    Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp))
+                        .background(StudioPalette.Background)
+                        .testTag("message-reaction-tray")
+                        .padding(horizontal = 3.dp, vertical = 2.dp),
+                    horizontalArrangement = Arrangement.SpaceEvenly,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    quickReactions.forEachIndexed { index, emoji ->
+                        Box(
+                            Modifier.weight(1f).height(40.dp).clip(CircleShape)
+                                .clickable(enabled = connected) {
+                                    onReact(emoji)
+                                    messageActionsOpen = false
+                                }
+                                .testTag("message-reaction-choice-$index")
+                                .semantics { contentDescription = "React with $emoji" },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(emoji, fontSize = 21.sp)
+                        }
+                    }
+                    Box(
+                        Modifier.size(40.dp).clip(CircleShape)
+                            .clickable { showMoreReactions = !showMoreReactions }
+                            .testTag("message-more-reactions")
+                            .semantics { contentDescription = "More reactions" },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(if (showMoreReactions) "−" else "+", fontSize = 22.sp, fontWeight = FontWeight.Medium)
+                    }
+                }
+                if (showMoreReactions) {
+                    Column(
+                        Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
+                            .background(StudioPalette.Background).padding(vertical = 2.dp)
+                    ) {
+                        extraReactions.chunked(6).forEachIndexed { rowIndex, row ->
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+                                row.forEachIndexed { columnIndex, emoji ->
+                                    Box(
+                                        Modifier.weight(1f).height(40.dp)
+                                            .clickable(enabled = connected) {
+                                                onReact(emoji)
+                                                messageActionsOpen = false
+                                            }
+                                            .testTag("message-extra-reaction-$rowIndex-$columnIndex")
+                                            .semantics { contentDescription = "React with $emoji" },
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text(emoji, fontSize = 21.sp)
+                                    }
+                                }
+                                repeat(6 - row.size) { Spacer(Modifier.weight(1f)) }
+                            }
+                        }
+                    }
+                }
+                DropdownMenuItem(
+                    text = { Text("Reply") },
+                    leadingIcon = { Icon(Icons.Outlined.ChatBubbleOutline, contentDescription = null) },
+                    onClick = {
+                        messageActionsOpen = false
+                        onReply()
+                    },
+                    modifier = Modifier.testTag("message-action-reply")
+                )
+                DropdownMenuItem(
+                    text = { Text("More actions") },
+                    leadingIcon = { Icon(Icons.Outlined.MoreVert, contentDescription = null) },
+                    onClick = {
+                        messageActionsOpen = false
+                        onMoreActions()
+                    },
+                    modifier = Modifier.testTag("message-action-more")
+                )
+            }
+        }
+        }
+        if (reactionChips.isNotEmpty()) {
+            Row(
+                Modifier.fillMaxWidth().padding(top = 4.dp),
+                horizontalArrangement = if (outgoing) Arrangement.End else Arrangement.Start,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                reactionChips.forEachIndexed { index, reaction ->
+                    Row(
+                        Modifier.padding(end = 5.dp)
+                            .clip(RoundedCornerShape(99.dp))
+                            .background(
+                                if (reaction.fromMe) StudioPalette.Accent.copy(alpha = .15f)
+                                else StudioPalette.Surface
+                            )
+                            .border(
+                                1.dp,
+                                if (reaction.fromMe) StudioPalette.Accent.copy(alpha = .65f) else StudioPalette.Line,
+                                RoundedCornerShape(99.dp)
+                            )
+                            .then(
+                                if (reaction.fromMe) Modifier.clickable { onReact("") } else Modifier
+                            )
+                            .testTag("message-reaction-chip-${message.messageId}-$index")
+                            .semantics {
+                                contentDescription = if (reaction.fromMe) {
+                                    "Remove your ${reaction.emoji} reaction"
+                                } else {
+                                    "${reaction.emoji} reaction, ${reaction.count}"
+                                }
+                            }
+                            .padding(horizontal = 8.dp, vertical = 3.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Text(reaction.emoji, fontSize = 14.sp)
+                        if (reaction.count > 1) {
+                            Text(
+                                reaction.count.toString(),
+                                color = StudioPalette.Muted,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                    }
+                }
+            }
+        }
         }
     }
 }

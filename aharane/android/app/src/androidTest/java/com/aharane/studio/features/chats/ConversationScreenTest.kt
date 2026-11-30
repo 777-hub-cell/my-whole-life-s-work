@@ -180,6 +180,142 @@ class ConversationScreenTest {
     }
 
     @Test
+    fun longPressShowsWhatsAppStyleQuickReactionsAndReplyAction() {
+        compose.setContent {
+            AharaneTheme(themeMode = "light") {
+                ConversationScreen(
+                    conversation = testConversation(),
+                    messages = listOf(testIncomingMessage()),
+                    connected = true,
+                    onBack = {},
+                    onSend = { _, _ -> }
+                )
+            }
+        }
+
+        compose.onNodeWithTag("message-bubble-selected-message")
+            .performTouchInput { longClick() }
+        compose.onNodeWithTag("message-reaction-tray").assertIsDisplayed()
+        compose.onNodeWithContentDescription("React with 👍").assertIsDisplayed()
+        compose.onNodeWithContentDescription("React with ❤️").assertIsDisplayed()
+        compose.onNodeWithText("Reply").assertIsDisplayed()
+    }
+
+    @Test
+    fun choosingQuickReactionSendsEmojiAndClosesActionMenu() {
+        var reactedMessageId = ""
+        var selectedEmoji = "not-called"
+        compose.setContent {
+            AharaneTheme(themeMode = "light") {
+                ConversationScreen(
+                    conversation = testConversation(),
+                    messages = listOf(testIncomingMessage()),
+                    connected = true,
+                    onBack = {},
+                    onSend = { _, _ -> },
+                    onReactMessage = { message, emoji ->
+                        reactedMessageId = message.messageId
+                        selectedEmoji = emoji
+                    }
+                )
+            }
+        }
+
+        compose.onNodeWithTag("message-bubble-selected-message")
+            .performTouchInput { longClick() }
+        compose.onNodeWithContentDescription("React with ❤️").performClick()
+        compose.waitForIdle()
+
+        compose.runOnIdle {
+            assertEquals("selected-message", reactedMessageId)
+            assertEquals("❤️", selectedEmoji)
+        }
+        compose.onAllNodesWithTag("message-reaction-tray").assertCountEquals(0)
+    }
+
+    @Test
+    fun messageActionReplyOpensQuotedComposerPreviewWithoutSending() {
+        var sends = 0
+        compose.setContent {
+            AharaneTheme(themeMode = "light") {
+                ConversationScreen(
+                    conversation = testConversation(),
+                    messages = listOf(testIncomingMessage()),
+                    connected = true,
+                    onBack = {},
+                    onSend = { _, _ -> sends++ }
+                )
+            }
+        }
+
+        compose.onNodeWithTag("message-bubble-selected-message")
+            .performTouchInput { longClick() }
+        compose.onNodeWithText("Reply").performClick()
+        compose.waitForIdle()
+
+        compose.onNodeWithContentDescription("Cancel reply").assertIsDisplayed()
+        compose.onNodeWithTag("reply-preview-text")
+            .assertTextEquals("This is the selected incoming message.")
+        compose.runOnIdle { assertEquals(0, sends) }
+    }
+
+    @Test
+    fun reactionChipsAppearBelowMessageAndTappingOwnReactionRemovesIt() {
+        val selected = testIncomingMessage().copy(
+            replyToMessageId = null,
+            quotedMessageText = null,
+            reactions = listOf(
+                """{"actor":"You","emoji":"❤️"}""",
+                """{"actor":"Amina","emoji":"❤️"}"""
+            )
+        )
+        var submittedReaction = "not-called"
+        compose.setContent {
+            AharaneTheme(themeMode = "light") {
+                ConversationScreen(
+                    conversation = testConversation(),
+                    messages = listOf(selected),
+                    connected = true,
+                    onBack = {},
+                    onSend = { _, _ -> },
+                    onReactMessage = { _, emoji -> submittedReaction = emoji }
+                )
+            }
+        }
+
+        compose.onNodeWithContentDescription("Remove your ❤️ reaction")
+            .assertIsDisplayed()
+            .performClick()
+        compose.runOnIdle { assertEquals("", submittedReaction) }
+    }
+
+    @Test
+    fun tappingQuotedMessagePreviewNavigatesToOriginalMessage() {
+        val original = testIncomingMessage().copy(
+            messageId = "older-quoted-message",
+            text = "This is the older message being quoted.",
+            replyToMessageId = null,
+            quotedMessageText = null
+        )
+        val reply = testIncomingMessage().copy(messageId = "reply-message")
+        compose.setContent {
+            AharaneTheme(themeMode = "light") {
+                ConversationScreen(
+                    conversation = testConversation(),
+                    messages = listOf(original, reply),
+                    connected = true,
+                    onBack = {},
+                    onSend = { _, _ -> }
+                )
+            }
+        }
+
+        compose.onNodeWithTag("message-quoted-preview-reply-message").assertIsDisplayed().performClick()
+        compose.waitForIdle()
+        compose.onNodeWithTag("message-bubble-older-quoted-message").assertIsDisplayed()
+    }
+
+    @Test
     fun tappingBubbleDoesNotTriggerAccidentalReply() {
         compose.setContent {
             AharaneTheme(themeMode = "light") {

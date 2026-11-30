@@ -7,6 +7,7 @@ on:
     paths:
       - "aharane/control-centre/**"
       - "aharane/src/**"
+      - "aharane/test/**"
       - "aharane/package.json"
       - "aharane/android/scripts/capture_web_reference.mjs"
       - ".github/workflows/aharane-web.yml"
@@ -17,6 +18,7 @@ on:
     paths:
       - "aharane/control-centre/**"
       - "aharane/src/**"
+      - "aharane/test/**"
       - "aharane/package.json"
       - "aharane/android/scripts/capture_web_reference.mjs"
       - ".github/workflows/aharane-web.yml"

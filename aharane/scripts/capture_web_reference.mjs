@@ -230,10 +230,17 @@ try {
   await dataOut.locator(".wb-socket").click();
   await page.waitForFunction(() => document.querySelectorAll(".wb-node-port-list.outputs .wb-port-row.pending").length === 1, null, { timeout: 5000 });
   await dataIn.locator(".wb-socket").click();
-  await page.waitForFunction(() => [...document.querySelectorAll("#wb-wires .wb-wire-label text")].some(node => node.textContent.includes("Message text") && node.textContent.includes("Text")), null, { timeout: 5000 });
-  const typedLabels = await page.locator("#wb-wires .wb-wire-label text").allTextContents();
+  await delay(250);
+  const typedDiagnostics = await page.evaluate(() => ({
+    labels: [...document.querySelectorAll("#wb-wires .wb-wire-label text")].map(node => node.textContent),
+    wireCount: document.querySelectorAll("#wb-wires path").length,
+    pending: [...document.querySelectorAll(".wb-port-row.pending")].map(node => node.getAttribute("aria-label")),
+    sockets: [...document.querySelectorAll(".wb-node-card [data-wb-socket]")].map(node => ({node:node.dataset.node,socket:node.dataset.socket,direction:node.dataset.direction,type:node.dataset.type})),
+    message: document.querySelector(".wb-inline-message")?.innerText || ""
+  }));
+  const typedLabels = typedDiagnostics.labels;
   if (!typedLabels.some(label => label.includes("Message text") && label.includes("Text"))) {
-    throw new Error("The string wire must identify Message text → Text: " + JSON.stringify(typedLabels));
+    throw new Error("The string wire must identify Message text → Text: " + JSON.stringify(typedDiagnostics));
   }
   const libraryText = await page.locator(".wb-library-panel").innerText();
   if (libraryText.includes("Library snapshot") || libraryText.includes("sha256-")) throw new Error("Internal Library snapshot metadata is visible in the normal Builder UI.");

@@ -436,7 +436,7 @@ try {
   }
   await page.locator("#view [data-pair-account='public']").click();
   await page.waitForSelector(".wa-pair-page", { timeout: 10000 });
-  if (!(await page.locator(".wa-pair-number strong").innerText()).includes("2348000000002")) {
+  if (!(await page.locator(".wa-pair-code-caption").innerText()).includes("+2348000000002")) {
     throw new Error("The Public pairing page did not use its own saved WhatsApp number.");
   }
   await shot("31-whatsapp-public-pairing-mobile");

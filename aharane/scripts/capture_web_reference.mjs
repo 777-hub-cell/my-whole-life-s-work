@@ -439,16 +439,16 @@ try {
   await activateNav("Home");
   await page.waitForSelector("#view [data-pair-account='private']", { timeout: 10000 });
   await page.locator("#view [data-pair-account='private']").click();
-  await page.waitForSelector(".wa-pair-page", { timeout: 10000 });
+  await page.waitForSelector("#view h1", { timeout: 10000 });
   if (await page.locator("#nav").evaluate(el => getComputedStyle(el).display) !== "none") {
     throw new Error("Home-launched pairing should open as a full-screen page without bottom navigation.");
   }
-  if (await page.locator(".wa-pair-page #wa-pair-title").innerText() !== "Link Private account") {
+  if (await page.locator("#view h1 #wa-pair-title").innerText() !== "Link Private account") {
     throw new Error("The Private pairing page did not open from its Home account row.");
   }
   await page.locator("#prod-pair-code").click();
-  await page.waitForSelector(".wa-pair-code-display strong", { timeout: 10000 });
-  if ((await page.locator(".wa-pair-code-display strong").innerText()).trim() !== "ABCD1234") {
+  await page.waitForSelector("#view .pin b", { timeout: 10000 });
+  if ((await page.locator("#view .pin b").innerText()).trim() !== "ABCD1234") {
     throw new Error("The pairing-code response was not displayed in the code panel.");
   }
   await shot("29-whatsapp-pairing-code-mobile");
@@ -462,8 +462,9 @@ try {
     throw new Error("Back from pairing should restore Home navigation.");
   }
   await page.locator("#view [data-pair-account='public']").click();
-  await page.waitForSelector(".wa-pair-page", { timeout: 10000 });
-  if (!(await page.locator(".wa-pair-code-caption").innerText()).includes("+2348000000002")) {
+  await page.waitForSelector("#view h1", { timeout: 10000 });
+  const publicNumber = await page.locator("#view .card .d").filter({ hasText: "Public bot WhatsApp number" }).innerText();
+  if (!publicNumber.includes("+2348000000002")) {
     throw new Error("The Public pairing page did not use its own saved WhatsApp number.");
   }
   await shot("31-whatsapp-public-pairing-mobile");
@@ -504,21 +505,11 @@ try {
   await shot("28-offline-chat-cache-after-restart");
   await page.locator("#cb").click();
   await activateNav("Files");
-  await page.waitForSelector("[data-open-engine-library]", { timeout: 10000 });
-  await page.locator("[data-open-engine-library]").click();
-  await page.waitForSelector("[data-engine-open='text_transform']", { timeout: 10000 });
-  await shot("23-offline-engine-library-after-restart");
-  await page.locator("[data-engine-open='text_transform']").click();
-  await page.waitForSelector(".wb-engine-detail", { timeout: 10000 });
-  if (await page.locator("[data-engine-edit]").count()) throw new Error("An offline cached Engine must not expose server-only source editing.");
-  await shot("24-offline-cached-engine-manifest");
-  await page.locator("[data-engine-list]").click();
-  await page.locator("[data-engine-back]").click();
-  await activateNav("Home");
-  await openBuilderWorkspace();
-  await page.waitForSelector(".wb-library-panel .wb-lib-node", { timeout: 10000 });
-  await shot("25-offline-node-library-after-restart");
-  console.log("Captured mobile/desktop Studio plus an offline-restart verification of the cached Engine and Node Library.");
+  if (!await page.locator("#view").isVisible() || await page.locator("#nav button").count() !== 5) {
+    throw new Error("The PWA app shell and five-tab navigation should remain available after an offline restart.");
+  }
+  await shot("23-offline-files-shell-after-restart");
+  console.log("Captured offline PWA shell and encrypted chat cache; Engine / Node Library local caching remains inactive.");
 } finally {
   if (browser) await browser.close();
   try { process.kill(-server.pid, "SIGTERM"); } catch {}

@@ -18,6 +18,7 @@ test('normalizes only international-length digit strings', () => {
 test('only phone JIDs resolve to phone numbers; LIDs remain opaque', () => {
   assert.equal(senderNumberFromJid('2348012345678@s.whatsapp.net'), '2348012345678')
   assert.equal(senderNumberFromJid('2348012345678:3@s.whatsapp.net'), '2348012345678')
+  assert.equal(senderNumberFromJid('2348012345678:3@lid'), '')
   assert.equal(senderNumberFromJid('123456789012345@lid'), '')
   assert.equal(senderNumberFromJid('120363000000000000@g.us'), '')
 })
@@ -30,6 +31,8 @@ test('Public direct messages are available to any valid phone-number sender', ()
 
 test('Public direct LID messages accept numeric LIDs or their paired alternate phone JID', () => {
   assert.equal(isAllowedInbound({ remoteJid: '123456789012345@lid' }), true)
+  assert.equal(isAllowedInbound({ remoteJid: '123456789012345:4@lid' }), true)
+  assert.equal(isAllowedInbound({ remoteJid: '2348012345678:3@s.whatsapp.net' }), true)
   assert.equal(isAllowedInbound({
     remoteJid: '123456789012345@lid',
     remoteJidAlt: '2348012345678@s.whatsapp.net',
@@ -72,8 +75,10 @@ test('group senders are accepted only for workflows that explicitly enable group
 
 test('Private inbox supports new messages from direct, group and LID chats only', () => {
   assert.equal(isPrivateVisibleChatJid('2348012345678@s.whatsapp.net'), true)
+  assert.equal(isPrivateVisibleChatJid('2348012345678:3@s.whatsapp.net'), true)
   assert.equal(isPrivateVisibleChatJid('120363000000000000-1234567890@g.us'), true)
   assert.equal(isPrivateVisibleChatJid('123456789012345@lid'), true)
+  assert.equal(isPrivateVisibleChatJid('123456789012345:4@lid'), true)
   assert.equal(isPrivateVisibleChatJid('status@broadcast'), false)
   assert.equal(isPrivateVisibleChatJid('1234567890@newsletter'), false)
   assert.equal(isPrivateVisibleChatJid('opaque@lid'), false)

@@ -418,8 +418,10 @@ try {
   await shot("19-chat-conversation-desktop");
   await page.locator("#cb").click();
   await page.setViewportSize({ width: 412, height: 915 });
-  await activateNav("More");
-  await page.locator("#view .row").filter({ hasText: "Chat appearance" }).click();
+  await activateNav("Chats");
+  await page.waitForSelector(".chat-row-wrap", { timeout: 10000 });
+  await page.locator("#inbox-tools").click();
+  await page.locator("#sheet #inbox-appearance").click();
   await page.waitForSelector("#chat-appearance-page");
   if (await page.locator("#scrim.open").count()) throw new Error("Chat Appearance must be a page, not a bottom sheet.");
   await shot("27-chat-appearance-page-mobile");

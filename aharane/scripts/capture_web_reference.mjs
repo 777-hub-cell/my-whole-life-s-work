@@ -473,7 +473,10 @@ try {
   const desktopTarget = page.locator('#msgs .b[data-i="5"]');
   const desktopTargetBox = await desktopTarget.boundingBox();
   if (!desktopTargetBox) throw new Error("The desktop sample reply is not visible.");
-  await page.mouse.click(desktopTargetBox.x + desktopTargetBox.width / 2, desktopTargetBox.y + desktopTargetBox.height / 2, { button: "right" });
+  await page.mouse.move(desktopTargetBox.x + desktopTargetBox.width / 2, desktopTargetBox.y + desktopTargetBox.height / 2);
+  await page.mouse.down();
+  await delay(650);
+  await page.mouse.up();
   await page.waitForSelector("#chat-message-pop .message-emoji-row [data-message-emoji]", { timeout: 5000 });
   if (await page.locator("#chat-message-pop .message-emoji-row [data-message-emoji]").count() < 6) {
     throw new Error("The message menu should expose the supported quick-reaction choices.");

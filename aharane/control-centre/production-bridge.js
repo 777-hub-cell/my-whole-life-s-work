@@ -1443,6 +1443,32 @@ function bindChatRowsP(){
  document.querySelectorAll('[data-chat-pref]').forEach(button=>button.onclick=event=>{event.preventDefault();event.stopPropagation();const index=Number(button.dataset.chatIndex),kind=button.dataset.chatPref;if(kind==='archive')void toggleChatArchiveP(index);else if(kind==='unread')void markChatUnreadP(index);else void toggleChatPreferenceP(index,kind)});
 }
 let messageMenuOutsideP=null;
+let chatListMenuOutsideP=null;
+function closeChatListMenuP(){
+ document.getElementById('chat-list-more-menu')?.remove();
+ if(chatListMenuOutsideP){document.removeEventListener('pointerdown',chatListMenuOutsideP,true);chatListMenuOutsideP=null}
+}
+function openChatListMenuP(anchor){
+ closeChatListMenuP();
+ const menu=document.createElement('div');menu.id='chat-list-more-menu';menu.className='pop chat-list-more-menu';menu.setAttribute('role','menu');menu.setAttribute('aria-label','More chat options');
+ menu.innerHTML='<button type="button" role="menuitem" data-chat-list-action="visibility"><span aria-hidden="true">☷</span> Chat visibility</button><button type="button" role="menuitem" data-chat-list-action="starred"><span aria-hidden="true">★</span> Starred messages</button>';
+ document.body.appendChild(menu);
+ const rect=anchor?.getBoundingClientRect?.()||{left:innerWidth-56,right:innerWidth-8,top:8,bottom:54};
+ const width=Math.min(232,innerWidth-16),height=menu.offsetHeight;
+ menu.style.width=width+'px';
+ menu.style.left=Math.max(8,Math.min(innerWidth-width-8,rect.right-width))+'px';
+ menu.style.top=rect.bottom+height+8>innerHeight?Math.max(8,rect.top-height-8)+'px':Math.min(innerHeight-height-8,rect.bottom+6)+'px';
+ menu.onclick=event=>{
+  const action=event.target.closest('[data-chat-list-action]')?.dataset.chatListAction;
+  if(!action)return;
+  closeChatListMenuP();
+  if(action==='visibility')void openChatVisibilityP();
+  else if(action==='starred')void openStarredMessagesP();
+ };
+ chatListMenuOutsideP=event=>{if(!event.target.closest('#chat-list-more-menu')&&!event.target.closest('#chat-list-more'))closeChatListMenuP()};
+ document.addEventListener('pointerdown',chatListMenuOutsideP,true);
+ menu.querySelector('button')?.focus({preventScroll:true});
+}
 function closeMessageMenuP(){
  document.getElementById('chat-message-pop')?.remove();
  if(messageMenuOutsideP){document.removeEventListener('pointerdown',messageMenuOutsideP,true);messageMenuOutsideP=null}
@@ -1710,6 +1736,7 @@ function bindProductionP(){
  };
  const search=Q('#cq');if(search)search.oninput=()=>{S.cq=search.value;scheduleChatSearchP(search.value)};
  const swap=Q('#chsw');if(swap)swap.onclick=switchChatsP;
+ const moreChats=Q('#chat-list-more');if(moreChats)moreChats.onclick=()=>{const menu=Q('#chat-list-more-menu');if(menu)closeChatListMenuP();else openChatListMenuP(moreChats)};
  const visibility=Q('#chat-visibility');if(visibility)visibility.onclick=()=>openChatVisibilityP();
  const pair=Q('#prod-pair-code');if(pair)pair.onclick=getPairCodeP;
  const qr=Q('#prod-qr-request');if(qr)qr.onclick=requestQrP;
@@ -2159,7 +2186,7 @@ function installBridgeP(){
  };
  openPairBaseP=openPair;openPair=async function(i){if(P.qrTimer){clearInterval(P.qrTimer);P.qrTimer=null}S.pin=null;S.qrRequested=false;try{await refreshRuntimeP()}catch(error){notifyP('Could not refresh account status: '+error.message)}openPairBaseP(i)};
  const chatsBaseP=chatsV;chatsV=function(){
-  let html=chatsBaseP().replace('</button></div><p class="sub">','</button><button class="modeb" id="chat-visibility" aria-label="Configure chat visibility">'+ico('cfg')+'</button><button class="modeb" id="chat-starred" aria-label="Starred messages">★</button><button class="modeb" id="chat-appearance-list" aria-label="Chat appearance">Aa</button></div><p class="sub">');
+  let html=chatsBaseP().replace('</button></div><p class="sub">','</button><button class="modeb" id="chat-list-more" aria-label="More chat options" aria-haspopup="menu" aria-expanded="false" title="More"><svg viewBox="0 0 24 24" aria-hidden="true" fill="currentColor"><circle cx="12" cy="5" r="1.7"/><circle cx="12" cy="12" r="1.7"/><circle cx="12" cy="19" r="1.7"/></svg></button></div><p class="sub">');
   const accountId=S.cacc==='public'?'public':'private';
   const account=P.runtime?.accounts?.[accountId]||{};
   if(P.runtime&&!P.offline&&CH.length===0&&!String(S.cq||'').trim()&&(S.fl||'all')==='all'&&!account.connected){

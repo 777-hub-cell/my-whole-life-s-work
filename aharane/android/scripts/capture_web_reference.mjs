@@ -271,7 +271,14 @@ try {
   await page.mouse.up();
   await page.waitForSelector("#chat-message-pop [data-message-emoji-more]", { timeout: 5000 });
   await shot("20-chat-reaction-picker-mobile");
-  await page.locator('#chat-message-pop [data-message-action="reply"]').click();
+  const replyRow = mobileTarget.locator('xpath=..');
+  const replyRowBox = await replyRow.boundingBox();
+  if (!replyRowBox) throw new Error("The full-width message row is not available for swipe-to-reply.");
+  await page.mouse.move(replyRowBox.x + replyRowBox.width - 115, replyRowBox.y + replyRowBox.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(replyRowBox.x + replyRowBox.width - 25, replyRowBox.y + replyRowBox.height / 2, { steps: 8 });
+  await page.mouse.up();
+  await page.waitForSelector("#rpb.on", { timeout: 5000 });
   await delay(120);
   await shot("21-chat-reply-composer-mobile");
   await page.locator("#chat-search-toggle").click();
@@ -290,7 +297,10 @@ try {
   const desktopTargetBox = await desktopTarget.boundingBox();
   if (!desktopTargetBox) throw new Error("The desktop sample reply is not visible.");
   await page.mouse.click(desktopTargetBox.x + desktopTargetBox.width / 2, desktopTargetBox.y + desktopTargetBox.height / 2, { button: "right" });
-  await page.waitForSelector("#chat-message-pop [data-message-action='reply']", { timeout: 5000 });
+  await page.waitForSelector("#chat-message-pop [data-message-action='copy']", { timeout: 5000 });
+  if (await page.locator("#chat-message-pop [data-message-action='reply']").count()) {
+    throw new Error("Message replies should use swipe-to-reply, not a separate menu action.");
+  }
   await shot("22-chat-reaction-picker-desktop");
   // Verify that the combined Node + Engine catalogue survives a browser restart
   // with the network unavailable. The service worker supplies the app shell and

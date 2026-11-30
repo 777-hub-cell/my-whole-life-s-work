@@ -111,6 +111,11 @@ try {
     else if (path === "engines/text_transform/capabilities") body = { ok: true, revision: 1, capabilities: { contractVersion: 1, permissions: [], neverGranted: ["filesystem", "process", "shell", "whatsapp"], limits: { timeoutMs: 10000 } }, diagnostics: { findings: [] } };
     else if (path === "engines/text_transform/run") body = { ok: true, outcome: "success", outputs: { result: "sample" }, durationMs: 2, networkCalls: 0 };
     else if (path === "chats/private") body = { ok: true, chats: sampleChats, preferences: { pinned: [], muted: [], archived: [] } };
+    else if (path.startsWith("chats/private/") && path.includes("/sync")) body = {
+      ok: true, messages: sampleMessages, pollUpdates: [],
+      deletedMessageIds: [], remoteDeletedMessages: [],
+      hasOlder: false, hasNewer: false
+    };
     else if (path.startsWith("chats/private/") && path.endsWith("/messages")) body = { ok: true, messages: sampleMessages, hasMore: false, nextBefore: null };
     else if (path.startsWith("chats/private/") && path.includes("/search")) body = { ok: true, results: [] };
     else body = { ok: true };

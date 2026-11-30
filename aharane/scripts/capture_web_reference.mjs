@@ -387,12 +387,12 @@ try {
     throw new Error("The message menu should expose the supported quick-reaction choices.");
   }
   await shot("20-chat-reaction-picker-mobile");
-  const replyRow = mobileTarget.locator('xpath=..');
-  const replyRowBox = await replyRow.boundingBox();
-  if (!replyRowBox) throw new Error("The full-width message row is not available for swipe-to-reply.");
-  await page.mouse.move(replyRowBox.x + replyRowBox.width - 115, replyRowBox.y + replyRowBox.height / 2);
+  const replyStartX = mobileTargetBox.x + Math.min(24, mobileTargetBox.width / 3);
+  const replyStartY = mobileTargetBox.y + mobileTargetBox.height / 2;
+  if (replyStartX + 90 > 412) throw new Error("The sample message bubble is too narrow for the swipe-to-reply gesture.");
+  await page.mouse.move(replyStartX, replyStartY);
   await page.mouse.down();
-  await page.mouse.move(replyRowBox.x + replyRowBox.width - 25, replyRowBox.y + replyRowBox.height / 2, { steps: 8 });
+  await page.mouse.move(replyStartX + 90, replyStartY, { steps: 8 });
   await page.mouse.up();
   await page.waitForSelector("#rpb.on", { timeout: 5000 });
   await delay(120);

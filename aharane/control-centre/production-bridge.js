@@ -1679,8 +1679,11 @@ function observeVisibleAutoChatMediaP(){
  const root=Q('#msgs');
  if(!root||S.chat===null||S.tab!=='chats'||!navigator.onLine||P.chatOffline||typeof IntersectionObserver==='undefined')return;
  const account=S.cacc==='private'?'private':'public';
- const eligible=message=>message&&message.mediaAvailable===true&&!message.mediaUnavailable&&!message.u&&!message.loading&&
-  (message.k==='sticker'||message.k==='vn');
+ const eligible=message=>{
+  if(!message||message.mediaAvailable!==true||message.mediaUnavailable||message.loading||!message.id||!['sticker','vn'].includes(message.k))return false;
+  const key=account+'|'+CH[S.chat]?.jid+'|'+String(message.id);
+  return !P.chatMediaUrls.has(key);
+ };
  P.autoMediaObserver=new IntersectionObserver(entries=>{
   for(const entry of entries){
    if(!entry.isIntersecting)continue;

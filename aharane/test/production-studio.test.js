@@ -977,6 +977,7 @@ test('WhatsApp pairing opens only from Home and returns to Home like the native 
  assert.ok(pair.includes('Get pairing code'))
  assert.ok(home.includes('data-pair-account='))
  assert.ok(openPair.includes("S.tab='home';S.sub='pair'"), 'Opening an account from Home must display its dedicated pairing page.')
+ assert.ok(openPair.includes("S.pm='pin';qrSeenP=''"), 'Opening either account must reset stale QR state and show its own pairing-code method.')
  assert.ok(!openPair.includes('pairReturn'), 'Pairing navigation must not depend on a shortcut from another tab.')
  assert.ok(!chats.includes('data-pair-account='), 'Chats must not expose pairing shortcuts.')
  assert.ok(leave.includes("S.tab='home';S.sub=null"), 'Back from pairing must return to Home.')

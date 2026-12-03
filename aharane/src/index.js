@@ -1516,6 +1516,10 @@ accountRuntime = createAccountRuntime({
         auth,
         logger: logger.child({}, { level: 'silent' }),
         connectTimeoutMs: WHATSAPP_CONNECT_TIMEOUT_MS,
+        // Azure has IPv4 reachability to WhatsApp but no usable IPv6 route.
+        // Baileys passes this agent to its supported ws fallback, pinning the
+        // WebSocket handshake to IPv4 without changing global DNS behavior.
+        agent: WHATSAPP_HTTPS_AGENT,
         browser: Browsers.macOS('Chrome'),
         markOnlineOnConnect: false,
         syncFullHistory: false,

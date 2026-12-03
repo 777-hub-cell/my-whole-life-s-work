@@ -71,6 +71,7 @@ node --input-type=module <<'NODE'
 import dns from 'node:dns/promises'
 import net from 'node:net'
 import tls from 'node:tls'
+import https from 'node:https'
 import WebSocket from 'ws'
 
 const host = 'web.whatsapp.com'
@@ -211,6 +212,43 @@ await new Promise(resolve => {
     socket.once('error', error => finish({ ok: false, result: 'IPv4 socket error', error: errorFields(error) }))
   } catch (error) {
     finish({ ok: false, result: 'probe setup error', error: errorFields(error) })
+  }
+})
+
+const ipv4Agent = new https.Agent({ family: 4 })
+await new Promise(resolve => {
+  const started = Date.now()
+  let finished = false
+  let socket
+  const finish = result => {
+    if (finished) return
+    finished = true
+    clearTimeout(timer)
+    try { socket?.terminate() } catch {}
+    ipv4Agent.destroy()
+    emit('websocket-ipv4-agent', { elapsedMs: Date.now() - started, ...result })
+    resolve()
+  }
+  const timer = setTimeout(() => finish({
+    ok: false,
+    result: 'timeout',
+    error: { code: 'PROBE_TIMEOUT', message: 'IPv4 HTTPS-agent WebSocket upgrade exceeded 15 seconds' },
+  }), 15000)
+  try {
+    socket = new WebSocket(`wss://${host}/ws/chat`, {
+      origin: 'https://web.whatsapp.com',
+      agent: ipv4Agent,
+      handshakeTimeout: 15000,
+    })
+    socket.once('open', () => finish({ ok: true, result: 'HTTP 101 WebSocket upgrade accepted through https.Agent({ family: 4 })' }))
+    socket.once('unexpected-response', (_request, response) => finish({
+      ok: false,
+      result: 'HTTP response received via IPv4 HTTPS agent',
+      statusCode: Number(response.statusCode || 0),
+    }))
+    socket.once('error', error => finish({ ok: false, result: 'IPv4 HTTPS-agent socket error', error: errorFields(error) }))
+  } catch (error) {
+    finish({ ok: false, result: 'IPv4 HTTPS-agent probe setup error', error: errorFields(error) })
   }
 })
 NODE

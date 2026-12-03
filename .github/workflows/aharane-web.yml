@@ -17,6 +17,7 @@ on:
       - mscc-azure
       - aharane/source-import-20261125
       - agent/aharane-web-first-20261128
+      - agent/aharane-pairing-fix-20261203
       - review/aharane-website-production-20261130
     paths:
       - "aharane/control-centre/**"

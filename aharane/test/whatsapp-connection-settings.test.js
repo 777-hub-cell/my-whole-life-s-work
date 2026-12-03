@@ -6,6 +6,7 @@ import {
   MAX_WHATSAPP_CONNECT_TIMEOUT_MS,
   resolveWhatsAppConnectTimeoutMs,
   resolveWhatsAppReadyTimeoutMs,
+  createWhatsAppHttpsAgent,
 } from '../src/whatsapp-connection-settings.js'
 
 test('WhatsApp WebSocket timeout defaults to 60 seconds', () => {

@@ -130,6 +130,48 @@ async function details(width,height,theme){
     await step('recovery',async()=>{await page.goto(base+'studio/recover.html');await capture(page,'recovery')})
   } finally {await page.context().close()}
 }
+async function pairingRecovery() {
+  const page=await createPage(390,844)
+  let scenario='poll-interruption',challengeReady=false,pollFailures=0
+  // These fixtures model a completed server-side pairing request with an interrupted browser response.
+  await page.route('**/api/accounts/**',async route=>{
+    const request=route.request(),method=request.method()
+    const path=new URL(request.url()).pathname
+    if(scenario==='poll-interruption'||scenario==='lost-code-response'){
+      if(method==='POST'&&path.endsWith('/pair-code')){
+        challengeReady=true
+        if(scenario==='lost-code-response')return route.fulfill({status:502,json:{ok:false,error:'Fixture lost the code response'}})
+        return route.fulfill({json:{ok:true,pairingMode:'code',pairingCode:'TESTONLY',pairingExpiresAt:Date.now()+60000}})
+      }
+      if(method==='GET'&&path.endsWith('/qr')){
+        if(!challengeReady)return route.fulfill({json:{ok:true,state:'not-paired',pairingInProgress:false,pairingMode:'',pairingCode:'',qr:''}})
+        if(scenario==='poll-interruption'&&pollFailures++===0)return route.fulfill({status:503,json:{ok:false,error:'Temporary fixture poll interruption'}})
+        return route.fulfill({json:{ok:true,state:'not-paired',pairingInProgress:true,pairingMode:'code',pairingCode:'TESTONLY',qr:'',pairingExpiresAt:Date.now()+60000}})
+      }
+    }
+    return route.fulfill({json:{ok:true,state:'not-paired',pairingInProgress:false,pairingMode:'',pairingCode:'',qr:''}})
+  })
+  try{
+    await run('pairing code survives temporary polling outage',async()=>{
+      scenario='poll-interruption';challengeReady=false;pollFailures=0
+      await page.goto(base);await page.locator('#panel').waitFor()
+      await page.locator('#pair').click()
+      await page.waitForFunction(()=>document.getElementById('code').textContent==='TESTONLY')
+      await page.getByText(/Connection to Aharane was interrupted/).waitFor()
+      if(await page.locator('#code').textContent()!=='TESTONLY')throw Error('The displayed pairing code was erased by a transient status failure')
+      await capture(page,'pair-recovery-poll-interruption')
+    })
+    await run('pairing code is recovered when the POST response is lost',async()=>{
+      scenario='lost-code-response';challengeReady=false;pollFailures=0
+      await page.goto(base);await page.locator('#panel').waitFor()
+      await page.locator('#pair').click()
+      await page.waitForFunction(()=>document.getElementById('code').textContent==='TESTONLY')
+      await page.getByText('Enter this code in WhatsApp.').waitFor()
+      await capture(page,'pair-recovery-lost-post-response')
+    })
+  }finally{await page.context().close()}
+}
+
 async function pairing() {
   const page=await createPage(390,844)
   let scenario='ready',selected='private'
@@ -170,6 +212,7 @@ try{
     await details(390,844,'light');await details(1440,900,'dark')
   }
   if(enabled('pairing'))await pairing()
+  if(enabled('pairing'))await pairingRecovery()
 }finally{
   server.kill('SIGTERM');await stopped;await browser.close()
   await writeFile(join(output,'capture-'+([...modes].join('-')||'all')+'.json'),JSON.stringify({inventory,failures},null,2))

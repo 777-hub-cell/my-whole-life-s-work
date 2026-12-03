@@ -908,8 +908,8 @@ test('recentMessageKeys returns bounded unique message identities in history ord
       })
     }
     assert.deepEqual(await store.recentMessageKeys('public', 2), [
-      { jid, id: 'three' },
       { jid, id: 'two' },
+      { jid, id: 'three' },
     ])
   } finally {
     await rm(dir, { recursive: true, force: true })

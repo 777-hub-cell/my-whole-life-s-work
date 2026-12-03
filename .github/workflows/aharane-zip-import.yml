@@ -1,0 +1,180 @@
+name: Aharane ZIP Import
+
+on:
+  push:
+    branches:
+      - aharane-zip-staging
+    paths:
+      - 'incoming/aharane/*.zip'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: aharane-zip-import-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  unpack:
+    name: Unpack Aharane ZIP into staging
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Check out staging branch
+        uses: actions/checkout@v5
+        with:
+          ref: ${{ github.ref }}
+          fetch-depth: 0
+
+      - name: Find the uploaded ZIP
+        id: archive
+        env:
+          EVENT_PATH: ${{ github.event_path }}
+        run: |
+          python3 - <<'PY' >> "$GITHUB_OUTPUT"
+          import json
+          import os
+
+          with open(os.environ["EVENT_PATH"], encoding="utf-8") as f:
+              event = json.load(f)
+
+          changed = set()
+          for commit in event.get("commits", []):
+              changed.update(commit.get("added", []))
+              changed.update(commit.get("modified", []))
+
+          archives = sorted(
+              path for path in changed
+              if path.startswith("incoming/aharane/")
+              and path.count("/") == 2
+              and path.lower().endswith(".zip")
+          )
+
+          if len(archives) != 1:
+              raise SystemExit(
+                  "Upload exactly one ZIP directly inside incoming/aharane/ "
+                  f"per commit. Found: {archives}"
+              )
+
+          print(f"path={archives[0]}")
+          PY
+
+      - name: Safely extract ZIP
+        env:
+          ZIP_PATH: ${{ steps.archive.outputs.path }}
+        run: |
+          python3 - <<'PY'
+          import os
+          import shutil
+          import stat
+          import zipfile
+          from pathlib import Path, PurePosixPath
+
+          archive = Path(os.environ["ZIP_PATH"])
+          destination = Path("aharane-import")
+          max_entries = 25000
+          max_uncompressed = 500 * 1024 * 1024
+
+          if not archive.is_file():
+              raise SystemExit(f"Uploaded archive was not found: {archive}")
+
+          with zipfile.ZipFile(archive) as zf:
+              infos = zf.infolist()
+              if not infos:
+                  raise SystemExit("The uploaded ZIP is empty.")
+              if len(infos) > max_entries:
+                  raise SystemExit(f"ZIP exceeds the {max_entries}-entry limit.")
+
+              checked = []
+              seen = set()
+              total_uncompressed = 0
+
+              for info in infos:
+                  name = info.filename
+                  if not name or chr(92) in name or "\x00" in name or name.startswith("/") :
+                      raise SystemExit(f"Unsafe ZIP path: {name!r}")
+
+                  path = PurePosixPath(name)
+                  if not path.parts or any(part in ("", ".", "..") for part in path.parts):
+                      raise SystemExit(f"Unsafe ZIP path: {name!r}")
+                  if path.parts and path.parts[0].endswith(":"):
+                      raise SystemExit(f"Windows absolute path is not allowed: {name!r}")
+                  if ".git" in path.parts:
+                      raise SystemExit(f"Git metadata is not allowed inside the ZIP: {name!r}")
+
+                  normalized = path.as_posix().rstrip("/")
+                  if normalized in seen:
+                      raise SystemExit(f"Duplicate ZIP entry: {name!r}")
+                  seen.add(normalized)
+
+                  mode = (info.external_attr >> 16) & 0xFFFF
+                  if stat.S_ISLNK(mode):
+                      raise SystemExit(f"Symbolic links are not allowed: {name!r}")
+                  if mode and not (stat.S_ISREG(mode) or stat.S_ISDIR(mode)):
+                      raise SystemExit(f"Special filesystem entry is not allowed: {name!r}")
+                  if info.flag_bits & 0x1:
+                      raise SystemExit(f"Encrypted ZIP entry is not supported: {name!r}")
+
+                  is_dir = info.is_dir() or bool(mode and stat.S_ISDIR(mode))
+                  if not is_dir:
+                      total_uncompressed += info.file_size
+                  if total_uncompressed > max_uncompressed:
+                      raise SystemExit("ZIP expands beyond the 500 MiB safety limit.")
+
+                  checked.append((info, path, mode, is_dir))
+
+              if destination.exists():
+                  if destination.is_dir() and not destination.is_symlink():
+                      shutil.rmtree(destination)
+                  else:
+                      destination.unlink()
+              destination.mkdir(parents=True)
+
+              root = destination.resolve()
+              files_written = 0
+
+              for info, path, mode, is_dir in checked:
+                  output = destination.joinpath(*path.parts)
+                  parent = output.parent.resolve()
+                  if not parent.is_relative_to(root):
+                      raise SystemExit(f"ZIP entry escapes staging directory: {info.filename!r}")
+
+                  if is_dir:
+                      output.mkdir(parents=True, exist_ok=True)
+                      continue
+
+                  output.parent.mkdir(parents=True, exist_ok=True)
+                  if output.exists():
+                      raise SystemExit(f"ZIP entry collides with an existing path: {info.filename!r}")
+
+                  with zf.open(info, "r") as source, output.open("xb") as target:
+                      shutil.copyfileobj(source, target, length=1024 * 1024)
+
+                  if mode and stat.S_ISREG(mode):
+                      output.chmod(mode & 0o777)
+
+                  files_written += 1
+
+          print(f"Extracted {files_written} files into {destination}/")
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as summary:
+              summary.write(
+                  "## Aharane ZIP imported\n\n"
+                  f"- Archive: `{archive}`\n"
+                  "- Extracted folder: `aharane-import/`\n"
+                  f"- Files extracted: {files_written}\n"
+                  f"- Expanded size: {total_uncompressed:,} bytes\n"
+                  "- Original ZIP: retained unchanged in `incoming/aharane/`\n"
+              )
+          PY
+
+      - name: Commit extracted files to staging branch
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A -- aharane-import
+          if git diff --cached --quiet; then
+            echo "ZIP extracted successfully; staging contents are unchanged."
+            exit 0
+          fi
+          git commit -m "Import Aharane ZIP into staging"
+          git push origin "HEAD:${GITHUB_REF_NAME}"

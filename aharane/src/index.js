@@ -129,11 +129,19 @@ await Promise.all([chatStore.init(), messageDedupeStore.init(), activityStore.in
 // messages as fresh commands. This migration runs once and is never on the
 // live message-processing path.
 if (await messageDedupeStore.needsHistorySeed()) {
-  for (const account of ['private', 'public']) {
-    const identities = await chatStore.recentMessageKeys(account, 50_000)
-    await messageDedupeStore.seed(account, identities)
+  try {
+    for (const account of ['private', 'public']) {
+      const identities = await chatStore.recentMessageKeys(account, 50_000)
+      await messageDedupeStore.seed(account, identities)
+    }
+    if (!await messageDedupeStore.completeHistorySeed()) {
+      logger.warn({ event: 'automation.dedupe.history-seed-incomplete' })
+    }
+  } catch (error) {
+    // Existing chat history is an optional migration source. A read failure
+    // must never prevent the independent WhatsApp command runtime from starting.
+    logger.warn({ event: 'automation.dedupe.history-seed-unavailable', error: String(error?.message || error) })
   }
-  await messageDedupeStore.completeHistorySeed()
 }
 for (const engine of await engineStore.list()) registerEngineNode(engine)
 
@@ -1617,11 +1625,21 @@ accountRuntime = createAccountRuntime({
   onHistoryMessages: async ({sessionId,socket,messages,receivedAt}) => {
     // Library history is persistence-only: it never enters command dispatch.
     const safe=messages.filter(message=>isPrivateVisibleChatJid(message?.key?.remoteJid)&&!findPollUpdate(message))
-    await chatStore.recordHistoryMessages({sessionId,messages:safe,receivedAt})
+    // Register historical IDs first, so a later live notify cannot execute an
+    // already-imported message even if chat-history persistence is unavailable.
     await messageDedupeStore.rememberHistory(sessionId, safe.map(message => ({
       jid: message.key.remoteJid,
       id: message.key.id,
-    })))
+    }))).catch(error => logger.warn({
+      event: 'automation.dedupe.history-registration-failed',
+      account: sessionId,
+      error: String(error?.message || error),
+    }))
+    await chatStore.recordHistoryMessages({sessionId,messages:safe,receivedAt}).catch(error => logger.warn({
+      event: 'chat-history.import-failed',
+      account: sessionId,
+      error: String(error?.message || error),
+    }))
     for(const jid of new Set(safe.map(message=>message.key.remoteJid)))refreshGroupSubject(sessionId,socket,jid)
   },
   onMessages: ({ sessionId, socket: currentSocket, event }) =>

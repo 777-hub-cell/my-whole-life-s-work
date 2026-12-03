@@ -1204,6 +1204,20 @@ export function createChatStore({ dataDir, logger = console, onChange = () => {}
     return { jid, unreadCount: rows.filter(row => row.jid === jid && !row.fromMe && row.timestamp > markers[jid]).length }
   }
 
+  async function recentMessageKeys(id, limit = 50_000) {
+    const account = accountId(id)
+    const maximum = Math.max(1, Math.min(50_000, Number(limit) || 50_000))
+    const rows = await readRows(account)
+    const latest = new Map()
+    for (const row of rows) {
+      if (!row.jid || !row.id) continue
+      const key = JSON.stringify([row.jid, row.id])
+      latest.delete(key)
+      latest.set(key, { jid: row.jid, id: row.id })
+    }
+    return [...latest.values()].slice(-maximum)
+  }
+
   async function hasConversation(id, jidValue) {
     const account = accountId(id), jid = safeJid(jidValue)
     if (!jid) return false
@@ -1413,5 +1427,5 @@ export function createChatStore({ dataDir, logger = console, onChange = () => {}
     return { bytes: total, files: count }
   }
 
-  return { resources, init, recordHistoryMessages, analytics, setCommandOutcome, updateGroupMetadata, recordMessage, recordOutgoingMedia, listChats, resolveNames, recordContacts, getMessages, searchMessages, getMessage, downloadMessageMedia, applyReaction, applyPollVote, updateMessageStatus, markMessageDeletedRemotely, markMessageDeletedByOther, markConversationIncomingMessagesDeletedRemotely, listRemoteDeletedMessages, setStarred, listStarredMessages, getMediaGallery, exportConversation, markUnread, deleteMessage, deleteConversationMessages, listDeletedMessageIds, beginIdempotentSend, beginIdempotentMediaSend, completeIdempotentSend, getIdempotentSend, hasConversation, getMedia, getViewOnceInfo, consumeViewOnceMedia, markRead, mediaUsage, metrics }
+  return { resources, init, recordHistoryMessages, analytics, setCommandOutcome, updateGroupMetadata, recordMessage, recordOutgoingMedia, listChats, resolveNames, recordContacts, getMessages, searchMessages, getMessage, downloadMessageMedia, applyReaction, applyPollVote, updateMessageStatus, markMessageDeletedRemotely, markMessageDeletedByOther, markConversationIncomingMessagesDeletedRemotely, listRemoteDeletedMessages, setStarred, listStarredMessages, getMediaGallery, exportConversation, markUnread, deleteMessage, deleteConversationMessages, listDeletedMessageIds, beginIdempotentSend, beginIdempotentMediaSend, completeIdempotentSend, getIdempotentSend, hasConversation, recentMessageKeys, getMedia, getViewOnceInfo, consumeViewOnceMedia, markRead, mediaUsage, metrics }
 }

@@ -64,17 +64,25 @@ export function createMessageDedupeStore({
             if (error?.code === 'ENOENT') return ''
             throw error
           })
+          const rows = []
+          let order = 0
           for (const line of content.split('\n')) {
             if (!line) continue
             try {
               const row = JSON.parse(line)
               if (typeof row?.key !== 'string' || !Number.isFinite(Number(row.at))) continue
-              seen[account].delete(row.key)
-              seen[account].set(row.key, Number(row.at))
+              rows.push({ key: row.key, at: Number(row.at), order: order++ })
               journalLines[account]++
             } catch {
               logger.warn?.({ event: 'automation-dedupe.invalid-row', account })
             }
+          }
+          // History-sync rows are appended later but carry at=0, keeping them
+          // older than live command claims when the journal is rebuilt.
+          rows.sort((left, right) => left.at - right.at || left.order - right.order)
+          for (const row of rows) {
+            seen[account].delete(row.key)
+            seen[account].set(row.key, row.at)
           }
           while (seen[account].size > maxEntries) {
             seen[account].delete(seen[account].keys().next().value)
@@ -153,6 +161,50 @@ export function createMessageDedupeStore({
     }
   }
 
+  async function rememberHistory(accountValue, identities) {
+    const account = accountId(accountValue)
+    await init()
+    return enqueue(account, async () => {
+      const fresh = new Map()
+      for (const identity of Array.isArray(identities) ? identities : []) {
+        const jid = String(identity?.jid || '')
+        const messageId = String(identity?.id || '')
+        if (!validMessageIdentity(jid, messageId)) continue
+        const key = JSON.stringify([jid, messageId])
+        if (seen[account].has(key) || fresh.has(key)) continue
+        fresh.set(key, { key, at: 0 })
+      }
+      if (!fresh.size) return 0
+
+      const existing = new Map(seen[account])
+      seen[account].clear()
+      for (const [key, row] of fresh) seen[account].set(key, row.at)
+      for (const [key, at] of existing) {
+        seen[account].delete(key)
+        seen[account].set(key, at)
+      }
+      while (seen[account].size > maxEntries) seen[account].delete(seen[account].keys().next().value)
+
+      if (!storageAvailable[account]) {
+        historySeeded = false
+        await unlink(migrationFile).catch(() => {})
+        return fresh.size
+      }
+      try {
+        const lines = [...fresh.values()].map(row => JSON.stringify(row)).join('\n') + '\n'
+        await appendFile(files[account], lines, { encoding: 'utf8', mode: 0o600 })
+        journalLines[account] += fresh.size
+        if (journalLines[account] > maxEntries * 2) await compact(account)
+      } catch (error) {
+        storageAvailable[account] = false
+        historySeeded = false
+        await unlink(migrationFile).catch(() => {})
+        logger.warn?.({ event: 'automation-dedupe.history-write-failed', account, error: String(error?.message || error) })
+      }
+      return fresh.size
+    })
+  }
+
   async function claim(accountValue, jidValue, messageIdValue) {
     const account = accountId(accountValue)
     const jid = String(jidValue || '')
@@ -182,5 +234,5 @@ export function createMessageDedupeStore({
     })
   }
 
-  return { init, claim, needsHistorySeed, seed, completeHistorySeed }
+  return { init, claim, needsHistorySeed, seed, rememberHistory, completeHistorySeed }
 }

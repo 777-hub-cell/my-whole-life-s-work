@@ -77,8 +77,10 @@ const host = 'web.whatsapp.com'
 const emit = (stage, fields) => console.log(JSON.stringify({ stage, ...fields }))
 const errorFields = error => ({
   code: String(error?.code || ''),
+  errno: String(error?.errno ?? ''),
   syscall: String(error?.syscall || ''),
-  message: String(error?.message || 'Unknown network error').slice(0, 180),
+  reason: String(error?.reason || ''),
+  message: String(error?.message || 'Unknown network error').slice(0, 240),
 })
 
 let addresses = []
@@ -118,11 +120,25 @@ for (const family of [...new Set(addresses.map(({ family }) => family))]) {
   emit('tcp', await tcpProbe(family))
 }
 
+let ipv4Address = null
+try {
+  ipv4Address = await dns.lookup(host, { family: 4, verbatim: true })
+  emit('dns-ipv4-pinned', { ok: true, family: ipv4Address.family })
+} catch (error) {
+  emit('dns-ipv4-pinned', { ok: false, error: errorFields(error) })
+}
+
 await new Promise(resolve => {
   const started = Date.now()
+  if (!ipv4Address) {
+    emit('tls-ipv4-pinned', { ok: false, skipped: true, reason: 'No IPv4 address was resolved' })
+    resolve()
+    return
+  }
   const socket = tls.connect({
-    host,
+    host: ipv4Address.address,
     port: 443,
+    family: 4,
     servername: host,
     rejectUnauthorized: true,
     timeout: 10000,
@@ -133,7 +149,7 @@ await new Promise(resolve => {
     finished = true
     clearTimeout(timer)
     socket.destroy()
-    emit('tls', { elapsedMs: Date.now() - started, ...result })
+    emit('tls-ipv4-pinned', { elapsedMs: Date.now() - started, ...result })
     resolve()
   }
   const timer = setTimeout(() => finish({
@@ -147,6 +163,15 @@ await new Promise(resolve => {
   }))
   socket.once('error', error => finish({ ok: false, error: errorFields(error) }))
 })
+
+const ipv4Lookup = (_hostname, options, callback) => {
+  if (typeof options === 'function') {
+    callback = options
+    options = {}
+  }
+  if (options?.all) return callback(null, [{ address: ipv4Address.address, family: 4 }])
+  return callback(null, ipv4Address.address, 4)
+}
 
 await new Promise(resolve => {
   const started = Date.now()
@@ -163,20 +188,27 @@ await new Promise(resolve => {
   const timer = setTimeout(() => finish({
     ok: false,
     result: 'timeout',
-    error: { code: 'PROBE_TIMEOUT', message: 'WebSocket upgrade exceeded 15 seconds' },
+    error: { code: 'PROBE_TIMEOUT', message: 'IPv4 WebSocket upgrade exceeded 15 seconds' },
   }), 15000)
+  if (!ipv4Address) {
+    finish({ ok: false, skipped: true, reason: 'No IPv4 address was resolved' })
+    return
+  }
   try {
     socket = new WebSocket(`wss://${host}/ws/chat`, {
       origin: 'https://web.whatsapp.com',
+      family: 4,
+      lookup: ipv4Lookup,
       handshakeTimeout: 15000,
     })
     socket.once('open', () => finish({ ok: true, result: 'HTTP 101 WebSocket upgrade accepted' }))
     socket.once('unexpected-response', (_request, response) => finish({
       ok: false,
-      result: 'HTTP response received',
+      result: 'HTTP response received after IPv4 TLS succeeded',
       statusCode: Number(response.statusCode || 0),
+      server: String(response.headers?.server || '').slice(0, 100),
     }))
-    socket.once('error', error => finish({ ok: false, result: 'socket error', error: errorFields(error) }))
+    socket.once('error', error => finish({ ok: false, result: 'IPv4 socket error', error: errorFields(error) }))
   } catch (error) {
     finish({ ok: false, result: 'probe setup error', error: errorFields(error) })
   }

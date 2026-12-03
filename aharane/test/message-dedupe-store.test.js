@@ -68,3 +68,28 @@ test('one-time chat-history seed prevents replay after restart', async () => {
     await rm(dir, { recursive: true, force: true })
   }
 })
+
+
+test('history-sync batches are deduped across restarts without displacing newer live claims', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'aharane-message-dedupe-history-'))
+  try {
+    const jid = '2348012345678@s.whatsapp.net'
+    const store = createMessageDedupeStore({ dataDir: dir })
+    await store.init()
+    assert.equal(await store.claim('public', jid, 'live-command'), true)
+    assert.equal(await store.rememberHistory('public', [
+      { jid, id: 'history-message' },
+      { jid, id: 'history-message' },
+    ]), 1)
+    assert.equal(await store.claim('public', jid, 'history-message'), false)
+    assert.equal(await store.completeHistorySeed(), true)
+
+    const afterRestart = createMessageDedupeStore({ dataDir: dir })
+    await afterRestart.init()
+    assert.equal(await afterRestart.claim('public', jid, 'history-message'), false)
+    assert.equal(await afterRestart.claim('public', jid, 'live-command'), false)
+    assert.equal(await afterRestart.claim('public', jid, 'new-command'), true)
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})

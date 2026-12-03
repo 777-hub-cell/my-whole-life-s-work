@@ -138,7 +138,7 @@ export function createMessageDedupeStore({
       }
       const temporary = migrationFile + '.' + randomUUID() + '.tmp'
       try {
-        await writeFile(temporary, '1\\n', { encoding: 'utf8', mode: 0o600, flag: 'wx' })
+        await writeFile(temporary, '1\n', { encoding: 'utf8', mode: 0o600, flag: 'wx' })
         await rename(temporary, migrationFile)
         await chmod(migrationFile, 0o600)
       } finally {

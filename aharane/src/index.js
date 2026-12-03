@@ -2187,7 +2187,7 @@ app.post('/api/accounts/:accountId/pair-code', requireAdmin, async (req, res) =>
       })
     }
     const pairingCode = await accountRuntime.requestPairingCode(accountId, phoneNumber)
-    res.json({ ok: true, accountId, pairingCode, phoneNumber, pairingExpiresAt: accountRuntime.snapshot().accounts[accountId].pairingExpiresAt })
+    res.json({ ok: true, accountId, pairingMode: 'code', pairingCode, phoneNumber, pairingExpiresAt: accountRuntime.snapshot().accounts[accountId].pairingExpiresAt })
   } catch (error) {
     res.status(error?.status || 503).json({ ok: false, error: String(error?.message || 'Pairing code could not be generated. Check the server connection and retry shortly.') })
   }
@@ -2197,10 +2197,13 @@ app.get('/api/accounts/:accountId/qr', requireAdmin, async (req, res) => {
     const accountId = String(req.params.accountId || '').toLowerCase()
     if (!['private', 'public'].includes(accountId)) return res.status(404).json({ ok: false, error: 'Unknown WhatsApp account.' })
     const session = accountRuntime.snapshot().accounts[accountId]
+    const challenge = accountRuntime.pairingChallenge(accountId)
     res.json({
       ok: true,
       accountId,
-      qr: accountRuntime.pairingQr(accountId),
+      qr: challenge.qr,
+      pairingCode: challenge.pairingCode,
+      pairingMode: challenge.mode || session.pairingMode || '',
       state: session.state,
       pairingInProgress: session.pairingInProgress,
       pairingSucceeded: session.pairingSucceeded,
@@ -2216,7 +2219,8 @@ app.post('/api/accounts/:accountId/qr', requireAdmin, async (req, res) => {
     const accountId = String(req.params.accountId || '').toLowerCase()
     if (!['private', 'public'].includes(accountId)) return res.status(404).json({ ok: false, error: 'Unknown WhatsApp account.' })
     const result = await accountRuntime.startPairing(accountId)
-    res.json({ ok: true, accountId, qr: accountRuntime.pairingQr(accountId), state: result.state, pairingExpiresAt: result.pairingExpiresAt, pairingInProgress: result.pairingInProgress })
+    const challenge = accountRuntime.pairingChallenge(accountId)
+    res.json({ ok: true, accountId, qr: challenge.qr, pairingMode: challenge.mode, state: result.state, pairingExpiresAt: result.pairingExpiresAt, pairingInProgress: result.pairingInProgress })
   } catch (error) {
     res.status(error?.status || 503).json({ ok: false, error: String(error?.message || 'Could not request the WhatsApp pairing QR.') })
   }

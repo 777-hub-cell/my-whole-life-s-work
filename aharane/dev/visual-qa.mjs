@@ -130,15 +130,72 @@ async function details(width,height,theme){
     await step('recovery',async()=>{await page.goto(base+'studio/recover.html');await capture(page,'recovery')})
   } finally {await page.context().close()}
 }
+async function pairingRecovery() {
+  const page=await createPage(390,844)
+  let scenario='poll-interruption',challengeReady=false,pollFailures=0
+  // These fixtures model a completed server-side pairing request with an interrupted browser response.
+  await page.route('**/api/accounts/**',async route=>{
+    const request=route.request(),method=request.method()
+    const path=new URL(request.url()).pathname
+    if(scenario==='poll-interruption'||scenario==='lost-code-response'||scenario==='lost-qr-response'){
+      if(method==='POST'&&path.endsWith('/pair-code')){
+        challengeReady=true
+        if(scenario==='lost-code-response')return route.fulfill({status:502,json:{ok:false,error:'Fixture lost the code response'}})
+        return route.fulfill({json:{ok:true,pairingMode:'code',pairingCode:'TESTONLY',pairingExpiresAt:Date.now()+60000}})
+      }
+      if(method==='POST'&&path.endsWith('/qr')&&scenario==='lost-qr-response'){
+        challengeReady=true
+        return route.fulfill({status:502,json:{ok:false,error:'Fixture lost the QR response'}})
+      }
+      if(method==='GET'&&path.endsWith('/qr')){
+        if(!challengeReady)return route.fulfill({json:{ok:true,state:'not-paired',pairingInProgress:false,pairingMode:'',pairingCode:'',qr:''}})
+        if(scenario==='poll-interruption'&&pollFailures++===0)return route.fulfill({status:503,json:{ok:false,error:'Temporary fixture poll interruption'}})
+        if(scenario==='lost-qr-response')return route.fulfill({json:{ok:true,state:'not-paired',pairingInProgress:true,pairingMode:'qr',pairingCode:'',qr:'SYNTHETIC QA ONLY',pairingExpiresAt:Date.now()+60000}})
+        return route.fulfill({json:{ok:true,state:'not-paired',pairingInProgress:true,pairingMode:'code',pairingCode:'TESTONLY',qr:'',pairingExpiresAt:Date.now()+60000}})
+      }
+    }
+    return route.fulfill({json:{ok:true,state:'not-paired',pairingInProgress:false,pairingMode:'',pairingCode:'',qr:''}})
+  })
+  try{
+    await run('pairing code survives temporary polling outage',async()=>{
+      scenario='poll-interruption';challengeReady=false;pollFailures=0
+      await page.goto(base);await page.locator('#panel').waitFor()
+      await page.locator('#pair').click()
+      await page.waitForFunction(()=>document.getElementById('code').textContent==='TESTONLY')
+      await page.getByText(/Connection to Aharane was interrupted/).waitFor()
+      if(await page.locator('#code').textContent()!=='TESTONLY')throw Error('The displayed pairing code was erased by a transient status failure')
+      await capture(page,'pair-recovery-poll-interruption')
+    })
+    await run('pairing code is recovered when the POST response is lost',async()=>{
+      scenario='lost-code-response';challengeReady=false;pollFailures=0
+      await page.goto(base);await page.locator('#panel').waitFor()
+      await page.locator('#pair').click()
+      await page.waitForFunction(()=>document.getElementById('code').textContent==='TESTONLY')
+      await page.getByText('Enter this code in WhatsApp.').waitFor()
+      await capture(page,'pair-recovery-lost-post-response')
+    })
+    await run('QR is recovered when the POST response is lost',async()=>{
+      scenario='lost-qr-response';challengeReady=false;pollFailures=0
+      await page.goto(base);await page.locator('#panel').waitFor()
+      await page.locator('#qr-start').click()
+      await page.locator('#qr svg').waitFor()
+      await page.getByText('Scan this QR in WhatsApp.').waitFor()
+      await capture(page,'pair-recovery-lost-qr-response')
+    })
+  }finally{await page.context().close()}
+}
+
 async function pairing() {
   const page=await createPage(390,844)
-  let scenario='ready',selected='private'
+  let scenario='ready',selected='private',errorAttempted=false
   // Stub all pairing transport routes before any click. These values cannot link a device.
   await page.route('**/api/status', r=>r.fulfill({json:{accounts:Object.fromEntries(['private','public'].map(id=>[id,{state:id===selected&&scenario==='connected'?'connected':'not-paired',connected:id===selected&&scenario==='connected'}]))}}))
   await page.route('**/api/accounts/**',async route=>{
-    const path=new URL(route.request().url()).pathname
+    const request=route.request(),method=request.method()
+    const path=new URL(request.url()).pathname
     if (!path.includes('/'+selected+'/')) return route.fulfill({status:409,json:{error:'Account changed'}})
-    if(scenario==='error') return route.fulfill({status:503,json:{error:'Fixture transport unavailable. Try again.'}})
+    if(scenario==='error'&&method==='POST') { errorAttempted=true; return route.fulfill({status:503,json:{error:'Fixture transport unavailable. Try again.'}}) }
+    if(scenario==='error'&&method==='GET'&&errorAttempted) return route.fulfill({json:{ok:true,state:'not-paired',pairingInProgress:false,pairingError:'Fixture transport unavailable. Try again.'}})
     if(scenario==='expired')return route.fulfill({json:{state:'not-paired',pairingError:'Pairing expired. Request a new code.',qr:null,pairingCode:null,expiresAt:new Date(Date.now()-60000).toISOString()}})
     return route.fulfill({json:{state:scenario==='connected'?'connected':'pairing',qr:scenario==='qr'?'SYNTHETIC QA ONLY':null,pairingCode:scenario==='code'?'TESTONLY':null,expiresAt:new Date(Date.now()+60000).toISOString()}})
   })
@@ -146,7 +203,7 @@ async function pairing() {
     for(const id of ['private','public']){
       for(const mode of ['qr','code','expired','error','connected']){
         await run(id+' '+mode,async()=>{
-          selected=id;scenario=mode;await page.goto(base);await page.locator('#panel').waitFor();await page.locator('[data-account="'+id+'"]').click();await page.waitForFunction(id=>document.getElementById('account-name').textContent.toLowerCase().includes(id),id)
+          selected=id;scenario=mode;errorAttempted=false;await page.goto(base);await page.locator('#panel').waitFor();await page.locator('[data-account="'+id+'"]').click();await page.waitForFunction(id=>document.getElementById('account-name').textContent.toLowerCase().includes(id),id)
           if(mode==='connected')await page.getByText('Connected',{exact:true}).first().waitFor()
           else if(mode==='qr'){await page.locator('#qr-start').click();await page.locator('#qr svg').waitFor()}
           else if(mode==='code'){await page.locator('#pair').click();await page.waitForFunction(()=>document.getElementById('code').textContent.includes('TEST'))}
@@ -170,6 +227,7 @@ try{
     await details(390,844,'light');await details(1440,900,'dark')
   }
   if(enabled('pairing'))await pairing()
+  if(enabled('pairing'))await pairingRecovery()
 }finally{
   server.kill('SIGTERM');await stopped;await browser.close()
   await writeFile(join(output,'capture-'+([...modes].join('-')||'all')+'.json'),JSON.stringify({inventory,failures},null,2))

@@ -100,6 +100,8 @@ test('pairing code is requested only from the selected account candidate socket'
   sockets[2].ev.emit('connection.update', { qr: 'pair-device-ready' })
   const code = await pending
   assert.equal(code, 'private-5678')
+  assert.deepEqual(runtime.pairingChallenge('private'), { mode: 'code', qr: '', pairingCode: code })
+  assert.equal(runtime.snapshot().accounts.private.pairingMode, 'code')
   assert.equal(sockets[2].pairingCandidate, true)
   assert.equal(runtime.get('public').pairRequestActive, false)
   await runtime.shutdown()
@@ -247,6 +249,7 @@ test('pairing QR is exposed from the replacement candidate while an old session 
   const candidateSocket = runtime.get('private').pairingCandidate.socket
   candidateSocket.ev.emit('connection.update', { qr: 'private-real-qr-value' })
   assert.equal(runtime.pairingQr('private'), 'private-real-qr-value')
+  assert.deepEqual(runtime.pairingChallenge('private'), { mode: 'qr', qr: 'private-real-qr-value', pairingCode: '' })
   assert.equal(runtime.pairingQr('public'), '')
   assert.equal(runtime.get('private').socket, originalSocket)
   candidateSocket.ev.emit('connection.update', { connection: 'open' })
@@ -374,6 +377,31 @@ test('a failed replacement pairing leaves the existing connected session untouch
   assert.match(runtime.get('private').pairingError, /previous session was kept/i)
   assert.match(runtime.get('private').pairingError, /ECONNRESET/i)
   assert.equal(oldSocket.ended, false)
+  await runtime.shutdown()
+})
+
+test('pairing timeout is identified as a transport failure and preserves the previous session', async t => {
+  const { runtime } = await fixture(t, { registered: true })
+  await runtime.start('private')
+  const oldSocket = runtime.get('private').socket
+  oldSocket.ev.emit('connection.update', { connection: 'open' })
+
+  await runtime.startPairing('private')
+  const candidate = runtime.get('private').pairingCandidate
+  const timeout = Object.assign(new Error('WebSocket Error (Opening handshake has timed out)'), {
+    code: 'ETIMEDOUT',
+    output: { statusCode: 408 },
+  })
+  candidate.socket.ev.emit('connection.update', {
+    connection: 'close',
+    lastDisconnect: { error: timeout },
+  })
+  await waitFor(() => runtime.get('private').pairingCandidate === null)
+
+  assert.match(runtime.get('private').pairingError, /pairing transport timed out/i)
+  assert.match(runtime.get('private').pairingError, /not confirmation that the phone number or pairing code is invalid/i)
+  assert.equal(runtime.get('private').socket, oldSocket)
+  assert.equal(runtime.get('private').state, 'connected')
   await runtime.shutdown()
 })
 

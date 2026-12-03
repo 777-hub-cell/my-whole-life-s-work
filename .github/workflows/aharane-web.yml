@@ -10,6 +10,7 @@ on:
       - "aharane/src/**"
       - "aharane/test/**"
       - "aharane/package.json"
+      - "aharane/dev/visual-qa.mjs"
       - "aharane/scripts/capture_web_reference.mjs"
       - ".github/workflows/aharane-web.yml"
   push:
@@ -17,12 +18,14 @@ on:
       - mscc-azure
       - aharane/source-import-20261125
       - agent/aharane-web-first-20261128
+      - agent/aharane-pairing-fix-20261203
       - review/aharane-website-production-20261130
     paths:
       - "aharane/control-centre/**"
       - "aharane/src/**"
       - "aharane/test/**"
       - "aharane/package.json"
+      - "aharane/dev/visual-qa.mjs"
       - "aharane/scripts/capture_web_reference.mjs"
       - ".github/workflows/aharane-web.yml"
 

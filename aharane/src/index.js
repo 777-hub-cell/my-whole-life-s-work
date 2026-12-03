@@ -1341,7 +1341,9 @@ async function handleMessages(sessionId, currentSocket, event) {
     }
     if (!claimed) continue
 
-    const firstConversationPromise = chatPersistencePromise.then(info => info?.firstConversationMessage === true)
+    const firstConversationPromise = sessionId === 'public' &&
+      Boolean(studioSettings.public.welcomeMessage) &&
+      chatPersistencePromise.then(info => info?.firstConversationMessage === true)
     void chatPersistencePromise.then(info => {
       if (info) refreshGroupSubject(sessionId, currentSocket, jid)
     })
@@ -1616,6 +1618,10 @@ accountRuntime = createAccountRuntime({
     // Library history is persistence-only: it never enters command dispatch.
     const safe=messages.filter(message=>isPrivateVisibleChatJid(message?.key?.remoteJid)&&!findPollUpdate(message))
     await chatStore.recordHistoryMessages({sessionId,messages:safe,receivedAt})
+    await messageDedupeStore.rememberHistory(sessionId, safe.map(message => ({
+      jid: message.key.remoteJid,
+      id: message.key.id,
+    })))
     for(const jid of new Set(safe.map(message=>message.key.remoteJid)))refreshGroupSubject(sessionId,socket,jid)
   },
   onMessages: ({ sessionId, socket: currentSocket, event }) =>

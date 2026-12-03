@@ -889,3 +889,29 @@ test('hasConversation uses an index that follows appends, deletions and unknown 
     await rm(dir, { recursive: true, force: true })
   }
 })
+
+
+test('recentMessageKeys returns bounded unique message identities in history order', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'aharane-chat-history-keys-'))
+  try {
+    const store = createChatStore({ dataDir: dir })
+    await store.init()
+    const jid = '2348012345678@s.whatsapp.net'
+    for (const id of ['one', 'two', 'three', 'two']) {
+      await store.recordMessage({
+        sessionId: 'public',
+        message: {
+          key: { id, remoteJid: jid, fromMe: false },
+          messageTimestamp: 1760000000 + id.length,
+          message: { conversation: id },
+        },
+      })
+    }
+    assert.deepEqual(await store.recentMessageKeys('public', 2), [
+      { jid, id: 'three' },
+      { jid, id: 'two' },
+    ])
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})

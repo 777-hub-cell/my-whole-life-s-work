@@ -22,7 +22,7 @@ import {
 } from './policy.js'
 import { scheduledDestinationError } from './schedule-destination.js'
 import { createAccountRuntime } from './account-runtime.js'
-import { resolveWhatsAppConnectTimeoutMs } from './whatsapp-connection-settings.js'
+import { createWhatsAppHttpsAgent, resolveWhatsAppConnectTimeoutMs } from './whatsapp-connection-settings.js'
 import {
   WHATSAPP_LIBRARY,
   WHATSAPP_TRANSPORT_CONTRACT_VERSION,
@@ -71,6 +71,7 @@ const ADMIN_AUTH_FILE = join(DATA_DIR, 'admin-auth.json')
 const ADMIN_SETUP_CODE_FILE = join(DATA_DIR, 'admin-setup-code')
 const ADMIN_TOKEN = String(process.env.AHARANE_ADMIN_TOKEN || '')
 const WHATSAPP_CONNECT_TIMEOUT_MS = resolveWhatsAppConnectTimeoutMs(process.env.AHARANE_WHATSAPP_CONNECT_TIMEOUT_MS)
+const WHATSAPP_HTTPS_AGENT = createWhatsAppHttpsAgent()
 const LEGACY_PRIVATE_OWNER_NUMBER = String(process.env.AHARANE_PRIVATE_OWNER_NUMBER || '')
 const LEGACY_PUBLIC_OWNER_NUMBER = String(process.env.AHARANE_PUBLIC_OWNER_NUMBER || process.env.AHARANE_OWNER_NUMBER || '')
 const LEGACY_PUBLIC_BOT_NUMBER = String(process.env.AHARANE_PUBLIC_BOT_NUMBER || '')
@@ -1498,7 +1499,7 @@ async function handleLiveAutomation({ sessionId, currentSocket, message, message
 publicCommandRegistry = await loadCommandRegistry(new URL('../commands/', import.meta.url), { scope: 'public' })
 privateCommandRegistry = await loadCommandRegistry(new URL('../private-commands/', import.meta.url), { scope: 'private' })
 
-logger.info({ event: 'whatsapp.transport-configured', connectTimeoutMs: WHATSAPP_CONNECT_TIMEOUT_MS, readinessTimeoutMs: WHATSAPP_CONNECT_TIMEOUT_MS + 10_000 })
+logger.info({ event: 'whatsapp.transport-configured', connectTimeoutMs: WHATSAPP_CONNECT_TIMEOUT_MS, readinessTimeoutMs: WHATSAPP_CONNECT_TIMEOUT_MS + 10_000, addressFamily: 4 })
 accountRuntime = createAccountRuntime({
   authDirs: { public: AUTH_DIR, private: PRIVATE_AUTH_DIR },
   loadAuthState: useMultiFileAuthState,
@@ -1515,6 +1516,10 @@ accountRuntime = createAccountRuntime({
         auth,
         logger: logger.child({}, { level: 'silent' }),
         connectTimeoutMs: WHATSAPP_CONNECT_TIMEOUT_MS,
+        // Azure has IPv4 reachability to WhatsApp but no usable IPv6 route.
+        // Baileys passes this agent to its supported ws fallback, pinning the
+        // WebSocket handshake to IPv4 without changing global DNS behavior.
+        agent: WHATSAPP_HTTPS_AGENT,
         browser: Browsers.macOS('Chrome'),
         markOnlineOnConnect: false,
         syncFullHistory: false,

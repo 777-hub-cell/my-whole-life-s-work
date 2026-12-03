@@ -22,7 +22,7 @@ import {
 } from './policy.js'
 import { scheduledDestinationError } from './schedule-destination.js'
 import { createAccountRuntime } from './account-runtime.js'
-import { resolveWhatsAppConnectTimeoutMs } from './whatsapp-connection-settings.js'
+import { createWhatsAppHttpsAgent, resolveWhatsAppConnectTimeoutMs } from './whatsapp-connection-settings.js'
 import {
   WHATSAPP_LIBRARY,
   WHATSAPP_TRANSPORT_CONTRACT_VERSION,

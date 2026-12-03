@@ -9,6 +9,15 @@ import {
   createWhatsAppHttpsAgent,
 } from '../src/whatsapp-connection-settings.js'
 
+test('WhatsApp WebSocket HTTPS agent forces IPv4', () => {
+  const agent = createWhatsAppHttpsAgent()
+  try {
+    assert.equal(agent.options.family, 4)
+  } finally {
+    agent.destroy()
+  }
+})
+
 test('WhatsApp WebSocket timeout defaults to 60 seconds', () => {
   assert.equal(resolveWhatsAppConnectTimeoutMs(undefined), 60_000)
   assert.equal(resolveWhatsAppConnectTimeoutMs(''), DEFAULT_WHATSAPP_CONNECT_TIMEOUT_MS)

@@ -307,7 +307,8 @@ export function createAccountRuntime({
       reconnectAttempts: session.reconnectAttempts,
       lastConnectedAt: session.lastConnectedAt || null,
       credentialPersistence: session.credentialPersistence,
-      pairingExpiresAt: session.pairingCandidate?.expiresAt ?? null,
+      pairingExpiresAt: session.pairingCandidate?.expiresAt ?? session.replacementPending?.expiresAt ?? null,
+      pairingMode: session.pairingCandidate?.mode || session.replacementPending?.mode || '',
       ingestion: {
         queueLimit: ingestionQueueLimit,
         queued: session.ingest.pending.length,
@@ -331,6 +332,17 @@ export function createAccountRuntime({
   function pairingQr(id) {
     const session = get(id)
     return session.pairingCandidate?.qr || ''
+  }
+
+  function pairingChallenge(id) {
+    const session = get(id)
+    const candidate = session.pairingCandidate
+    const replacement = session.replacementPending
+    return {
+      mode: candidate?.mode || replacement?.mode || '',
+      qr: candidate?.qr || '',
+      pairingCode: candidate?.pairingCode || replacement?.pairingCode || '',
+    }
   }
 
   function snapshot() {
@@ -687,6 +699,10 @@ export function createAccountRuntime({
       details.statusIsFallback && 'Baileys fallback code 500 (no HTTP 500 response was confirmed)',
       !details.statusIsFallback && details.explicitResponseStatus === null && details.statusCode !== null && 'connection status ' + details.statusCode,
     ].filter(Boolean).join('; ')
+    if (details.code === 'ETIMEDOUT' || details.statusCode === 408) {
+      const reason = details.code === 'ETIMEDOUT' ? 'ETIMEDOUT / 408' : 'connection status 408'
+      return 'The WhatsApp pairing transport timed out (' + reason + ') before Aharane confirmed the new device link. This is a connection timeout, not confirmation that the phone number or pairing code is invalid. Your previous session was kept. Check outbound WebSocket connectivity from the Aharane server and retry.'
+    }
     return 'The replacement WhatsApp link did not complete (' + (diagnostic || 'The WebSocket closed without a diagnostic reason.') + '). Your previous session was kept. Try again after checking the connection details.'
   }
 
@@ -714,6 +730,10 @@ export function createAccountRuntime({
     logger.warn?.({
       event: 'whatsapp.replacement-pairing-failed',
       accountId: session.id,
+      mode: candidate.mode,
+      candidateAgeMs: Date.now() - candidate.startedAt,
+      qrAvailable: Boolean(candidate.qrAvailableAt),
+      pairingCodeIssued: Boolean(candidate.pairingCode),
       disconnect: disconnectDetails(error),
     })
     emit()
@@ -790,6 +810,9 @@ export function createAccountRuntime({
         previousRegistered,
         previousState,
         previousSocketActive,
+        mode: candidate.mode,
+        pairingCode: candidate.pairingCode,
+        expiresAt: candidate.expiresAt,
         timeoutTimer: null,
       }
       session.replacementPending = replacement
@@ -828,7 +851,7 @@ export function createAccountRuntime({
     }
   }
 
-  async function createPairingCandidateInternal(id) {
+  async function createPairingCandidateInternal(id, mode = 'qr') {
     const session = get(id)
     if (session.pairingCandidate && !session.pairingCandidate.closed) {
       const previousCandidate = session.pairingCandidate
@@ -864,7 +887,13 @@ export function createAccountRuntime({
       authDir: directory,
       auth,
       socket: null,
+      mode,
       qr: '',
+      pairingCode: '',
+      startedAt: Date.now(),
+      transportConnectingAt: null,
+      qrAvailableAt: null,
+      linkAcceptedAt: null,
       registered: false,
       pairingCodeIssued: false,
       readyPromise: null,
@@ -910,8 +939,15 @@ export function createAccountRuntime({
       })
       listen(socket, 'connection.update', update => {
         if (session.pairingCandidate !== candidate || candidate.closed) return
+        if (update?.connection === 'connecting') candidate.transportConnectingAt ??= Date.now()
         if (update?.qr) {
-          session.lifecycle.qrAvailableAt = Date.now()
+          candidate.qrAvailableAt ??= Date.now()
+          session.lifecycle.qrAvailableAt = candidate.qrAvailableAt
+          logger.info?.({
+            event: 'whatsapp.pairing-qr-available', accountId: id, mode: candidate.mode,
+            waitMs: candidate.qrAvailableAt - candidate.startedAt,
+            transportWaitMs: candidate.transportConnectingAt ? candidate.qrAvailableAt - candidate.transportConnectingAt : null,
+          })
           candidate.qr = String(update.qr)
           candidate.resolveReady?.()
           candidate.resolveReady = null
@@ -919,12 +955,14 @@ export function createAccountRuntime({
           emit()
         }
         if (update?.isNewLogin) {
+          candidate.linkAcceptedAt ??= Date.now()
           candidate.registered = true
           void saveCandidate(candidate).catch(error => {
             logger.warn?.({ event: 'auth.pairing-candidate-save-failed', accountId: id })
           })
         }
         if (update?.connection === 'open') {
+          candidate.linkAcceptedAt ??= Date.now()
           candidate.registered = true
           if (auth.state?.creds) auth.state.creds.registered = true
           candidate.qr = ''
@@ -940,6 +978,15 @@ export function createAccountRuntime({
         }
         if (update?.connection === 'close') {
           const error = update.lastDisconnect?.error || new Error('WhatsApp closed before the replacement account linked.')
+          logger.warn?.({
+            event: 'whatsapp.pairing-candidate-closed', accountId: id, mode: candidate.mode,
+            candidateAgeMs: Date.now() - candidate.startedAt,
+            transportWaitMs: candidate.transportConnectingAt ? candidate.transportConnectingAt - candidate.startedAt : null,
+            qrWaitMs: candidate.qrAvailableAt ? candidate.qrAvailableAt - candidate.startedAt : null,
+            linkAccepted: Boolean(candidate.linkAcceptedAt),
+            pairingCodeIssued: Boolean(candidate.pairingCode),
+            disconnect: disconnectDetails(error),
+          })
           candidate.qr = ''
           candidate.rejectReady?.(error)
           candidate.resolveReady = null
@@ -990,7 +1037,7 @@ export function createAccountRuntime({
     emit()
     let candidate = null
     try {
-      candidate = await serializeSessionOperation(id, () => createPairingCandidateInternal(id))
+      candidate = await serializeSessionOperation(id, () => createPairingCandidateInternal(id, 'code'))
       await waitUntilCandidateReady(candidate)
       if (session.pairingCandidate !== candidate || candidate.closed) {
         throw new Error('The replacement WhatsApp pairing attempt closed before a code was requested.')
@@ -1003,10 +1050,11 @@ export function createAccountRuntime({
         throw new Error('This WhatsApp pairing attempt has ended. Request a fresh code.')
       }
       session.lifecycle.codeAvailableAt = Date.now()
+      candidate.pairingCode = String(code).replace(/\s/g, '')
       candidate.pairingCodeIssued = true
       candidate.qr = ''
       emit()
-      return String(code).replace(/\s/g, '')
+      return candidate.pairingCode
     } catch (error) {
       if (candidate && session.pairingCandidate === candidate && !candidate.closed) {
         await discardCandidateInternal(session, candidate, error)
@@ -1077,7 +1125,7 @@ export function createAccountRuntime({
 
   async function startPairingInternal(id) {
     const session = get(id)
-    const candidate = await createPairingCandidateInternal(id)
+    const candidate = await createPairingCandidateInternal(id, 'qr')
     return {
       ...sessionSnapshot(session),
       qr: candidate.qr,
@@ -1202,6 +1250,7 @@ export function createAccountRuntime({
     get,
     snapshot,
     pairingQr,
+    pairingChallenge,
     start,
     waitUntilReady,
     startPairing,

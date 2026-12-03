@@ -40,6 +40,10 @@ jobs:
       - name: Install server dependencies
         working-directory: aharane
         run: npm install --no-audit --no-fund
+      - name: Install FFmpeg for voice-note tests
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends ffmpeg
       - name: Validate server source and run all tests
         working-directory: aharane
         run: npm run check

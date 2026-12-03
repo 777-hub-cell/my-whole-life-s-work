@@ -254,6 +254,17 @@ admin_token="$(sed -n 's/^AHARANE_ADMIN_TOKEN=//p' "$ENV_FILE" | tail -1 | tr -d
 chown root:"$SERVICE_USER" "$ENV_FILE"
 chmod 0640 "$ENV_FILE"
 
+# The release requires FFmpeg for genuine Ogg/Opus voice-note conversion.
+if ! command -v ffmpeg >/dev/null 2>&1; then
+  if ! command -v apt-get >/dev/null 2>&1; then
+    echo "FFmpeg is required for Aharane voice notes but apt-get is unavailable." >&2
+    exit 2
+  fi
+  export DEBIAN_FRONTEND=noninteractive
+  apt-get update -qq
+  apt-get install -y --no-install-recommends ffmpeg
+fi
+
 runuser -u "$SERVICE_USER" -- npm --prefix "$RELEASE" install --omit=dev --no-audit --no-fund
 printf '%s\n' "$SOURCE_SHA" > "$RELEASE/.deployed-source-ref"
 chown root:"$SERVICE_USER" "$RELEASE/.deployed-source-ref"

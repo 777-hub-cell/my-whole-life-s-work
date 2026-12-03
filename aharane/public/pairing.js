@@ -3,7 +3,7 @@
   const byId = id => document.getElementById(id);
   let account = 'private', token = '', signedIn = false, generation = 0;
   let owners = {}, busy = false, pollTimer, expiryTimer;
-  let mode = '', lastQr = '', pollSerial = 0;
+  let mode = '', lastQr = '', pollSerial = 0, pollFailures = 0;
   const labels = { connected:'Connected', connecting:'Connecting', reconnecting:'Reconnecting', pairing:'Linking', 'not-paired':'Not paired', 'needs-pairing':'Needs re-pairing', 'reconnect-exhausted':'Reconnect failed', 'rate-limited':'Rate limited', disconnected:'Disconnected', stopped:'Stopped' };
   function message(text, error = false) {
     const node = byId(signedIn ? 'message' : 'login-message');
@@ -29,7 +29,12 @@
       signal:AbortSignal.timeout(90000), ...options, headers:{ 'Content-Type':'application/json', ...(token ? { Authorization:'Bearer '+token } : {}) } });
     if (!response.headers.get('content-type')?.includes('application/json')) throw new Error('The installation is unavailable. Check the connection and retry.');
     const data = await response.json();
-    if (!response.ok || data.ok === false) throw new Error(data.error || 'Request failed (' + response.status + ').');
+    if (!response.ok || data.ok === false) {
+      const error = new Error(data.error || 'Request failed (' + response.status + ').');
+      error.status = response.status;
+      error.payload = data;
+      throw error;
+    }
     return data;
   }
   function setIdentity() {
@@ -46,6 +51,13 @@
   function status(data) {
     byId('account-state').textContent = data.connected ? 'Connected' : labels[data.state] || 'Status unavailable';
   }
+  function schedulePoll(current, seq) {
+    if (!signedIn || document.hidden || busy || current !== generation || seq !== pollSerial) return;
+    const delay = pollFailures
+      ? Math.min(12000, 2000 * (2 ** Math.min(pollFailures, 3)))
+      : 2000;
+    pollTimer = setTimeout(poll, delay);
+  }
   async function refresh() {
     const current = generation;
     const result = await api('status');
@@ -58,13 +70,29 @@
       if (!signedIn || document.hidden || busy) return;
       const data = await api('accounts/'+account+'/qr');
       if (current !== generation || seq !== pollSerial || busy) return;
+      pollFailures = 0;
       status(data);
+      if (data.pairingMode && data.pairingInProgress === true) {
+        mode = data.pairingMode;
+        byId('cancel').hidden = false;
+        expireAt(data.pairingExpiresAt);
+      }
       if (data.pairingError) { clearAttempt(); message(data.pairingError, true); return; }
       if (data.pairingInProgress !== true && (data.state === 'connected' || data.pairingSucceeded)) {
         clearAttempt(); message('This account is connected.'); return;
       }
       if (mode && data.pairingInProgress === false) { clearAttempt(); message('Pairing ended. Request a new code or QR.', true); return; }
       if (mode) expireAt(data.pairingExpiresAt);
+      if (mode === 'code') {
+        const recoveredCode = String(data.pairingCode || '');
+        if (recoveredCode && byId('code').textContent !== recoveredCode) {
+          byId('code').textContent = recoveredCode;
+          message('Enter this code in WhatsApp.');
+        } else if (!recoveredCode && !byId('code').textContent) {
+          message('Preparing your pairing code…');
+        }
+      }
+      if (!mode && data.pairingInProgress !== true && !data.pairingError) byId('cancel').hidden = true;
       if (mode === 'qr') {
         if (!data.qr) {
           if (lastQr) message('Waiting for an updated QR code.');
@@ -77,10 +105,15 @@
       }
     } catch (error) {
       if (current === generation && seq === pollSerial) {
-        clearAttempt(); byId('account-state').textContent = 'Status unavailable'; message(error.message, true);
+        pollFailures = Math.min(pollFailures + 1, 4);
+        byId('account-state').textContent = 'Reconnecting…';
+        const challenge = mode === 'qr' ? 'QR code' : 'pairing code';
+        message(mode
+          ? 'Connection to Aharane was interrupted. Keeping your ' + challenge + ' visible while status checks retry.'
+          : 'Connection to Aharane was interrupted. Checking again…');
       }
     } finally {
-      if (signedIn && current === generation && seq === pollSerial) pollTimer = setTimeout(poll, 2000);
+      schedulePoll(current, seq);
     }
   }
   async function enter() {
@@ -89,14 +122,17 @@
     if (current !== generation) return;
     owners = result.owners || {};
     await refresh(); if (current !== generation) return;
-    signedIn = true; byId('login-message').textContent = '';
+    signedIn = true; pollFailures = 0; byId('login-message').textContent = '';
     byId('panel').hidden = false; byId('login').hidden = true;
     setIdentity(); void poll();
   }
   async function action(path) {
     if (busy || !signedIn) return;
+    const canceling = path === 'cancel-pairing';
     const current = ++generation;
-    clearTimeout(pollTimer); clearChallenge(); busy = true;
+    clearTimeout(pollTimer);
+    if (!canceling) { clearChallenge(); mode = ''; }
+    busy = true;
     byId('pair').disabled = byId('qr-start').disabled = byId('cancel').disabled = true;
     message(path === 'cancel-pairing' ? 'Cancelling…' : 'Requesting a WhatsApp link…');
     try {
@@ -110,10 +146,18 @@
         byId('code').textContent = code; message('Enter this code in WhatsApp.');
       } else message('Waiting for the QR code…');
     } catch (error) {
-      if (current === generation) { clearAttempt(); message(error.message,true); }
+      if (current === generation) {
+        if (canceling) {
+          message(error.message, true);
+        } else if (!Number.isInteger(error.status) || error.status >= 500 || error.status === 409) {
+          message('The pairing response was interrupted. Checking whether the attempt is still active…', true);
+        } else {
+          clearAttempt(); message(error.message, true);
+        }
+      }
     } finally {
       busy = false; byId('pair').disabled = byId('qr-start').disabled = byId('cancel').disabled = false;
-      if (signedIn && current === generation) void poll();
+      if (signedIn && current === generation) { pollFailures = 0; void poll(); }
     }
   }
   byId('login-form').onsubmit = async event => {
@@ -127,7 +171,7 @@
   };
   document.querySelectorAll('[data-account]').forEach(button=>button.onclick=()=>{
     if(busy || account===button.dataset.account) return;
-    generation++; account=button.dataset.account; clearAttempt(); setIdentity(); message(''); void poll();
+    generation++; pollFailures = 0; account=button.dataset.account; clearAttempt(); setIdentity(); message(''); void poll();
   });
   byId('pair').onclick=()=>action('pair-code'); byId('qr-start').onclick=()=>action('qr');
   byId('cancel').onclick=()=>action('cancel-pairing');
@@ -137,8 +181,14 @@
     catch(error) { if(current===generation){message(error.message,true);void poll();}return; }
     signedIn=false;token='';owners={};account='private';byId('panel').hidden=true;byId('login').hidden=false;message('Signed out.');
   };
-  window.addEventListener('offline',()=>{generation++;clearAttempt();byId('account-state').textContent='Offline';message('Offline. Reconnect to request a new link.',true);});
-  window.addEventListener('online',()=>{ if(signedIn)void poll(); });
+  window.addEventListener('offline',()=>{
+    generation++; clearTimeout(pollTimer); pollFailures = 0;
+    byId('account-state').textContent = 'Offline';
+    message(mode
+      ? 'You are offline. Your current pairing code or QR remains visible until it expires. Reconnect to continue.'
+      : 'Offline. Reconnect to check WhatsApp connection status.', true);
+  });
+  window.addEventListener('online',()=>{ if(signedIn) { message('Connection restored. Checking pairing status…'); void poll(); } });
   document.addEventListener('visibilitychange',()=>{ if(!document.hidden&&signedIn)void poll(); });
   void enter().catch(()=>{});
 })();

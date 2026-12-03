@@ -6,6 +6,13 @@ on:
       - aharane-zip-staging
     paths:
       - 'incoming/aharane/*.zip'
+      - '.github/workflows/aharane-zip-import.yml'
+  workflow_dispatch:
+    inputs:
+      archive:
+        description: 'Optional ZIP filename directly inside incoming/aharane/'
+        required: false
+        type: string
 
 permissions:
   contents: write
@@ -29,34 +36,52 @@ jobs:
       - name: Find the uploaded ZIP
         id: archive
         env:
-          EVENT_PATH: ${{ github.event_path }}
+          EVENT_BEFORE: ${{ github.event.before }}
+          CURRENT_SHA: ${{ github.sha }}
+          ARCHIVE_INPUT: ${{ inputs.archive }}
         run: |
           python3 - <<'PY' >> "$GITHUB_OUTPUT"
-          import json
           import os
+          import subprocess
+          from pathlib import Path, PurePosixPath
 
-          with open(os.environ["EVENT_PATH"], encoding="utf-8") as f:
-              event = json.load(f)
+          upload_dir = Path("incoming/aharane")
+          requested = os.environ.get("ARCHIVE_INPUT", "").strip()
 
-          changed = set()
-          for commit in event.get("commits", []):
-              changed.update(commit.get("added", []))
-              changed.update(commit.get("modified", []))
+          if requested:
+              requested_path = PurePosixPath(requested)
+              if len(requested_path.parts) != 1 or requested_path.name != requested or not requested.lower().endswith(".zip"):
+                  raise SystemExit("The archive input must be a ZIP filename only.")
+              archives = [upload_dir / requested]
+          else:
+              before = os.environ.get("EVENT_BEFORE", "")
+              after = os.environ["CURRENT_SHA"]
+              if before and before != "0" * 40:
+                  changed = subprocess.check_output(
+                      ["git", "diff", "--name-only", "--diff-filter=AM", before, after],
+                      text=True,
+                  ).splitlines()
+                  archives = [
+                      Path(path) for path in changed
+                      if path.startswith("incoming/aharane/")
+                      and len(PurePosixPath(path).parts) == 3
+                      and path.lower().endswith(".zip")
+                  ]
+              else:
+                  archives = []
 
-          archives = sorted(
-              path for path in changed
-              if path.startswith("incoming/aharane/")
-              and path.count("/") == 2
-              and path.lower().endswith(".zip")
-          )
+              if not archives:
+                  archives = sorted(upload_dir.glob("*.zip"))
 
+          archives = [p for p in archives if p.is_file()]
           if len(archives) != 1:
-              raise SystemExit(
-                  "Upload exactly one ZIP directly inside incoming/aharane/ "
-                  f"per commit. Found: {archives}"
-              )
+              raise SystemExit("Expected exactly one ZIP to import. Candidates: " + repr([p.as_posix() for p in archives]))
 
-          print(f"path={archives[0]}")
+          archive = archives[0]
+          if archive.parent != upload_dir or not archive.name.lower().endswith(".zip"):
+              raise SystemExit("The ZIP must be directly inside incoming/aharane/.")
+
+          print(f"path={archive.as_posix()}")
           PY
 
       - name: Safely extract ZIP
@@ -110,12 +135,13 @@ jobs:
                   mode = (info.external_attr >> 16) & 0xFFFF
                   if stat.S_ISLNK(mode):
                       raise SystemExit(f"Symbolic links are not allowed: {name!r}")
-                  if mode and not (stat.S_ISREG(mode) or stat.S_ISDIR(mode)):
+                  kind = stat.S_IFMT(mode)
+                  if kind not in (0, stat.S_IFREG, stat.S_IFDIR):
                       raise SystemExit(f"Special filesystem entry is not allowed: {name!r}")
                   if info.flag_bits & 0x1:
                       raise SystemExit(f"Encrypted ZIP entry is not supported: {name!r}")
 
-                  is_dir = info.is_dir() or bool(mode and stat.S_ISDIR(mode))
+                  is_dir = info.is_dir() or kind == stat.S_IFDIR
                   if not is_dir:
                       total_uncompressed += info.file_size
                   if total_uncompressed > max_uncompressed:
@@ -150,7 +176,7 @@ jobs:
                   with zf.open(info, "r") as source, output.open("xb") as target:
                       shutil.copyfileobj(source, target, length=1024 * 1024)
 
-                  if mode and stat.S_ISREG(mode):
+                  if stat.S_IFMT(mode) == stat.S_IFREG:
                       output.chmod(mode & 0o777)
 
                   files_written += 1

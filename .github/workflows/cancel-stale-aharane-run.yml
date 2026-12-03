@@ -1,0 +1,68 @@
+name: Aharane stale deployment cleanup
+
+on:
+  pull_request:
+    branches: [mscc-azure]
+    paths:
+      - '.github/workflows/cancel-stale-aharane-run.yml'
+  push:
+    branches: [mscc-azure]
+    paths:
+      - '.github/workflows/cancel-stale-aharane-run.yml'
+
+permissions:
+  actions: write
+  contents: read
+
+jobs:
+  validate:
+    name: validate
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - name: Validate cleanup request
+        if: github.event_name == 'pull_request'
+        run: |
+          test '46536968597' -gt 0
+          echo "This helper only cancels the superseded November 30 Azure run after merge."
+
+      - name: Cancel only the known superseded Aharane run
+        if: github.event_name == 'push'
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const runId = 46536968597;
+            const expectedSha = '3a6fae78556dfc619f3593a00eeb58f7c1b98a6f';
+            const { data: run } = await github.rest.actions.getWorkflowRun({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              run_id: runId,
+            });
+
+            core.info(`Run ${run.id}: status=${run.status}, branch=${run.head_branch}, sha=${run.head_sha}`);
+
+            if (run.head_branch !== 'mscc-azure' || run.head_sha !== expectedSha) {
+              throw new Error('Refusing to cancel: the run no longer matches the known stale Aharane deployment.');
+            }
+
+            if (!['queued', 'in_progress', 'waiting', 'pending'].includes(run.status)) {
+              core.info('The stale run is already terminal; no cancellation needed.');
+              return;
+            }
+
+            try {
+              await github.rest.actions.cancelWorkflowRun({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                run_id: runId,
+              });
+            } catch (error) {
+              core.warning(`Normal cancellation was rejected: ${error.message}. Trying force-cancel for this exact stale run.`);
+              await github.rest.actions.forceCancelWorkflowRun({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                run_id: runId,
+              });
+            }
+
+            core.notice(`Cancelled superseded Aharane Azure run ${runId}; the current release run was not targeted.`);

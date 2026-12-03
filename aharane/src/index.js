@@ -124,6 +124,17 @@ const visualCommandStore = createVisualCommandStore(join(DATA_DIR, 'visual-comma
 const engineStore = createEngineStore({ dataDir: DATA_DIR })
 const schedulerStore = createSchedulerStore(join(DATA_DIR, 'scheduled-workflows.json'))
 await Promise.all([chatStore.init(), messageDedupeStore.init(), activityStore.init(), visualCommandStore.init(), engineStore.init(), schedulerStore.init()])
+// The first rollout seeds the independent automation dedupe journal from
+// existing chat history, preventing a reconnect from replaying pre-upgrade
+// messages as fresh commands. This migration runs once and is never on the
+// live message-processing path.
+if (await messageDedupeStore.needsHistorySeed()) {
+  for (const account of ['private', 'public']) {
+    const identities = await chatStore.recentMessageKeys(account, 50_000)
+    await messageDedupeStore.seed(account, identities)
+  }
+  await messageDedupeStore.completeHistorySeed()
+}
 for (const engine of await engineStore.list()) registerEngineNode(engine)
 
 // Workflows and the Scheduler reach the sandbox only through invokeEngine (via this runner). A

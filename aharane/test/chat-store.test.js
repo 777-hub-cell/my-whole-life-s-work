@@ -861,3 +861,31 @@ test('group service events are retained as readable system messages without a Wh
     await rm(dir, { recursive: true, force: true })
   }
 })
+
+test('hasConversation uses an index that follows appends, deletions and unknown chats', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'aharane-chat-index-'))
+  try {
+    const store = createChatStore({ dataDir: dir, logger: { warn() {} } })
+    await store.init()
+    const jid = '2348012345678@s.whatsapp.net'
+    const other = '2348099999999@s.whatsapp.net'
+    assert.equal(await store.hasConversation('public', jid), false)
+    await store.recordMessage({
+      sessionId: 'public',
+      message: { key: { id: 'idx-1', remoteJid: jid, fromMe: false }, messageTimestamp: 1760000000, message: { conversation: 'Hi' } },
+    })
+    assert.equal(await store.hasConversation('public', jid), true)
+    assert.equal(await store.hasConversation('public', other), false)
+    await store.recordMessage({
+      sessionId: 'public',
+      message: { key: { id: 'idx-2', remoteJid: other, fromMe: false }, messageTimestamp: 1760000001, message: { conversation: 'Yo' } },
+    })
+    assert.equal(await store.hasConversation('public', other), true)
+    assert.equal(await store.hasConversation('private', jid), false)
+    await store.deleteConversationMessages('public', jid)
+    assert.equal(await store.hasConversation('public', jid), false)
+    assert.equal(await store.hasConversation('public', other), true)
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})

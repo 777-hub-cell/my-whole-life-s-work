@@ -24,7 +24,7 @@ def selected():
         relative = path.relative_to(ROOT)
         # Android is out of scope; its separate full-checkout contract test is
         # executed before packaging, while the web suite remains self-contained.
-        if str(relative) == 'test/android-client-contract.test.js':
+        if str(relative) in {'test/android-client-contract.test.js', 'scripts/deploy-azure-ssh.sh'}:
             continue
         if any(part in BLOCKED for part in relative.parts) or path.suffix.lower() in BAD_EXTENSION:
             continue

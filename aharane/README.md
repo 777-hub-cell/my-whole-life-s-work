@@ -4,7 +4,7 @@ A buildless, mobile-first web workspace for two independent WhatsApp accounts, m
 
 ## What changed
 
-- A coherent emerald visual system, local typography, responsive desktop navigation, accessible sheets, keyboard message actions and reduced-motion support.
+- A sapphire visual system, local typography, responsive desktop navigation, accessible sheets, keyboard message actions and reduced-motion support.
 - Persisted group subjects separate from participant names, including a safe migration of older browser caches.
 - WebSocket-driven chat refresh, stable message ordering, deduplication, keyed rendering, older-message pagination and reconnect resynchronisation.
 - Attachment downloads run outside the incoming-message write queue. Retryable failures retain retrieval metadata. Stickers default to WebP and load automatically when available; cached media is encrypted on the device.
@@ -89,7 +89,7 @@ Server file editing stages a separate release, verifies hashes and preserves the
 - Group subjects are fetched in the background and refreshed from metadata events. Until known, the UI says “WhatsApp group”; it never guesses from a sender.
 - Historical messages are limited to records WhatsApp actually supplies and the backend retains. Owner/bot provenance and command outcomes cannot be reconstructed for older unknown records.
 - Media retrieval depends on WhatsApp retention and reupload availability. A failed attachment has a retry path; it is never presented as downloaded.
-- Backend attachments and outgoing files have a 24 MB limit. The encrypted device media cache stores individual attachments up to 8 MB, with a 64 MB account budget. Outbox records are bounded separately and are not evicted as media cache entries.
+- The configured media profile determines the server attachment limit. The encrypted device media cache stores individual attachments up to 8 MB, with a 64 MB account budget. Outbox records are bounded separately and are not evicted as media cache entries.
 - Chat metadata cache uses the existing 150-conversation/20 MB bound. Storage denial is reported honestly; sends require saving the outbox entry before transmission.
 - Reporting currently aggregates the server's JSONL store. Very large installations should migrate that store to an indexed database; no full histories are downloaded to draw the chart.
 - No credentials, paired sessions, private chat history, node_modules or Android binaries are included.

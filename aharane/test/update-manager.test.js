@@ -7,7 +7,7 @@ const validPackage = {
   private: true,
   version: '1.2.3',
   engines: { node: '>=24' },
-  dependencies: { '@whiskeysockets/baileys': '7.0.0-rc14' },
+  dependencies: { '@itsliaaa/baileys': '0.5.6' },
 }
 const validManifest = {
   package_type: 'aharane-bot-update',
@@ -65,7 +65,7 @@ test('accepts a correctly identified Aharane update package', () => {
   assert.deepEqual(validateUpdateManifest(validManifest, validPackage), validManifest)
 })
 
-test('rejects packages without the Aharane marker, matching version or official Baileys dependency', () => {
+test('rejects packages without the Aharane marker, matching version or pinned Baileys dependency', () => {
   assert.throws(() => validateUpdateManifest({ ...validManifest, target: 'night' }, validPackage))
   assert.throws(() => validateUpdateManifest({ ...validManifest, bot_version: '1.2.4' }, validPackage))
   assert.throws(() => validateUpdateManifest(validManifest, { ...validPackage, dependencies: {} }))
@@ -74,4 +74,8 @@ test('rejects packages without the Aharane marker, matching version or official 
     dependencies: { ...validPackage.dependencies, '@itsliaaa/baileys': 'latest' },
   }))
   assert.throws(() => validateUpdateManifest(validManifest, { ...validPackage, engines: { node: '>=20' } }))
+})
+
+test('rejects a second transport alongside the reviewed fork', () => {
+  assert.throws(() => validateUpdateManifest(validManifest, { ...validPackage, dependencies: { ...validPackage.dependencies, '@whiskeysockets/baileys': '7.0.0-rc14' } }))
 })

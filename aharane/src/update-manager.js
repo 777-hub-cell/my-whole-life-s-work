@@ -72,11 +72,10 @@ export function validateUpdateManifest(manifest, packageJson) {
   if (typeof packageJson.engines?.node !== 'string' || !/(?:^|\s|>)>=\s*24(?:\.0(?:\.0)?)?(?:\s|$)/.test(packageJson.engines.node)) {
     fail('The update must require Node.js 24 or newer.')
   }
-  if (packageJson.dependencies?.['@whiskeysockets/baileys'] !== '7.0.0-rc14') {
-    fail('The update must keep the reviewed official @whiskeysockets/baileys version 7.0.0-rc14.')
-  }
-  if (packageJson.dependencies?.['@itsliaaa/baileys'] || packageJson.devDependencies?.['@itsliaaa/baileys']) {
-    fail('The unverified third-party Baileys fork is not allowed in Aharane updates.')
+  if (packageJson.dependencies?.['@itsliaaa/baileys'] !== '0.5.6' ||
+      packageJson.dependencies?.['@whiskeysockets/baileys'] || packageJson.devDependencies?.['@whiskeysockets/baileys'] ||
+      packageJson.devDependencies?.['@itsliaaa/baileys']) {
+    fail('Updates must preserve the pinned Personal Edition transport @itsliaaa/baileys 0.5.6.')
   }
   return {
     package_type: manifest.package_type,

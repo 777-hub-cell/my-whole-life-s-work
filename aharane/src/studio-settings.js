@@ -84,6 +84,13 @@ export function normalizeChatAppearance(value = {}) {
     customWallpaperMime: ['image/jpeg', 'image/png', 'image/webp'].includes(value.customWallpaperMime) ? value.customWallpaperMime : '',
   }
 }
+function normalizePrefix(value, scope) {
+  const fallback = scope === 'private' ? '.' : '!'
+  const text = String(value ?? '').trim()
+  if (!text) return fallback
+  if (text.length > 3 || /\s/u.test(text)) throw new Error('A command prefix must be 1 to 3 characters with no spaces.')
+  return text
+}
 function normalizeProfile(value = {}, scope) {
   const name = String(value.botName ?? DEFAULT_PROFILE.botName).trim().slice(0, 48) || 'Aharane'
   const cooldown = Number(value.commandCooldown ?? DEFAULT_PROFILE.commandCooldown)
@@ -92,7 +99,7 @@ function normalizeProfile(value = {}, scope) {
   }
   const profile = {
     botName: name,
-    prefix: scope === 'private' ? '.' : '!',
+    prefix: normalizePrefix(value.prefix, scope),
     commandCooldown: Math.round(cooldown * 10) / 10,
     welcomeMessage: String(value.welcomeMessage ?? '').slice(0, 1000),
     chatVisibility: normalizeChatVisibility(value.chatVisibility || {}),
@@ -147,7 +154,7 @@ export function envView(settings) {
     const prefix = scope.toUpperCase() + '_'
     rows.push(
       { key: prefix + 'BOT_NAME', value: profile.botName, secret: false, scope },
-      { key: prefix + 'COMMAND_PREFIX', value: profile.prefix, secret: false, scope, readOnly: true },
+      { key: prefix + 'COMMAND_PREFIX', value: profile.prefix, secret: false, scope },
       { key: prefix + 'AUTO_READ', value: String(profile.autoRead), secret: false, scope, type: 'boolean' },
       { key: prefix + 'SHOW_TYPING', value: String(profile.showTyping), secret: false, scope, type: 'boolean' },
       { key: prefix + 'REJECT_CALLS', value: String(profile.rejectCalls), secret: false, scope, type: 'boolean' },

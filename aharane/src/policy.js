@@ -19,24 +19,16 @@ export function parseAllowedSenders(value) {
   return result
 }
 
-function parseJid(value) {
-  const jid = String(value ?? '').trim()
-  const at = jid.lastIndexOf('@')
-  if (at <= 0 || at === jid.length - 1) return null
-  // Baileys may include a device suffix on a WhatsApp user JID. Strip only
-  // that transport suffix; do not transform the identity or domain.
-  const user = jid.slice(0, at).split(':', 1)[0]
-  return { user, server: jid.slice(at + 1).toLowerCase() }
-}
-
 export function senderNumberFromJid(jid) {
-  const parsed = parseJid(jid)
-  return parsed?.server === 's.whatsapp.net' ? normalizePhone(parsed.user) : ''
+  const value = String(jid ?? '')
+  if (!value.endsWith('@s.whatsapp.net')) return ''
+  const local = value.slice(0, -'@s.whatsapp.net'.length).split(':', 1)[0]
+  return normalizePhone(local)
 }
 
 function isNumericLid(value) {
-  const parsed = parseJid(value)
-  return parsed?.server === 'lid' && /^\d{5,25}$/.test(parsed.user)
+  const jid = String(value ?? '').trim()
+  return /^\d{5,25}(?:@lid)$/.test(jid)
 }
 
 function isPublicSenderIdentity(value) {
@@ -44,11 +36,10 @@ function isPublicSenderIdentity(value) {
 }
 
 export function isPrivateVisibleChatJid(value) {
-  const parsed = parseJid(value)
-  if (!parsed) return false
-  if (parsed.server === 's.whatsapp.net') return /^\d{7,15}$/.test(parsed.user)
-  if (parsed.server === 'lid') return /^\d{5,25}$/.test(parsed.user)
-  return parsed.server === 'g.us' && GROUP_JID.test(String(value ?? '').trim())
+  const jid = String(value ?? '').trim()
+  return /^\d{7,15}@s\.whatsapp\.net$/.test(jid)
+    || GROUP_JID.test(jid)
+    || /^\d{5,25}@lid$/.test(jid)
 }
 
 /**

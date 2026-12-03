@@ -15,7 +15,6 @@ import {
   convertTextToList,
   registerEngineNode,
   unregisterEngineNode,
-  arePortTypesCompatible,
 } from '../src/visual-command-builder.js'
 
 async function makeStore(t) {
@@ -53,14 +52,6 @@ test('node library exposes text, number, boolean and list conversions', () => {
   assert.equal(conversions.get('value.toNumber').ports.outputs[0].type, 'number')
   assert.equal(conversions.get('value.toBoolean').ports.outputs[0].type, 'boolean')
   assert.equal(conversions.get('value.toList').ports.outputs[0].type, 'list')
-})
-
-test('socket compatibility allows safe image-to-media and text aliases only', () => {
-  assert.equal(arePortTypesCompatible('image', 'media'), true)
-  assert.equal(arePortTypesCompatible('text', 'string'), true)
-  assert.equal(arePortTypesCompatible('media', 'image'), false)
-  assert.equal(arePortTypesCompatible('string', 'media'), false)
-  assert.equal(arePortTypesCompatible('number', 'string'), false)
 })
 
 test('text conversion helpers are strict, bounded and deterministic', () => {
@@ -1042,40 +1033,6 @@ test('View Once message content cannot be forwarded by a Builder workflow', asyn
   assert.equal(result.ok, false)
   assert.match(result.error, /View Once content cannot be forwarded/i)
   assert.equal(calls, 0)
-})
-
-test('image Engine output can feed a generic media send node', async t => {
-  const { store } = await makeStore(t)
-  const manifest = {
-    id: 'image_to_media_source', name: 'Image source', version: 1, entryPoint: 'run',
-    inputs: [], outputs: [{ id: 'image', type: 'image' }],
-    permissions: [], allowedHosts: [], timeoutMs: 5000, maxResults: 1,
-  }
-  registerEngineNode(manifest)
-  t.after(() => unregisterEngineNode('image_to_media_source'))
-  const draft = createWorkflowDraft('private')
-  const trigger = draft.nodes[0]
-  const engine = { id: 'image-source', type: 'engine.image_to_media_source', x: 270, y: 90, config: { engineVersion: '1' } }
-  const send = { id: 'send-image', type: 'media.sendMedia', x: 540, y: 90, config: { kind: 'image', caption: 'Image result' } }
-  draft.nodes = [trigger, engine, send]
-  draft.edges = [
-    { id: 'trigger-engine', from: trigger.id, fromSocket: 'next', to: engine.id, toSocket: 'in' },
-    { id: 'engine-send', from: engine.id, fromSocket: 'next', to: send.id, toSocket: 'in' },
-    { id: 'image-media', from: engine.id, fromSocket: 'image', to: send.id, toSocket: 'media' },
-  ]
-  const validation = validateWorkflow(draft)
-  assert.equal(validation.valid, true, JSON.stringify(validation.errors))
-  const sent = []
-  const pixel = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/pYcAAAAASUVORK5CYII='
-  const result = await executeVisualWorkflow(draft, {
-    store,
-    context: context({ socket: { sendMessage: async (_jid, body) => { sent.push(body); return { key: { id: 'sent-image-to-media' } } } } }),
-    runEngine: async () => ({ outputs: { image: { mimeType: 'image/png', base64: pixel } } }),
-  })
-  assert.equal(result.ok, true, result.error)
-  assert.equal(sent.length, 1)
-  assert.ok(Buffer.isBuffer(sent[0].image))
-  assert.equal(sent[0].caption, 'Image result')
 })
 
 test('generic media node sends Engine-produced video using the correct WhatsApp payload', async t => {

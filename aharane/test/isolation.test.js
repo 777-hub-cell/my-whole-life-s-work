@@ -66,7 +66,7 @@ test('manual source editor is separate, scoped and protected by backup/apply/rol
   assert.ok(runtime.includes("execFileAsync('npm', ['run', 'check']"), 'Manual edits must pass the project checks before restart')
   assert.ok(runtime.includes('MANUAL_EDIT_STATE_FILE'), 'Manual edits must remain pending until applied or discarded')
   assert.ok(proxy.includes("['files/content', '/api/files/content']"), 'The Vercel proxy must whitelist manual source editing')
-  assert.ok(proxy.includes("const METHODS = new Set(['GET', 'POST', 'PUT', 'DELETE'])"), 'The Vercel proxy must permit same-origin PUT saves')
+  assert.ok(proxy.includes("!['GET', 'POST', 'PUT'].includes(req.method)"), 'The Vercel proxy must permit same-origin PUT saves')
   assert.ok(installer.includes("state.source === 'manual-files'"), 'Startup verification must clear a successfully rolled-back manual draft')
   for (const forbidden of ['/opt/mscc', '/var/lib/mscc', '/etc/mscc.env', 'mscc.service']) {
     assert.ok(!runtime.includes(forbidden), `Unexpected NIGHT/MSCC reference: ${forbidden}`)

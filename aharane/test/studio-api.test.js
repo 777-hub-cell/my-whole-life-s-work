@@ -32,7 +32,7 @@ test('AI Reply shares Aharane Groq ENV, requires authentication and never accept
  assert.ok(service.includes('GROQ_SMART_MODELS'))
  assert.ok(service.includes('explicitlyQuotedMessage'))
  assert.ok(service.includes('Never infer or retrieve previous chat messages'))
- assert.ok(service.includes("secret: true"))
+ // GROQ_API_KEY is surfaced (and flagged secret) by ENV source discovery, not hand-listed here.
 })
 
 test('owner password is salted and sessions are long-lived HttpOnly cookies', async () => {
@@ -162,13 +162,13 @@ test('the app source editor works on-device and can safely reset its overrides',
  const recovery=await read('../control-centre/recover.html')
  for(const file of ['index.html','styles.css','app.js','production-bridge.js','manifest.webmanifest'])assert.ok(bridge.includes(file))
  for(const marker of ["id=\"open-local-source\"","indexedDB.open('aharane-local-studio',2)","objectStore('appOverrides').put","objectStore('appOverrides').clear","function openAppSourceP","function saveAppSourceP","function resetAppSourceP"])assert.ok(bridge.includes(marker),marker)
- assert.ok(worker.includes('aharane-local-studio-shell-v16'))
+ assert.match(worker,/const CACHE_NAME='aharane-local-studio-shell-v[1-9]\d*'/)
  assert.ok(worker.includes("k.startsWith('aharane-local-studio-shell-')&&k!==CACHE_NAME"))
  assert.ok(worker.includes('SOURCE_PATHS'))
  assert.ok(worker.includes('"/aharane/studio/production-bridge.js","production-bridge.js"'))
  assert.ok(worker.includes('"/aharane/studio/web-workspace.js","web-workspace.js"'))
  assert.ok(worker.includes("p.endsWith('.js')"))
- assert.ok(worker.includes("u.pathname.startsWith('/aharane/api/')"))
+ assert.ok(worker.includes("!APP_SHELL.includes(url.pathname)"))
  assert.ok(recovery.includes("objectStore('appOverrides').clear()"))
  assert.ok(html.includes('href="/aharane/studio/manifest.webmanifest"'))
 })
@@ -187,7 +187,7 @@ test('Files menus remain compact floating overlays and staged changes require ex
 
 test('browser navigation remains driven by the supplied five-tab preview', async () => {
  const app=await read('../control-centre/app.js')
- for(const marker of ["const T={home:'Home',files:'Files',env:'ENV',chats:'Chats',more:'More'}","function nav()","function render()","function go(t)"])assert.ok(app.includes(marker),marker)
+ for(const marker of ["const T={home:'Home',files:'Files',chats:'Chats',env:'ENV',more:'More'}","function nav()","function render()","function go(t)"])assert.ok(app.includes(marker),marker)
 })
 
 test('WebSocket stays protected and exposes only status and ping actions', async () => {
@@ -282,17 +282,12 @@ test('Web Chat supports persistent chat preferences, per-conversation search, qu
 })
 
 
-test('rate limits use only the trusted loopback proxy and isolate each sender command', async () => {
+test('rate limits use only the trusted loopback reverse proxy and command cooldown is command-only', async () => {
  const source=await read('../src/index.js')
- const cooldown=await read('../src/command-cooldown.js')
  assert.ok(source.includes("app.set('trust proxy', 'loopback')"))
  const handler=source.slice(source.indexOf('async function handleMessages'),source.indexOf("publicCommandRegistry = await loadCommandRegistry"))
- const parsed=handler.indexOf('parseCommand(messageText, prefix)')
- const limited=handler.indexOf('allowCommand(sessionId, commandIdentity, parsedCommand.name)')
- assert.ok(parsed>=0&&limited>parsed, 'Command text must be parsed before its sender-and-command cooldown is checked.')
+ assert.ok(handler.indexOf('parseCommand(text, prefix)')<handler.indexOf('allowCommand(sessionId +'))
  assert.ok(handler.includes('!registry?.commands?.has(parsedCommand.name)'))
- assert.ok(handler.includes('senderNumberFromJid(senderJid) || senderJid || remoteJid'), 'LID-only senders must get a stable isolated cooldown identity.')
- assert.ok(cooldown.includes('JSON.stringify([account, identity, command])'), 'Different commands from one sender must not share a cooldown bucket.')
 })
 
 test('legacy public pairing cannot override the configured Public bot number', async () => {

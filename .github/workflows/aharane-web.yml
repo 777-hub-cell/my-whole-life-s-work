@@ -44,6 +44,10 @@ jobs:
       - name: Install Aharane dependencies
         working-directory: aharane
         run: npm install --no-package-lock
+      - name: Install FFmpeg for voice-note tests
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends ffmpeg
       - name: Validate source and run project tests
         working-directory: aharane
         run: npm run check
@@ -58,21 +62,19 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@v5
         with:
-          node-version: "22"
-      - name: Prepare web PWA source
-        run: |
-          mkdir -p web/aharane/studio
-          cp -R aharane/control-centre/. web/aharane/studio/
-      - name: Install Playwright Chromium
-        run: |
-          npm install --no-save --no-package-lock playwright
-          npx playwright install --with-deps chromium
-      - name: Capture mobile and desktop screens
-        run: node aharane/scripts/capture_web_reference.mjs
-      - name: Upload web screenshots
+          node-version: "24"
+      - name: Install Aharane visual QA dependencies
+        working-directory: aharane
+        run: npm install --no-audit --no-fund
+      - name: Run source-owned responsive visual QA
+        working-directory: aharane
+        run: node dev/visual-qa.mjs matrix details pairing
+      - name: Upload web screenshots and QA inventory
         uses: actions/upload-artifact@v4
         with:
           name: aharane-web-responsive-screenshots
-          path: web-reference-screenshots/*.png
+          path: |
+            aharane/docs/evidence/screens/*.jpg
+            aharane/docs/evidence/screens/capture-*.json
           if-no-files-found: error
           retention-days: 14

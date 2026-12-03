@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { envView, isChatVisible, loadStudioSettings, normalizeChatAppearance, normalizeChatVisibility, normalizeStudioSettings, saveStudioSettings } from '../src/studio-settings.js'
 
-test('studio settings persist isolated fixed command prefixes and redact no server credentials', async () => {
+test('studio settings persist isolated editable command prefixes and redact no server credentials', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'aharane-settings-'))
   const file = join(dir, 'settings.json')
   try {

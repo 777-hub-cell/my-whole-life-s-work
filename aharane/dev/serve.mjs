@@ -20,7 +20,8 @@ await store.init()
 await saveOwnerConfig(join(dataDir,'owner-config.json'),{ownerNumber:'2348000000001',privateOwnerNumber:'2348000000001',publicOwnerNumber:'2348000000001',publicBotNumber:'2348000000002'})
 const group='120363000000000001@g.us', direct='2348000000003@s.whatsapp.net'
 await store.updateGroupMetadata('private',[{id:group,subject:'Design collective'}])
-for(let i=0;i<130;i++)await store.recordMessage({sessionId:'private',message:{key:{id:'fixture-'+String(i).padStart(4,'0'),remoteJid:group,fromMe:i%3===0,participant:'2348000000003@s.whatsapp.net'},pushName:i%2?'Amara':'Tunde',messageTimestamp:Math.floor(Date.now()/1000)-140+i,message:{conversation:'Design review '+i}},origin:i%3===0?'owner':''})
+for(let i=0;i<130;i++)await store.recordMessage({sessionId:'private',message:{key:{id:'fixture-'+String(i).padStart(4,'0'),remoteJid:group,fromMe:i%3===0,participant:'2348000000003@s.whatsapp.net'},pushName:i%2?'Amara':'Tunde',messageTimestamp:Math.floor(Date.now()/1000)-140+i,message:i===129?{extendedTextMessage:{text:'Design review 129',contextInfo:{stanzaId:'fixture-0128',quotedMessage:{conversation:'Design review 128'}}}}:{conversation:'Design review '+i}},origin:i%3===0?'owner':''})
+await store.applyReaction('private',group,'fixture-0128','👍','Fixture participant')
 await store.recordMessage({sessionId:'private',message:{key:{id:'fixture-direct',remoteJid:direct,fromMe:false},pushName:'Amara',messageTimestamp:Math.floor(Date.now()/1000),message:{conversation:'Ready for the next review?'}}})
 await store.recordMessage({sessionId:'private',message:{key:{id:'fixture-sticker',remoteJid:group,fromMe:false,participant:direct},pushName:'Amara',messageTimestamp:Math.floor(Date.now()/1000),message:{stickerMessage:{mimetype:'image/webp',fileLength:200,url:'https://media.invalid/test',mediaKey:Buffer.alloc(32)}}}})
 await store.recordMessage({sessionId:'public',message:{key:{id:'fixture-public',remoteJid:direct,fromMe:false},pushName:'Amara',messageTimestamp:Math.floor(Date.now()/1000),message:{conversation:'!ping'}}})
@@ -29,11 +30,11 @@ const appBase=join(dataDir,'installation'),release=join(appBase,'releases','fixt
 await mkdir(release,{recursive:true})
 for(const item of ['src','control-centre','public','scripts','test','examples','commands','private-commands','plugins','lib','docs','dev','e2e','package.json','package-lock.json','README.md'])await cp(new URL('../'+item,import.meta.url),join(release,item),{recursive:true}).catch(error=>{if(error.code!=='ENOENT')throw error})
 await symlink(release,join(appBase,'current'))
-const backend=spawn(process.execPath,['src/index.js'],{cwd:new URL('../',import.meta.url),env:{...process.env,AHARANE_HOST:'127.0.0.1',AHARANE_PORT:String(backendPort),AHARANE_DATA_DIR:dataDir,AHARANE_APP_BASE:appBase,AHARANE_ADMIN_TOKEN:admin,LOG_LEVEL:'error'},stdio:['ignore','inherit','inherit']})
+const backend=spawn(process.execPath,['--import','./dev/fixture-loader.mjs','src/index.js'],{cwd:new URL('../',import.meta.url),env:{...process.env,AHARANE_HOST:'127.0.0.1',AHARANE_PORT:String(backendPort),AHARANE_DATA_DIR:dataDir,AHARANE_APP_BASE:appBase,AHARANE_ADMIN_TOKEN:admin,LOG_LEVEL:'error'},stdio:['ignore','inherit','inherit']})
 let swVersion=0
 const server=http.createServer((req,res)=>{
  if(req.url==='/__test__/sw-version'&&req.method==='POST'){swVersion++;res.writeHead(200);res.end(String(swVersion));return}
- if(swVersion&&req.url.split('?')[0]==='/aharane/studio/sw.js'){readFile(new URL('../control-centre/sw.js',import.meta.url),'utf8').then(source=>{res.writeHead(200,{'Content-Type':'text/javascript','Cache-Control':'no-store'});res.end(source.replace('shell-v16','shell-v16-test-'+swVersion))});return}
+ if(swVersion&&req.url.split('?')[0]==='/aharane/studio/sw.js'){readFile(new URL('../control-centre/sw.js',import.meta.url),'utf8').then(source=>{res.writeHead(200,{'Content-Type':'text/javascript','Cache-Control':'no-store'});res.end(source.replace(/shell-v\d+/,version=>version+'-test-'+swVersion))});return}
  if(process.env.BASELINE_UI_DIR&&req.url.startsWith('/aharane/studio/')){
   const path=req.url.split('?')[0].slice('/aharane/studio/'.length)||'index.html';if(path.includes('..')){res.writeHead(400);res.end();return}
   readFile(join(process.env.BASELINE_UI_DIR,path)).then(bytes=>{res.writeHead(200,{'Content-Type':path.endsWith('.js')?'text/javascript':path.endsWith('.css')?'text/css':path.endsWith('.html')?'text/html':'application/octet-stream'});res.end(bytes)}).catch(()=>{res.writeHead(404);res.end()});return

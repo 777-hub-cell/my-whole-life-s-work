@@ -1,3 +1,4 @@
+import { setEnvOverride, saveEnvOverrides, isValidEnvKey } from './env-overrides.js'
 import { prepareVoiceNote } from './voice-note.js'
 import { appendFile, cp, lstat, mkdir, open, readFile, realpath, readdir, rename, rm, stat, statfs, symlink, writeFile } from 'node:fs/promises'
 import { constants as fsConstants, createReadStream } from 'node:fs'
@@ -7,6 +8,7 @@ import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { resolve, join, dirname, sep, relative, isAbsolute, extname } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { createRuntimeMetrics } from './runtime-metrics.js'
 import express from 'express'
 import { WebSocket, WebSocketServer } from 'ws'
 import pino from 'pino'
@@ -29,10 +31,11 @@ import {
 } from './whatsapp-contract.js'
 import { loadCommandRegistry, dispatchCommand, parseCommand } from './command-registry.js'
 import { resolveExecutionAuthorization } from './authorization.js'
-import { createCommandCooldown } from './command-cooldown.js'
 import { loadOwnerConfig, normalizeOwnerConfig, saveOwnerConfig } from './owner-config.js'
 import { createWhatsAppDiscovery } from './whatsapp-discovery.js'
 import { compareUpdateContents, extractUpdateArchive, inspectUpdateArchive, MAX_ARCHIVE_BYTES, normalizeUpdatePath } from './update-manager.js'
+import { resourceProfile } from './resource-profile.js'
+import { createAutomationQueue } from './automation-queue.js'
 import { createChatStore } from './chat-store.js'
 import { createEngineStore } from './engine-store.js'
 import { createSchedulerStore } from './scheduler-store.js'
@@ -54,8 +57,8 @@ const APP_NAME = 'Aharane'
 const PROCESS_STARTED_AT = Date.now()
 const SOURCE_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 
-const PRIVATE_COMMAND_PREFIX = '.'
-const PUBLIC_COMMAND_PREFIX = '!'
+// Prefixes are editable in the Studio; always read the live setting.
+const commandPrefixFor = accountId => String(studioSettings?.[accountId]?.prefix || (accountId === 'private' ? '.' : '!'))
 const HOST = process.env.AHARANE_HOST || '127.0.0.1'
 const PORT = Number(process.env.AHARANE_PORT || 8790)
 const DATA_DIR = resolve(process.env.AHARANE_DATA_DIR || '/var/lib/aharane')
@@ -179,7 +182,7 @@ async function executeScheduledWorkflow(schedule) {
     }
   }
 
-  const prefix = schedule.account === 'private' ? PRIVATE_COMMAND_PREFIX : PUBLIC_COMMAND_PREFIX
+  const prefix = commandPrefixFor(schedule.account)
   const commandName = String(trigger.config.command || '')
   const messageText = prefix + commandName + ' scheduled'
   const message = {
@@ -231,12 +234,45 @@ let updateInProgress = false
 let shuttingDown = false
 let sourceMutationTail = Promise.resolve()
 
-const seenMessageIds = new Map()
-const allowCommand = createCommandCooldown({
-  getCooldownSeconds: accountId => studioSettings?.[accountId]?.commandCooldown ?? 1.2,
+const automationQueue = createAutomationQueue({
+  onError: account => logger.warn({ event: 'automation.failed', account }),
 })
+const uploadProfile = resourceProfile()
+const activeUploads = { private: 0, public: 0 }
+function admitUpload(req, res, next) {
+  const account = req.params.accountId
+  if (!Object.hasOwn(activeUploads, account)) return res.status(400).json({ ok: false, error: 'Invalid account.' })
+  if (activeUploads[account] >= uploadProfile.mediaConcurrency) {
+    return res.set('Retry-After', '1').status(429).json({ ok: false, error: 'Attachment processing is busy. Retry shortly.' })
+  }
+  activeUploads[account]++
+  let released = false
+  const release = () => {
+    if (released) return
+    released = true
+    activeUploads[account]--
+  }
+  // A disconnect during decoding or transmission must not release the slot
+  // until the handler's work ends. Before parsing completes, close frees it.
+  res.locals.releaseUpload = release
+  res.once('close', () => { if (!res.locals.uploadRunning) release() })
+  res.once('finish', release)
+  next()
+}
+const triggerQueue = createAutomationQueue({
+  onError: account => logger.warn({ event: 'visual-workflow.failed', account }),
+})
+const commandTimes = new Map()
+const metrics = createRuntimeMetrics()
 const studioClients = new Set()
 let studioEventSequence = 0
+
+function retrieveMedia(message, socket) {
+  return downloadMediaMessage(message, 'stream', {}, {
+    logger: logger.child({}, { level: 'silent' }),
+    reuploadRequest: socket.updateMediaMessage,
+  })
+}
 
 function studioRuntimeSnapshot() {
   const runtime = accountRuntime?.snapshot() || {
@@ -269,7 +305,7 @@ function publishStudioEvent(type, data = {}) {
   const payload = JSON.stringify(event)
   for (const client of studioClients) {
     if (client.readyState === WebSocket.OPEN) {
-      if (client.bufferedAmount > 1024 * 1024) { client.close(1013, 'Resynchronise'); continue }
+      if (client.bufferedAmount > 1024 * 1024) { metrics.slowClient(); client.close(1013, 'Resynchronise'); continue }
       try { client.send(payload) } catch {}
     }
   }
@@ -409,6 +445,20 @@ async function requireAdmin(req, res, next) {
   } catch {
     res.status(500).json({ ok: false, error: 'Could not verify the admin session.' })
   }
+}
+
+function allowCommand(sender) {
+  const now = Date.now()
+  const cooldown = Number(studioSettings?.[sender.split(':')[0]]?.commandCooldown ?? 1.2)
+  const cooldownMs = Number.isFinite(cooldown) ? Math.max(0, cooldown * 1000) : 1200
+  if (!cooldownMs) return true
+  if ((commandTimes.get(sender) || 0) > now) return false
+  if (commandTimes.size >= 4096) {
+    for (const [key, expires] of commandTimes) if (expires <= now) commandTimes.delete(key)
+    if (commandTimes.size >= 4096 && !commandTimes.has(sender)) return false
+  }
+  commandTimes.set(sender, now + cooldownMs)
+  return true
 }
 
 async function readJsonFile(filePath) {
@@ -1097,17 +1147,6 @@ async function applyIncomingPollVote(accountId, currentSocket, message, pollUpda
   return true
 }
 
-function markMessageSeen(id) {
-  if (!id) return false
-  if (seenMessageIds.has(id)) return true
-  seenMessageIds.set(id, Date.now())
-  if (seenMessageIds.size > 3000) {
-    const first = seenMessageIds.keys().next().value
-    seenMessageIds.delete(first)
-  }
-  return false
-}
-
 const whatsappDiscovery = createWhatsAppDiscovery()
 
 const GROUP_MEMBER_STUB_ACTIONS = new Map([
@@ -1118,16 +1157,49 @@ const GROUP_MEMBER_STUB_ACTIONS = new Map([
   [WAMessageStubType.GROUP_PARTICIPANT_DEMOTE, 'is no longer a group admin'],
 ].filter(([stubType]) => stubType != null))
 
-function groupSystemNotificationText(message) {
+// Stub parameters name the people the action was applied to (the actor is
+// message.participant / pushName, which is a different person for add, remove,
+// promote and demote). Newer Baileys sends each parameter as a JSON string
+// holding lid/pn; older versions send a bare jid.
+function stubParameterIds(message) {
+  const ids = []
+  for (const raw of Array.isArray(message?.messageStubParameters) ? message.messageStubParameters : []) {
+    const text = String(raw || '').trim()
+    if (!text) continue
+    try {
+      const parsed = JSON.parse(text)
+      if (parsed && typeof parsed === 'object') {
+        const found = [parsed.id, parsed.lid, parsed.pn, parsed.phoneNumber].map(value => String(value || '')).filter(value => value.includes('@'))
+        if (found.length) { ids.push(found); continue }
+      }
+    } catch {}
+    if (text.includes('@')) ids.push([text])
+    else if (/^\+?\d{7,15}$/.test(text)) ids.push([text.replace(/^\+/, '') + '@s.whatsapp.net'])
+  }
+  return ids
+}
+
+async function groupSystemNotificationText(sessionId, message) {
   if (!String(message?.key?.remoteJid || '').endsWith('@g.us')) return ''
   const action = GROUP_MEMBER_STUB_ACTIONS.get(message?.messageStubType)
   if (!action) return ''
-  const parameter = String(message?.messageStubParameters?.[0] || '').trim()
-  const parameterName = parameter && !parameter.includes('@') && !/^\+?\d{7,}$/.test(parameter)
-    ? parameter
-    : ''
-  const participantName = String(message?.pushName || parameterName || 'A participant').trim().slice(0, 80)
-  return participantName + ' ' + action + '.'
+  const targets = stubParameterIds(message).slice(0, 5)
+  const actor = String(message?.key?.participant || '')
+  const wanted = [...targets.flat(), actor].filter(Boolean)
+  let resolved = {}
+  if (wanted.length) resolved = await chatStore.resolveNames(sessionId, wanted).catch(() => ({}))
+  const nameFor = ids => {
+    for (const id of ids) if (resolved[id]?.name) return resolved[id].name
+    const phone = ids.find(id => id.endsWith('@s.whatsapp.net'))
+    return phone ? '+' + phone.replace(/@.*$/, '') : ''
+  }
+  const names = targets.map(nameFor).filter(Boolean)
+  // Without parameters the actor is the only person known; for "left" that is correct.
+  const fallback = names.length ? '' : String(message?.pushName || nameFor(actor ? [actor] : []) || '').trim()
+  const subject = (names.length ? names.join(', ') : fallback || 'A participant').slice(0, 120)
+  const plural = names.length > 1
+  const verb = plural ? action.replace(/^was /, 'were ').replace(/^is /, 'are ') : action
+  return subject + ' ' + verb + '.'
 }
 
 // Metadata requests never hold the incoming persistence path. A bounded TTL
@@ -1143,185 +1215,24 @@ function refreshGroupSubject(sessionId, socket, jid) {
     .catch(() => groupMetadataRequests.delete(key))
 }
 
-async function handleMessages(sessionId, currentSocket, event) {
-  if (!isSafeMessageUpsert(event)) return
-  // Persist the complete batch before potentially slow command execution.
-  // No network/media/metadata work is awaited here.
-  const receivedAt = Number(event.receivedAt) || Date.now()
-  for (const message of event.messages) {
-    const jid = String(message?.key?.remoteJid || '')
-    if (!message?.key?.id || !isPrivateVisibleChatJid(jid) || jid === 'status@broadcast') continue
-    if (!message.message && !groupSystemNotificationText(message)) continue
-    if (findPollUpdate(message)) continue
-    // Public own-device events are retained as unclassified outbound activity;
-    // they must not be processed as incoming bot commands.
-    await chatStore.recordMessage({ sessionId, message, receivedAt, systemText: groupSystemNotificationText(message) })
-    refreshGroupSubject(sessionId, currentSocket, jid)
-  }
-  for (const message of event.messages) {
-    if (!message?.key?.id) continue
+const MESSAGE_WORKFLOW_TIMEOUT_MS = 35_000
+// Hold the slot until the operation actually settles. Aborting a guest may
+// stop its next action, but cannot recall an already submitted network send.
+function withHardTimeout(run, ms) {
+  return run(AbortSignal.timeout(ms))
+}
 
-    const remoteJid = String(message.key?.remoteJid || '')
-    if (remoteJid === 'status@broadcast') {
-      continue // Status is excluded from Aharane and is never stored or exposed.
-    }
-    const systemText = groupSystemNotificationText(message)
-    if (systemText) {
-      const shouldPersistSystem = remoteJid.endsWith('@g.us') &&
-        isPrivateVisibleChatJid(remoteJid) &&
-        (sessionId === 'private' || (sessionId === 'public' && message.key.fromMe !== true))
-      if (shouldPersistSystem) {
-        // System notification persisted with the batch above.
-      }
-      continue
-    }
-    if (!message.message) continue
-    const pollUpdate = findPollUpdate(message)
-    if (pollUpdate) {
-      const shouldPersistPoll = sessionId === 'private'
-        ? isPrivateVisibleChatJid(remoteJid)
-        : sessionId === 'public' && message.key.fromMe !== true && isPrivateVisibleChatJid(remoteJid)
-      if (shouldPersistPoll) {
+function runMessageWorkflowsInBackground(sessionId, workflowContext) {
+  const workflows = visualCommandStore.findMessageTriggers(sessionId)
+  if (!workflows.length) return
+  const accepted = triggerQueue.submit(sessionId, workflowContext.remoteJid, async () => {
+    for (const workflow of workflows) {
+        const startedAt = Date.now()
         try {
-          await applyIncomingPollVote(sessionId, currentSocket, message, pollUpdate)
-        } catch (error) {
-          logger.warn?.({
-            event: 'chat.poll.vote-decrypt-failed',
-            accountId: sessionId,
-            pollMessageId: String(pollUpdate.pollCreationMessageKey?.id || ''),
-            error: String(error?.message || error).slice(0, 180),
-          })
-        }
-      }
-      continue
-    }
-    const rawSenderJid = String(message.key?.participant || remoteJid)
-    const senderAlternateJid = String(remoteJid.endsWith('@g.us')
-      ? (message.key?.participantAlt || '')
-      : (message.key?.remoteJidAlt || ''))
-    // Prefer the phone-number identity paired by Baileys when WhatsApp uses
-    // LIDs. This is used for allow-list, owner and rate-limit checks only;
-    // outgoing replies continue to use the original remoteJid.
-    const senderJid = senderNumberFromJid(rawSenderJid)
-      ? rawSenderJid
-      : (senderNumberFromJid(senderAlternateJid) ? senderAlternateJid : rawSenderJid)
-    const shouldPersist =
-      (sessionId === 'private' && isPrivateVisibleChatJid(remoteJid)) ||
-      (sessionId === 'public' && message.key.fromMe !== true && isPrivateVisibleChatJid(remoteJid))
-    // Persistence precedes automation for the whole incoming batch.
-    if (markMessageSeen(sessionId + ':' + message.key.id)) continue
-
-    const messageText = textFromMessage(message)
-    let registry
-    let isPublicOwner = false
-    let privateControl = false
-    let allowedForAutomation = false
-
-    // One canonical evaluation per inbound message. Identity proof comes only
-    // from verified transport metadata; the privilege flags below are derived
-    // here by the evaluator and nowhere else.
-    const authorizationProof = {
-      source: 'direct',
-      sessionId,
-      ownerConfig,
-      message,
-      remoteJid,
-      remoteJidAlt: message.key?.remoteJidAlt,
-      senderJid,
-      participantJid: rawSenderJid,
-      participantAltJid: senderAlternateJid,
-      ownJid: currentSocket.user?.id || '',
-      ownLid: currentSocket.user?.lid || '',
-    }
-    const privileges = resolveExecutionAuthorization(authorizationProof)
-
-    if (sessionId === 'private') {
-      if (!isPrivateVisibleChatJid(remoteJid)) continue
-      // Already persisted before authorization.
-      if (!privileges.privateControl) continue
-      const visualCommandNames = new Set(visualCommandStore.list('private')
-        .filter(workflow => workflow.enabled)
-        .flatMap(workflow => {
-          const trigger = workflow.nodes.find(node => node.type === 'trigger.command')
-          return trigger ? [trigger.config.command, ...(trigger.config.aliases || [])].map(value => String(value).toLowerCase()) : []
-        }))
-      // Private control also requires the text to be a known command.
-      const privateCommand = parseCommand(messageText, PRIVATE_COMMAND_PREFIX)
-      if (!privateCommand || !(privateCommandRegistry.commands.has(privateCommand.name) ||
-          visualCommandNames.has(privateCommand.name))) continue
-      privateControl = privileges.privateControl
-      allowedForAutomation = true
-      registry = privateCommandRegistry
-    } else if (sessionId === 'public') {
-      if (message.key.fromMe === true || !isPrivateVisibleChatJid(remoteJid)) continue
-      // Public direct messages are open to valid WhatsApp senders. Ordinary
-      // commands remain direct-chat-only; visual workflows can opt into groups
-      // individually through their configured chat scope.
-      const allowedToUseCommands = privileges.canRunPublicCommands
-      const allowedVisualSender = privileges.allowedPublicSender
-      const firstConversationMessage = allowedToUseCommands && !await chatStore.hasConversation(sessionId, remoteJid)
-      if (studioSettings.public.autoRead) await currentSocket.readMessages([message.key]).catch(() => {})
-      if (!allowedVisualSender) continue
-      if (allowedToUseCommands && firstConversationMessage && studioSettings.public.welcomeMessage) {
-        const welcome = await currentSocket.sendMessage(remoteJid, { text: studioSettings.public.welcomeMessage })
-        await chatStore.recordMessage({ sessionId, message: welcome, socket: currentSocket, origin: 'bot' })
-      }
-      allowedForAutomation = true
-      if (allowedToUseCommands) registry = publicCommandRegistry
-      isPublicOwner = privileges.isPublicOwner
-    } else {
-      continue
-    }
-
-    const visualWorkflowSocket = {
-      sendMessage: async (...args) => {
-        const sent = await currentSocket.sendMessage(...args)
-        if (sent?.key?.id) await chatStore.recordMessage({ sessionId, message: sent, socket: currentSocket, origin: 'bot' })
-        return sent
-      },
-    }
-    for (const method of [
-      'groupMetadata',
-      'groupUpdateSubject',
-      'groupUpdateDescription',
-      'groupParticipantsUpdate',
-      'groupSettingUpdate',
-      'updateBlockStatus',
-      'updateProfileName',
-      'updateProfileStatus',
-      'newsletterCreate',
-      'newsletterFollow',
-      'newsletterUnfollow',
-    ]) {
-      if (typeof currentSocket[method] === 'function') {
-        visualWorkflowSocket[method] = (...args) => currentSocket[method](...args)
-      }
-    }
-
-    const workflowContext = {
-      sessionId,
-      privateControl,
-      isPublicOwner,
-      allowedPublicSender: sessionId === 'public' && allowedForAutomation,
-      socket: visualWorkflowSocket,
-      message,
-      messageText,
-      sender: senderJid,
-      senderJid,
-      isGroupChat: remoteJid.endsWith('@g.us'),
-      remoteJid,
-      commandName: '',
-      rawArgs: '',
-      args: [],
-    }
-
-    // Message Received workflows run only after the same account-specific
-    // authorization gates used by the existing command dispatcher.
-    if (allowedForAutomation && sessionId === 'public' &&
-        allowCommand(sessionId, senderJid || remoteJid, 'visual-message')) {
-      for (const workflow of visualCommandStore.findMessageTriggers(sessionId)) {
-        try {
-          const result = await executeVisualWorkflow(workflow, { store: visualCommandStore, context: workflowContext, runEngine: runStoredEngine, deduplicate: true })
+          const result = await withHardTimeout(
+            signal => executeVisualWorkflow(workflow, { store: visualCommandStore, context: workflowContext, runEngine: runStoredEngine, deduplicate: true, signal }),
+            MESSAGE_WORKFLOW_TIMEOUT_MS,
+          )
           if (!result.ok) {
             logger.warn({ event: 'visual-workflow.failed', workflowId: workflow.id, account: sessionId, error: result.error })
             publishStudioEvent('visual-workflow.failed', { workflowId: workflow.id, account: sessionId, error: result.error })
@@ -1329,93 +1240,258 @@ async function handleMessages(sessionId, currentSocket, event) {
             publishStudioEvent('visual-workflow.completed', { workflowId: workflow.id, account: sessionId })
           }
         } catch (error) {
-          logger.warn({ event: 'visual-workflow.failed', workflowId: workflow.id, account: sessionId, error: String(error?.message || error) })
+          logger.warn({ event: 'visual-workflow.failed', workflowId: workflow.id, account: sessionId, durationMs: Date.now() - startedAt, error: String(error?.message || error) })
         }
       }
-    }
+  })
+  if (!accepted) {
+    logger.warn({ event: 'visual-workflow.queue-full', account: sessionId })
+    publishStudioEvent('visual-workflow.failed', { account: sessionId, error: 'The message workflow queue is full.' })
+  }
+}
 
-    if (!messageText) continue
-    const prefix = sessionId === 'private' ? PRIVATE_COMMAND_PREFIX : PUBLIC_COMMAND_PREFIX
+async function handleMessages(sessionId, currentSocket, event) {
+  if (!isSafeMessageUpsert(event)) return
+  const receivedAt = Number(event.receivedAt) || Date.now()
+  for (const message of event.messages) {
+    const jid = String(message?.key?.remoteJid || '')
+    if (!message?.key?.id || !isPrivateVisibleChatJid(jid)) continue
+    const pollUpdate = findPollUpdate(message)
+    if (pollUpdate) {
+      if (sessionId === 'private' || message.key.fromMe !== true) {
+        try { await applyIncomingPollVote(sessionId, currentSocket, message, pollUpdate) }
+        catch { logger.warn({ event: 'chat.poll.vote-decrypt-failed', accountId: sessionId }) }
+      }
+      continue
+    }
+    const systemText = await groupSystemNotificationText(sessionId, message)
+    if (!message.message && !systemText) continue
+    let insertion
+    await chatStore.recordMessage({ sessionId, message, receivedAt, systemText,
+      onInsert: info => { insertion = info },
+    })
+    if (!insertion || systemText) continue
+    refreshGroupSubject(sessionId, currentSocket, jid)
+    if (sessionId === 'public' && message.key.fromMe === true) continue
+    const messageText = textFromMessage(message)
+    const prefix = commandPrefixFor(sessionId)
     const parsedCommand = parseCommand(messageText, prefix)
-    if (!parsedCommand) continue
-    const command = parsedCommand.name.slice(0, 40)
-    const commandIdentity = sessionId === 'private'
-      ? ownerConfig.privateOwnerNumber
-      : (senderNumberFromJid(senderJid) || senderJid || remoteJid)
-    if (!allowCommand(sessionId, commandIdentity, parsedCommand.name)) {
-      if (sessionId === 'public') {
-        logger.info({ event: 'whatsapp.command.ignored', sessionId, command, reason: 'rate-limited' })
-        publishStudioEvent('whatsapp.command.ignored', { sessionId, command, reason: 'rate-limited' })
+    if (sessionId === 'private' && (!parsedCommand || message.key.fromMe !== true)) continue
+    const accepted = automationQueue.submit(sessionId, jid, () => {
+      if (currentSocket !== accountRuntime.get(sessionId).socket) {
+        throw new Error('The message socket has been superseded.')
       }
-      continue
+      return handleLiveAutomation({ sessionId, currentSocket, message, messageText,
+        parsedCommand, prefix, receivedAt, remoteJid: jid, firstInConversation: insertion.firstConversationMessage })
+    })
+    if (!accepted) {
+      logger.warn({ event: 'automation.queue-full', account: sessionId })
+      publishStudioEvent('automation.queue-full', { accountId: sessionId, error: 'Message saved. Automation could not start.' })
     }
+  }
+}
 
-    const visualWorkflows = visualCommandStore.findCommand(sessionId, parsedCommand.name)
-    if (visualWorkflows.length) {
-      await chatStore.setCommandOutcome(sessionId, remoteJid, message.key.id, 'pending')
-      let commandSucceeded = true
-      for (const workflow of visualWorkflows) {
-        try {
-          const result = await executeVisualWorkflow(workflow, {
-            store: visualCommandStore,
-            runEngine: runStoredEngine,
-            deduplicate: true,
-            context: {
-              ...workflowContext,
-              commandName: parsedCommand.name,
-              rawArgs: parsedCommand.rawArgs,
-              args: parsedCommand.args,
-            },
-          })
-          if (!result.ok) {
-            commandSucceeded = false
-            logger.warn({ event: 'visual-workflow.failed', workflowId: workflow.id, account: sessionId, command, error: result.error })
-            publishStudioEvent('visual-workflow.failed', { workflowId: workflow.id, account: sessionId, command, error: result.error })
-          } else {
-            publishStudioEvent('visual-workflow.completed', { workflowId: workflow.id, account: sessionId, command })
-          }
-        } catch (error) {
-          commandSucceeded = false
-          logger.warn({ event: 'visual-workflow.failed', workflowId: workflow.id, account: sessionId, command, error: String(error?.message || error) })
-        }
-      }
-      await chatStore.setCommandOutcome(sessionId, remoteJid, message.key.id, commandSucceeded ? 'succeeded' : 'failed')
-      publishStudioEvent('whatsapp.command.received', { sessionId, scope: sessionId, command, visual: true })
-      continue
+async function handleLiveAutomation({ sessionId, currentSocket, message, messageText,
+  parsedCommand, prefix, receivedAt, remoteJid, firstInConversation }) {
+  const handlerStartedAt = Date.now()
+  const rawSenderJid = String(message.key?.participant || remoteJid)
+  const senderAlternateJid = String(remoteJid.endsWith('@g.us')
+    ? (message.key?.participantAlt || '')
+    : (message.key?.remoteJidAlt || ''))
+  // Prefer the phone-number identity paired by Baileys when WhatsApp uses
+  // LIDs. This is used for allow-list, owner and rate-limit checks only;
+  // outgoing replies use the original remoteJid.
+  const senderJid = senderNumberFromJid(rawSenderJid)
+    ? rawSenderJid
+    : (senderNumberFromJid(senderAlternateJid) ? senderAlternateJid : rawSenderJid)
+  let registry
+  let isPublicOwner = false
+  let privateControl = false
+  let allowedForAutomation = false
+
+  // One canonical evaluation per inbound message. Identity proof comes only
+  // from verified transport metadata; the privilege flags below are derived
+  // here by the evaluator and nowhere else.
+  const authorizationProof = {
+    source: 'direct',
+    sessionId,
+    ownerConfig,
+    message,
+    remoteJid,
+    remoteJidAlt: message.key?.remoteJidAlt,
+    senderJid,
+    participantJid: rawSenderJid,
+    participantAltJid: senderAlternateJid,
+    ownJid: currentSocket.user?.id || '',
+    ownLid: currentSocket.user?.lid || '',
+  }
+  const privileges = resolveExecutionAuthorization(authorizationProof)
+
+  if (sessionId === 'private') {
+    if (!isPrivateVisibleChatJid(remoteJid)) return
+    // Already persisted before authorization.
+    if (!privileges.privateControl) return
+    if (!parsedCommand) return
+    privateControl = privileges.privateControl
+    allowedForAutomation = true
+    registry = privateCommandRegistry
+  } else if (sessionId === 'public') {
+    if (message.key.fromMe === true || !isPrivateVisibleChatJid(remoteJid)) return
+    // Public direct messages are open to valid WhatsApp senders. Ordinary
+    // commands remain direct-chat-only; visual workflows can opt into groups
+    // individually through their configured chat scope.
+    const allowedToUseCommands = privileges.canRunPublicCommands
+    const allowedVisualSender = privileges.allowedPublicSender
+    // The store establishes conversation creation atomically with insertion.
+    const firstConversationMessage = allowedToUseCommands && Boolean(studioSettings.public.welcomeMessage) &&
+      firstInConversation
+    if (studioSettings.public.autoRead) void currentSocket.readMessages([message.key]).catch(() => {})
+    if (!allowedVisualSender) return
+    if (allowedToUseCommands && firstConversationMessage && studioSettings.public.welcomeMessage) {
+      const welcome = await currentSocket.sendMessage(remoteJid, { text: studioSettings.public.welcomeMessage })
+      await chatStore.recordMessage({ sessionId, message: welcome, socket: currentSocket, origin: 'bot' })
     }
-    if (!registry?.commands?.has(parsedCommand.name)) continue
+    allowedForAutomation = true
+    if (allowedToUseCommands) registry = publicCommandRegistry
+    isPublicOwner = privileges.isPublicOwner
+  } else {
+    return
+  }
+
+  const visualWorkflowSocket = {
+    sendMessage: async (...args) => {
+      const sent = await currentSocket.sendMessage(...args)
+      if (sent?.key?.id) await chatStore.recordMessage({ sessionId, message: sent, socket: currentSocket, origin: 'bot' })
+      return sent
+    },
+  }
+  for (const method of [
+    'groupMetadata',
+    'groupUpdateSubject',
+    'groupUpdateDescription',
+    'groupParticipantsUpdate',
+    'groupSettingUpdate',
+    'updateBlockStatus',
+    'updateProfileName',
+    'updateProfileStatus',
+    'newsletterCreate',
+    'newsletterFollow',
+    'newsletterUnfollow',
+  ]) {
+    if (typeof currentSocket[method] === 'function') {
+      visualWorkflowSocket[method] = (...args) => currentSocket[method](...args)
+    }
+  }
+
+  const workflowContext = {
+    sessionId,
+    privateControl,
+    isPublicOwner,
+    allowedPublicSender: sessionId === 'public' && allowedForAutomation,
+    socket: visualWorkflowSocket,
+    message,
+    messageText,
+    idempotencyKey: createHash('sha256').update(JSON.stringify([sessionId, remoteJid, message.key.id])).digest('hex'),
+    sender: senderJid,
+    senderJid,
+    isGroupChat: remoteJid.endsWith('@g.us'),
+    remoteJid,
+    commandName: '',
+    rawArgs: '',
+    args: [],
+  }
+
+  // Message Received workflows run only after the same account-specific
+  // authorization gates used by the existing command dispatcher. They run in
+  // the background with a hard timeout so a slow workflow can never hold up
+  // command replies such as !ping.
+  if (allowedForAutomation && sessionId === 'public' &&
+      allowCommand('visual-message:' + (senderJid || remoteJid))) {
+    runMessageWorkflowsInBackground(sessionId, workflowContext)
+  }
+
+  if (!messageText) return
+  if (!parsedCommand) return
+  const visualWorkflows = visualCommandStore.findCommand(sessionId, parsedCommand.name)
+  if (!visualWorkflows.length && !registry?.commands?.has(parsedCommand.name)) return
+  if (!allowCommand(sessionId + ':' + (sessionId === 'private'
+    ? ownerConfig.privateOwnerNumber
+    : senderNumberFromJid(senderJid) || senderJid))) return
+
+  const command = parsedCommand.name.slice(0, 40)
+  if (visualWorkflows.length) {
     await chatStore.setCommandOutcome(sessionId, remoteJid, message.key.id, 'pending')
-
-    try {
-      const handled = await dispatchCommand({
-        registry,
-        rawText: messageText,
-        prefix,
-        auth: authorizationProof,
-        onDenied: denied => logger.warn({
-          event: 'command.denied', sessionId, command, reason: denied.reason, policyVersion: denied.policyVersion,
-        }),
-        context: {
-          reply: async value => {
-            if (studioSettings[sessionId].showTyping) await currentSocket.sendPresenceUpdate('composing', remoteJid).catch(() => {})
-            try {
-              const sent = await currentSocket.sendMessage(remoteJid, { text: String(value) }, { quoted: message })
-              await chatStore.recordMessage({ sessionId, message: sent, socket: currentSocket, origin: 'bot' })
-              return sent
-            } finally {
-              if (studioSettings[sessionId].showTyping) await currentSocket.sendPresenceUpdate('paused', remoteJid).catch(() => {})
-            }
+    let commandSucceeded = true
+    for (const workflow of visualWorkflows) {
+      try {
+        const result = await executeVisualWorkflow(workflow, {
+          store: visualCommandStore,
+          runEngine: runStoredEngine,
+          deduplicate: true,
+          signal: AbortSignal.timeout(MESSAGE_WORKFLOW_TIMEOUT_MS),
+          context: {
+            ...workflowContext,
+            commandName: parsedCommand.name,
+            rawArgs: parsedCommand.rawArgs,
+            args: parsedCommand.args,
           },
-        },
-      })
-      if (!handled) { await chatStore.setCommandOutcome(sessionId, remoteJid, message.key.id, 'failed'); continue }
-      await chatStore.setCommandOutcome(sessionId, remoteJid, message.key.id, 'succeeded')
-      publishStudioEvent('whatsapp.command.received', { sessionId, scope: sessionId, command })
-      publishStudioEvent('whatsapp.command.replied', { sessionId, scope: sessionId, command })
-    } catch {
-      await chatStore.setCommandOutcome(sessionId, remoteJid, message.key.id, 'failed')
-      logger.warn({ event: 'message.command-failed', sessionId, command })
+        })
+        if (!result.ok) {
+          commandSucceeded = false
+          logger.warn({ event: 'visual-workflow.failed', workflowId: workflow.id, account: sessionId, command, error: result.error })
+          publishStudioEvent('visual-workflow.failed', { workflowId: workflow.id, account: sessionId, command, error: result.error })
+        } else {
+          publishStudioEvent('visual-workflow.completed', { workflowId: workflow.id, account: sessionId, command })
+        }
+      } catch (error) {
+        commandSucceeded = false
+        logger.warn({ event: 'visual-workflow.failed', workflowId: workflow.id, account: sessionId, command, error: String(error?.message || error) })
+      }
     }
+    await chatStore.setCommandOutcome(sessionId, remoteJid, message.key.id, commandSucceeded ? 'succeeded' : 'failed')
+    publishStudioEvent('whatsapp.command.received', { sessionId, scope: sessionId, command, visual: true })
+    return
+  }
+  if (!registry?.commands?.has(parsedCommand.name)) return
+  const commandStartedAt = Date.now()
+  logger.info({ event: 'command.start', sessionId, command, sinceReceivedMs: commandStartedAt - receivedAt, sinceHandlerStartMs: commandStartedAt - handlerStartedAt })
+  await chatStore.setCommandOutcome(sessionId, remoteJid, message.key.id, 'pending')
+
+  const commandSignal = AbortSignal.timeout(MESSAGE_WORKFLOW_TIMEOUT_MS)
+  try {
+    const handled = await dispatchCommand({
+      registry,
+      parsed: parsedCommand,
+      prefix,
+      auth: authorizationProof,
+      onDenied: denied => logger.warn({
+        event: 'command.denied', sessionId, command, reason: denied.reason, policyVersion: denied.policyVersion,
+      }),
+      context: {
+        signal: commandSignal,
+        reply: async value => {
+          commandSignal.throwIfAborted()
+          if (studioSettings[sessionId].showTyping) void currentSocket.sendPresenceUpdate('composing', remoteJid).catch(() => {})
+          try {
+            const sent = await currentSocket.sendMessage(remoteJid, { text: String(value) }, { quoted: message })
+            if (!sent?.key?.id) throw new Error('WhatsApp response did not include a message key.')
+            logger.info({ event: 'command.reply-timing', sessionId, command, sinceReceivedMs: Date.now() - receivedAt, sinceHandlerStartMs: Date.now() - handlerStartedAt, sinceCommandStartMs: Date.now() - commandStartedAt })
+            await chatStore.recordMessage({ sessionId, message: sent, socket: currentSocket, origin: 'bot' })
+            return sent
+          } finally {
+            if (studioSettings[sessionId].showTyping) void currentSocket.sendPresenceUpdate('paused', remoteJid).catch(() => {})
+          }
+        },
+      },
+    })
+    commandSignal.throwIfAborted()
+    if (!handled) { await chatStore.setCommandOutcome(sessionId, remoteJid, message.key.id, 'failed'); return }
+    await chatStore.setCommandOutcome(sessionId, remoteJid, message.key.id, 'succeeded')
+    publishStudioEvent('whatsapp.command.received', { sessionId, scope: sessionId, command })
+    publishStudioEvent('whatsapp.command.replied', { sessionId, scope: sessionId, command })
+  } catch {
+    await chatStore.setCommandOutcome(sessionId, remoteJid, message.key.id, 'failed')
+    logger.warn({ event: 'message.command-failed', sessionId, command })
   }
 }
 
@@ -1426,6 +1502,7 @@ logger.info({ event: 'whatsapp.transport-configured', connectTimeoutMs: WHATSAPP
 accountRuntime = createAccountRuntime({
   authDirs: { public: AUTH_DIR, private: PRIVATE_AUTH_DIR },
   loadAuthState: useMultiFileAuthState,
+  ingestionQueueLimit: chatStore.resources().writeBacklog,
   socketConnectTimeoutMs: WHATSAPP_CONNECT_TIMEOUT_MS,
   makeSocket: ({ auth }) => {
     // The pinned Baileys fork prefers Node's built-in Undici WebSocket on
@@ -1436,7 +1513,7 @@ accountRuntime = createAccountRuntime({
       globalThis.WebSocket = undefined
       return makeWASocket({
         auth,
-        logger,
+        logger: logger.child({}, { level: 'silent' }),
         connectTimeoutMs: WHATSAPP_CONNECT_TIMEOUT_MS,
         browser: Browsers.macOS('Chrome'),
         markOnlineOnConnect: false,
@@ -1454,6 +1531,7 @@ accountRuntime = createAccountRuntime({
   },
   loggedOutCode: DisconnectReason.loggedOut,
   onGroupMetadata: ({ sessionId, updates }) => chatStore.updateGroupMetadata(sessionId, updates),
+  onContacts: ({ sessionId, contacts }) => chatStore.recordContacts(sessionId, contacts),
   onHistoryMessages: async ({sessionId,socket,messages,receivedAt}) => {
     // Library history is persistence-only: it never enters command dispatch.
     const safe=messages.filter(message=>isPrivateVisibleChatJid(message?.key?.remoteJid)&&!findPollUpdate(message))
@@ -1564,11 +1642,15 @@ app.use((_req,res,next)=>{
   res.set('Content-Security-Policy', "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: blob:; media-src 'self' blob: data:; connect-src 'self'; worker-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'")
   next()
 })
+app.use('/api', metrics.middleware)
 app.use(express.json({ limit: '2mb', strict: true }))
 app.use('/api', (req, res, next) => {
   res.set('Cache-Control', 'no-store, max-age=0')
   res.set('Pragma', 'no-cache')
   next()
+})
+app.get('/api/diagnostics/runtime', requireAdmin, (_req, res) => {
+  res.json({ ok: true, ...metrics.snapshot(), storage: chatStore.resources(), studioClients: studioClients.size, automation: automationQueue.snapshot(), triggers: triggerQueue.snapshot() })
 })
 app.get('/healthz', (_req, res) => {
   res.json({ ok: true, service: 'aharane' })
@@ -1946,7 +2028,7 @@ app.post('/api/visual-commands/:id/test', requireAdmin, async (req, res) => {
   const workflow = requestedRevision == null ? latest : visualCommandStore.getRevision(req.params.id, requestedRevision)
   if (!workflow) return res.status(404).json({ ok: false, error: 'Workflow revision not found.' })
   const trigger = workflow.nodes.find(node => node.type === 'trigger.command' || node.type === 'trigger.message')
-  const prefix = workflow.account === 'private' ? PRIVATE_COMMAND_PREFIX : PUBLIC_COMMAND_PREFIX
+  const prefix = commandPrefixFor(workflow.account)
   const configuredName = String(trigger?.config?.command || 'hello')
   const messageText = String(req.body?.messageText || (trigger?.type === 'trigger.command'
     ? prefix + configuredName + ' sample'
@@ -2105,7 +2187,7 @@ app.post('/api/accounts/:accountId/pair-code', requireAdmin, async (req, res) =>
       })
     }
     const pairingCode = await accountRuntime.requestPairingCode(accountId, phoneNumber)
-    res.json({ ok: true, accountId, pairingCode, phoneNumber })
+    res.json({ ok: true, accountId, pairingCode, phoneNumber, pairingExpiresAt: accountRuntime.snapshot().accounts[accountId].pairingExpiresAt })
   } catch (error) {
     res.status(error?.status || 503).json({ ok: false, error: String(error?.message || 'Pairing code could not be generated. Check the server connection and retry shortly.') })
   }
@@ -2122,6 +2204,7 @@ app.get('/api/accounts/:accountId/qr', requireAdmin, async (req, res) => {
       state: session.state,
       pairingInProgress: session.pairingInProgress,
       pairingSucceeded: session.pairingSucceeded,
+      pairingExpiresAt: session.pairingExpiresAt,
       pairingError: session.pairingError,
     })
   } catch (error) {
@@ -2133,7 +2216,7 @@ app.post('/api/accounts/:accountId/qr', requireAdmin, async (req, res) => {
     const accountId = String(req.params.accountId || '').toLowerCase()
     if (!['private', 'public'].includes(accountId)) return res.status(404).json({ ok: false, error: 'Unknown WhatsApp account.' })
     const result = await accountRuntime.startPairing(accountId)
-    res.json({ ok: true, accountId, qr: accountRuntime.pairingQr(accountId), state: result.state, pairingInProgress: result.pairingInProgress })
+    res.json({ ok: true, accountId, qr: accountRuntime.pairingQr(accountId), state: result.state, pairingExpiresAt: result.pairingExpiresAt, pairingInProgress: result.pairingInProgress })
   } catch (error) {
     res.status(error?.status || 503).json({ ok: false, error: String(error?.message || 'Could not request the WhatsApp pairing QR.') })
   }
@@ -2185,7 +2268,7 @@ app.post('/api/pair-code', requireAdmin, async (req, res) => {
       return res.status(409).json({ ok: false, error: 'The supplied number does not match the saved Public bot WhatsApp number. Update Configuration first.' })
     }
     const pairingCode = await accountRuntime.requestPairingCode('public', ownerConfig.publicBotNumber)
-    res.json({ ok: true, accountId: 'public', pairingCode })
+    res.json({ ok: true, accountId: 'public', pairingCode, pairingExpiresAt: accountRuntime.snapshot().accounts.public.pairingExpiresAt })
   } catch (error) {
     res.status(error?.status || 503).json({ ok: false, error: String(error?.message || 'Pairing code could not be generated.') })
   }
@@ -2349,13 +2432,25 @@ app.put('/api/env', requireAdmin, async (req, res) => {
   try {
     const rows = Array.isArray(req.body?.env) ? req.body.env : []
     const next = structuredClone(studioSettings)
+    const MASKED = new Set(['Configured', 'Not configured', 'Configured · value hidden'])
+    const derived = new Set(['AI_REPLY_PROVIDER', 'AI_REPLY_MODEL', 'AI_REPLY_STATUS'])
+    let envTouched = false
     for (const row of rows) {
       const key = String(row?.key || '')
-      const match = key.match(/^(PRIVATE|PUBLIC)_(BOT_NAME|AUTO_READ|SHOW_TYPING|REJECT_CALLS|ALWAYS_ONLINE|COMMAND_COOLDOWN|WELCOME_MESSAGE)$/)
-      if (!match) continue
+      const match = key.match(/^(PRIVATE|PUBLIC)_(BOT_NAME|COMMAND_PREFIX|AUTO_READ|SHOW_TYPING|REJECT_CALLS|ALWAYS_ONLINE|COMMAND_COOLDOWN|WELCOME_MESSAGE)$/)
+      if (!match) {
+        // Any other variable is a real process.env entry. The client sends every
+        // row, so only a value that differs from the current one is an edit.
+        if (!isValidEnvKey(key) || derived.has(key) || row?.readOnly === true) continue
+        if (row.reset === true) { setEnvOverride(key, undefined); envTouched = true; continue }
+        if (typeof row.value !== 'string' || MASKED.has(row.value)) continue
+        if (row.value === String(process.env[key] ?? '')) continue
+        setEnvOverride(key, row.value); envTouched = true
+        continue
+      }
       const scope = match[1].toLowerCase()
       const setting = {
-        BOT_NAME: 'botName', AUTO_READ: 'autoRead', SHOW_TYPING: 'showTyping',
+        BOT_NAME: 'botName', COMMAND_PREFIX: 'prefix', AUTO_READ: 'autoRead', SHOW_TYPING: 'showTyping',
         REJECT_CALLS: 'rejectCalls', ALWAYS_ONLINE: 'alwaysOnline',
         COMMAND_COOLDOWN: 'commandCooldown', WELCOME_MESSAGE: 'welcomeMessage',
       }[match[2]]
@@ -2364,6 +2459,7 @@ app.put('/api/env', requireAdmin, async (req, res) => {
       if (setting === 'commandCooldown') value = Number(value)
       next[scope][setting] = value
     }
+    if (envTouched) saveEnvOverrides()
     studioSettings = await saveStudioSettings(SETTINGS_FILE, normalizeStudioSettings(next))
     for (const accountId of ['private', 'public']) {
       const socket = accountRuntime.get(accountId).socket
@@ -2710,13 +2806,19 @@ app.get('/api/chats/:accountId/:jid/info', requireAdmin, async (req, res) => {
     try { pictureUrl = await socket.profilePictureUrl(jid, 'preview') || '' } catch {}
     const recent = await chatStore.getMessages(accountId, jid, { limit: 500 })
     const latest = recent[recent.length - 1] || {}
+    const participantIds = Array.isArray(metadata?.participants)
+      ? metadata.participants.slice(0, 300).flatMap(item => [item.id, item.phoneNumber, item.lid].filter(Boolean)) : []
+    const resolved = await chatStore.resolveNames(accountId, [jid, metadata?.owner, ...participantIds].filter(Boolean))
+    const nameOf = value => resolved[String(value)] || { name: '', label: String(value || '').replace(/@.*$/, '') }
     res.json({ ok: true, info: {
-      jid, group, name: group ? String(metadata?.subject || '') : String(latest.pushName || jid.replace(/@.*$/, '')),
+      jid, group, name: group ? String(metadata?.subject || '') : String(nameOf(jid).label || latest.pushName || jid.replace(/@.*$/, '')),
       pictureUrl, description: String(metadata?.desc || ''),
       createdAt: metadata?.creation ? Number(metadata.creation) * 1000 : 0,
-      owner: String(metadata?.owner || ''), participantCount: Number(metadata?.participants?.length || 0),
+      owner: String(metadata?.owner || ''), ownerName: nameOf(metadata?.owner).label, participantCount: Number(metadata?.participants?.length || 0),
       participants: Array.isArray(metadata?.participants) ? metadata.participants.slice(0, 300).map(item => ({
-        id: String(item.id || ''), admin: Boolean(item.admin || item.isAdmin || item.isSuperAdmin),
+        id: String(item.id || ''),
+        name: [item.id, item.phoneNumber, item.lid].map(v => nameOf(v).name).find(Boolean) || nameOf(item.phoneNumber || item.id).label,
+        admin: Boolean(item.admin || item.isAdmin || item.isSuperAdmin),
         superAdmin: Boolean(item.isSuperAdmin),
       })) : [],
     } })
@@ -2836,7 +2938,7 @@ app.post('/api/chats/:accountId/:jid/media/:messageId/download', requireAdmin, a
     const session = accountRuntime.get(accountId), socket = session.socket
     if (!socket || session.state !== 'connected') return res.status(503).json({ ok: false, error: 'Connect this WhatsApp account before downloading media.' })
     const downloaded = await chatStore.downloadMessageMedia(accountId, jid, req.params.messageId,
-      (message, currentSocket) => downloadMediaMessage(message, 'buffer', {}, { logger, reuploadRequest: currentSocket.updateMediaMessage }), socket)
+      retrieveMedia, socket)
     if (!downloaded) return res.status(410).json({ ok: false, error: 'This media is no longer available to download.' })
     res.json({ ok: true, message: downloaded })
   } catch (error) {
@@ -2992,6 +3094,7 @@ app.post('/api/chats/:accountId/:jid/:messageId/poll-vote', requireAdmin, async 
 })
 
 app.post('/api/chats/:accountId/:jid/send', requireAdmin, async (req, res) => {
+  let transmitting = false
   try {
     const accountId = chatAccount(req.params.accountId)
     const jid = decodeURIComponent(String(req.params.jid || ''))
@@ -3006,7 +3109,7 @@ app.post('/api/chats/:accountId/:jid/send', requireAdmin, async (req, res) => {
     const clientMessageId = String(req.body?.clientMessageId || '')
     if (clientMessageId) {
       const intent = await chatStore.beginIdempotentSend(accountId, { clientMessageId, jid, text, quotedMessageId })
-      if (intent.state === 'sent') return res.json({ ok: true, message: intent.messageId, clientMessageId, idempotentReplay: true })
+      if (intent.state === 'sent') return res.json({ ok: true, state: 'accepted', message: intent.messageId, clientMessageId, idempotentReplay: true })
       if (intent.state === 'uncertain') {
         return res.status(409).json({
           ok: false, state: 'uncertain', clientMessageId,
@@ -3014,24 +3117,30 @@ app.post('/api/chats/:accountId/:jid/send', requireAdmin, async (req, res) => {
         })
       }
     }
+    transmitting = true
     const sent = await socket.sendMessage(jid, { text }, quoted?.sourceMessage ? { quoted: quoted.sourceMessage } : undefined)
+    if (!sent?.key?.id) throw new Error('Transport result is unknown.')
     await chatStore.recordMessage({ sessionId: accountId, message: sent, socket, origin: 'owner' })
     const messageId = sent?.key?.id || ''
     if (clientMessageId) await chatStore.completeIdempotentSend(accountId, clientMessageId, messageId)
     publishStudioEvent('whatsapp.message.sent', { accountId, jid, type: 'text' })
-    res.json({ ok: true, message: messageId, clientMessageId })
+    res.json({ ok: true, state: 'accepted', message: messageId, clientMessageId })
   } catch (error) {
+    if (transmitting) return res.status(409).json({ ok: false, state: 'uncertain',
+      error: 'The final WhatsApp result could not be confirmed. Check the conversation before sending again.' })
     res.status(error?.status || 503).json({ ok: false, error: String(error?.message || 'Could not send the message.') })
   }
 })
-app.post('/api/chats/:accountId/:jid/media', requireAdmin, express.raw({ type: '*/*', limit: '24mb' }), async (req, res) => {
+app.post('/api/chats/:accountId/:jid/media', requireAdmin, admitUpload, express.raw({ type: '*/*', limit: uploadProfile.maxMediaBytes }), async (req, res) => {
+  res.locals.uploadRunning = true
+  let transmitting = false
   try {
     const accountId = chatAccount(req.params.accountId)
     const jid = decodeURIComponent(String(req.params.jid || ''))
     if (!authorizedChat(accountId, jid) || !isChatVisible(studioSettings[accountId], jid) || !await chatStore.hasConversation(accountId, jid)) return res.status(404).json({ ok: false, error: 'Conversation not found or not authorized.' })
     const session = accountRuntime.get(accountId), socket = session.socket
     if (!socket || session.state !== 'connected') return res.status(503).json({ ok: false, error: 'This WhatsApp account is not connected.' })
-    if (!Buffer.isBuffer(req.body) || !req.body.length || req.body.length > 24 * 1024 * 1024) return res.status(400).json({ ok: false, error: 'Choose a file up to 24 MB.' })
+    if (!Buffer.isBuffer(req.body) || !req.body.length || req.body.length > uploadProfile.maxMediaBytes) return res.status(400).json({ ok: false, error: 'Choose a file within the configured attachment limit.' })
     const mime = String(req.get('x-media-type') || 'application/octet-stream').split(';')[0].toLowerCase()
     let decodedFilename;try{decodedFilename=decodeURIComponent(String(req.get('x-file-name')||'attachment'))}catch{return res.status(400).json({ok:false,error:'Attachment filename is not valid UTF-8.'})}
     const filename = decodedFilename.slice(0, 100).replace(/[\u0000-\u001f/\\]/g, '_')
@@ -3047,7 +3156,7 @@ app.post('/api/chats/:accountId/:jid/media', requireAdmin, express.raw({ type: '
         sha256: mediaDigest, sizeBytes: req.body.length, isVoiceNote, durationSeconds,
       })
       if (intent.state === 'sent') {
-        return res.json({ ok: true, message: intent.messageId, clientMessageId, idempotentReplay: true })
+        return res.json({ ok: true, state: 'accepted', message: intent.messageId, clientMessageId, idempotentReplay: true })
       }
       if (intent.state === 'uncertain') {
         return res.status(409).json({
@@ -3062,20 +3171,26 @@ app.post('/api/chats/:accountId/:jid/media', requireAdmin, express.raw({ type: '
     else if (mime.startsWith('audio/')) content = { audio: prepared.buffer, mimetype: prepared.mimeType, ptt: req.get('x-voice-note') === 'true' }
     else if (mime === 'image/webp') content = { sticker: req.body }
     else content = { document: req.body, mimetype: mime, fileName: filename, caption }
+    transmitting = true
     const sent = await socket.sendMessage(jid, content)
+    if (!sent?.key?.id) throw new Error('Transport result is unknown.')
     await chatStore.recordOutgoingMedia({ sessionId: accountId, jid, buffer: prepared.buffer, mimeType: prepared.mimeType, fileName: filename, sendResult: sent, text: caption, ptt: isVoiceNote, duration: durationSeconds })
     const messageId = sent?.key?.id || ''
     if (clientMessageId) await chatStore.completeIdempotentSend(accountId, clientMessageId, messageId)
     publishStudioEvent('whatsapp.message.sent', { accountId, jid, type: 'media' })
-    res.json({ ok: true, message: messageId, clientMessageId })
+    res.json({ ok: true, state: 'accepted', message: messageId, clientMessageId })
   } catch (error) {
+    if (transmitting) return res.status(409).json({ ok: false, state: 'uncertain',
+      error: 'The final WhatsApp result could not be confirmed. Check the conversation before sending again.' })
     res.status(error?.status || 503).json({ ok: false, error: String(error?.message || 'Could not send the attachment.') })
+  } finally {
+    res.locals.releaseUpload()
   }
 })
 app.get('/api/chats/:accountId/media/:messageId', requireAdmin, async (req, res) => {
   try {
     const accountId = chatAccount(req.params.accountId)
-    const media = await chatStore.getMedia(accountId, req.params.messageId)
+    const media = await chatStore.getMedia(accountId, req.params.messageId, req.query.jid)
     if (!media || !authorizedChat(accountId, media.jid) || !isChatVisible(studioSettings[accountId], media.jid)) return res.status(404).json({ ok: false, error: 'Attachment not found.' })
     res.set('Content-Security-Policy',"default-src 'none'; sandbox; style-src 'unsafe-inline'")
     res.set('Content-Type', media.mimeType)
@@ -3091,7 +3206,7 @@ app.get('/api/chats/:accountId/media/:messageId', requireAdmin, async (req, res)
 app.post('/api/chats/:accountId/media/:messageId/view-once', requireAdmin, async (req, res) => {
   try {
     const accountId = chatAccount(req.params.accountId)
-    const info = await chatStore.getViewOnceInfo(accountId, req.params.messageId)
+    const info = await chatStore.getViewOnceInfo(accountId, req.params.messageId, req.query.jid)
     if (!info || !authorizedChat(accountId, info.jid) || !isChatVisible(studioSettings[accountId], info.jid)) {
       return res.status(404).json({ ok: false, error: 'View-once media not found.' })
     }
@@ -3103,9 +3218,9 @@ app.post('/api/chats/:accountId/media/:messageId/view-once', requireAdmin, async
       const session = accountRuntime.get(accountId), socket = session.socket
       if (!socket || session.state !== 'connected') return res.status(503).json({ ok: false, error: 'Connect this WhatsApp account before opening view-once media.' })
       await chatStore.downloadMessageMedia(accountId, info.jid, req.params.messageId,
-        (message, currentSocket) => downloadMediaMessage(message, 'buffer', {}, { logger, reuploadRequest: currentSocket.updateMediaMessage }), socket)
+        retrieveMedia, socket)
     }
-    const media = await chatStore.consumeViewOnceMedia(accountId, req.params.messageId)
+    const media = await chatStore.consumeViewOnceMedia(accountId, req.params.messageId, info.jid)
     if (!media) return res.status(410).json({ ok: false, error: 'This view-once media is no longer available.' })
     if (!authorizedChat(accountId, media.jid) || !isChatVisible(studioSettings[accountId], media.jid)) {
       return res.status(404).json({ ok: false, error: 'View-once media not found.' })
@@ -3132,7 +3247,7 @@ app.get('/api/commands/catalog', requireAdmin, (req, res) => {
 })
 
 app.get('/api/analytics/messages', requireAdmin, async (req, res) => {
-  try { res.json({ ok: true, ...(await chatStore.analytics({ month: req.query.month, period: req.query.period || 'month', account: req.query.account || 'all' })) }) }
+  try { res.json({ ok: true, ...(await chatStore.analytics({ timeZone: req.query.timeZone, month: req.query.month, period: req.query.period || 'month', account: req.query.account || 'all' })) }) }
   catch (error) { res.status(error.status || 500).json({ ok: false, error: error.status ? error.message : 'Activity report unavailable.' }) }
 })
 
@@ -4123,8 +4238,11 @@ const schedulerRunner = createSchedulerRunner({
 async function shutdown(signal) {
   if (shuttingDown) return
   shuttingDown = true
+  metrics.close()
   for (const client of studioClients) client.close(1001, 'Aharane is shutting down')
   await schedulerRunner.close()
+  await automationQueue.close()
+  await triggerQueue.close()
   await accountRuntime.shutdown()
   await new Promise(resolveClose => server.close(() => resolveClose()))
   logger.info({ event: 'process.stopped', signal })

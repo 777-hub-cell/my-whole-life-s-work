@@ -15,3 +15,8 @@ Consulted 30 November 2026. These are design/engineering references, not claims 
 The existing product already had a sophisticated graph editor and sandbox. Replacing it with a generic form would remove capability. The redesign therefore improves hierarchy, readable controls, command discovery, prefix visibility and accessible interactions while preserving node/edge contracts and the real executor.
 
 Analytics use labelled series and a readable exact-data table, with explicit UTC bounds and provenance notes. This avoids relying on colour or attractive but unsupported historical curves. The chart is native SVG, with no external chart runtime.
+
+## December Personal changes
+
+The pinned npm installation supplied the transport source, type definitions, README and licence. No repository access was required. Message retrieval supports a decrypted stream. Its getHttpStream implementation omits an AbortSignal on the initial fetch, limiting cancellation before response headers arrive.
+WCAG 2.2 informed focus and contrast checks (https://www.w3.org/TR/WCAG22/). Service worker lifecycle guidance informed testing explicit update acceptance (https://developer.mozilla.org/en-US/docs/Web/API/Service_Worker_API/Using_Service_Workers and https://web.dev/learn/pwa/). Node performance hooks provide event loop measurements (https://nodejs.org/api/perf_hooks.html). Stream backpressure and WebSocket receive-side limits informed bounded transfer and socket resynchronisation (https://nodejs.org/api/stream.html and https://developer.mozilla.org/en-US/docs/Web/API/WebSockets_API).

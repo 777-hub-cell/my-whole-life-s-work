@@ -1,3 +1,22 @@
+# Personal Edition measurements, 2 December 2026
+
+Debian 13 x86-64, Node 24.22.3, npm 11.19.1. Synthetic loopback fixtures. Host CPU and memory quotas were unverified. Fresh temporary store for each storage run.
+
+| Workload | Supplied ZIP | Updated source |
+|---|---:|---:|
+| Text append during a 200 ms attachment fetch, median of 10 | 0.250 ms | 0.541 ms |
+| Same workload, maximum | 0.934 ms | 1.345 ms |
+| 100-record burst, elapsed | 17.414 ms | 47.441 ms |
+| Injected message to visible open conversation, one sample | 91.016 ms | 138.947 ms |
+| Warm Private account restart, median of 12 | 152.822 ms | 2.002 ms |
+| Synthetic pairing code generation, median of 4 | 1506.373 ms | 2.425 ms |
+
+The updated store retained all 120 records. Writes were slower in this fixture. A second run concurrent with other verification measured 1.755 ms median, 20.390 ms maximum and 230.722 ms for the burst. The browser comparison has one sample per build. Neither result establishes a network latency or sustained throughput guarantee. See TRANSPORT-RESULTS.md for retry timing and evidence/command-{baseline,after}.json for registry, authorization and execution measurements.
+
+---
+
+## Earlier package records
+
 # Incoming-message performance
 
 Measured locally on 30 November 2026 against development baseline `d97f52ba2da410e215bf4eccd9154d88065b70c2`. Synthetic fixtures contain no personal messages. Raw non-content diagnostic results are in `performance-results.json`.

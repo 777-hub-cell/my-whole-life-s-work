@@ -46,3 +46,25 @@ test('message dedupe rejects malformed identities', async () => {
     await rm(dir, { recursive: true, force: true })
   }
 })
+
+
+test('one-time chat-history seed prevents replay after restart', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'aharane-message-dedupe-seed-'))
+  try {
+    const store = createMessageDedupeStore({ dataDir: dir })
+    assert.equal(await store.needsHistorySeed(), true)
+    await store.seed('public', [
+      { jid: '2348012345678@s.whatsapp.net', id: 'old-command-1' },
+      { jid: '2348012345678@s.whatsapp.net', id: 'old-command-2' },
+    ])
+    assert.equal(await store.claim('public', '2348012345678@s.whatsapp.net', 'old-command-1'), false)
+    assert.equal(await store.completeHistorySeed(), true)
+
+    const afterRestart = createMessageDedupeStore({ dataDir: dir })
+    assert.equal(await afterRestart.needsHistorySeed(), false)
+    assert.equal(await afterRestart.claim('public', '2348012345678@s.whatsapp.net', 'old-command-2'), false)
+    assert.equal(await afterRestart.claim('public', '2348012345678@s.whatsapp.net', 'new-command'), true)
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})

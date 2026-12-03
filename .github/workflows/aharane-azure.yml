@@ -61,7 +61,6 @@ jobs:
 
   diagnose-whatsapp-transport:
     name: Read-only Azure WhatsApp transport diagnostics
-    needs: validate
     if: >-
       github.ref == 'refs/heads/mscc-azure' &&
       github.event_name == 'push' &&

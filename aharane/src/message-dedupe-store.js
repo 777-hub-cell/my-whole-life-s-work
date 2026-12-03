@@ -28,12 +28,14 @@ export function createMessageDedupeStore({
   if (!Number.isInteger(maxEntries) || maxEntries < 100) throw new RangeError('Message dedupe limit must be at least 100.')
 
   const root = join(dataDir, 'automation-dedupe')
+  const migrationFile = join(root, 'chat-history-seeded-v1')
   const files = Object.fromEntries(ACCOUNTS.map(account => [account, join(root, account + '.jsonl')]))
   const seen = Object.fromEntries(ACCOUNTS.map(account => [account, new Map()]))
   const journalLines = { private: 0, public: 0 }
   const storageAvailable = { private: true, public: true }
   const tails = new Map()
   let initPromise = null
+  let historySeeded = false
 
   async function compact(account) {
     const temporary = files[account] + '.' + randomUUID() + '.tmp'
@@ -53,6 +55,10 @@ export function createMessageDedupeStore({
     initPromise = (async () => {
       try {
         await mkdir(root, { recursive: true, mode: 0o700 })
+        historySeeded = await readFile(migrationFile, 'utf8').then(value => value.trim() === '1').catch(error => {
+          if (error?.code === 'ENOENT') return false
+          throw error
+        })
         for (const account of ACCOUNTS) {
           const content = await readFile(files[account], 'utf8').catch(error => {
             if (error?.code === 'ENOENT') return ''
@@ -94,6 +100,59 @@ export function createMessageDedupeStore({
     return next
   }
 
+  async function needsHistorySeed() {
+    await init()
+    return !historySeeded
+  }
+
+  async function seed(accountValue, identities) {
+    const account = accountId(accountValue)
+    await init()
+    const seeded = new Map()
+    for (const identity of Array.isArray(identities) ? identities : []) {
+      const jid = String(identity?.jid || '')
+      const messageId = String(identity?.id || '')
+      if (!validMessageIdentity(jid, messageId)) continue
+      const key = JSON.stringify([jid, messageId])
+      seeded.delete(key)
+      seeded.set(key, 0)
+    }
+    const existing = new Map(seen[account])
+    seen[account].clear()
+    for (const [key, at] of seeded) seen[account].set(key, at)
+    // Previously journaled identities are newer than the one-time history
+    // migration and therefore retain the newest positions in the bounded set.
+    for (const [key, at] of existing) {
+      seen[account].delete(key)
+      seen[account].set(key, at)
+    }
+    while (seen[account].size > maxEntries) seen[account].delete(seen[account].keys().next().value)
+  }
+
+  async function completeHistorySeed() {
+    await init()
+    if (historySeeded) return false
+    try {
+      for (const account of ACCOUNTS) {
+        await enqueue(account, () => compact(account))
+      }
+      const temporary = migrationFile + '.' + randomUUID() + '.tmp'
+      try {
+        await writeFile(temporary, '1\\n', { encoding: 'utf8', mode: 0o600, flag: 'wx' })
+        await rename(temporary, migrationFile)
+        await chmod(migrationFile, 0o600)
+      } finally {
+        await unlink(temporary).catch(() => {})
+      }
+      historySeeded = true
+      return true
+    } catch (error) {
+      logger.warn?.({ event: 'automation-dedupe.history-seed-failed', error: String(error?.message || error) })
+      for (const account of ACCOUNTS) storageAvailable[account] = false
+      return false
+    }
+  }
+
   async function claim(accountValue, jidValue, messageIdValue) {
     const account = accountId(accountValue)
     const jid = String(jidValue || '')
@@ -123,5 +182,5 @@ export function createMessageDedupeStore({
     })
   }
 
-  return { init, claim }
+  return { init, claim, needsHistorySeed, seed, completeHistorySeed }
 }

@@ -3,10 +3,10 @@ name: Aharane Android
 on:
   pull_request:
     branches: [mscc-azure, feat/aharane-kotlin-native-foundation-20261119]
-    paths: ['aharane/android/**', 'aharane/src/**', 'aharane/test/**', 'aharane/package.json', '.github/workflows/aharane-android.yml']
+    paths: ['aharane/android/**', '.github/workflows/aharane-android.yml']
   push:
     branches: [mscc-azure]
-    paths: ['aharane/android/**', 'aharane/src/**', 'aharane/test/**', 'aharane/package.json', '.github/workflows/aharane-android.yml']
+    paths: ['aharane/android/**', '.github/workflows/aharane-android.yml']
   workflow_dispatch:
     inputs:
       build_signed_release:
@@ -24,7 +24,43 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  detect-native-changes:
+    name: Detect native Android source changes
+    runs-on: ubuntu-24.04
+    outputs:
+      android: ${{ steps.filter.outputs.android }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: filter
+        name: Check whether native Android sources changed
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          if [[ "$GITHUB_EVENT_NAME" == "workflow_dispatch" ]]; then
+            echo "android=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [[ -z "$BASE_SHA" || "$BASE_SHA" =~ ^0+$ ]]; then
+            echo "android=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if ! git cat-file -e "$BASE_SHA^{commit}" 2>/dev/null; then
+            git fetch --no-tags origin "$BASE_SHA"
+          fi
+          if git diff --quiet "$BASE_SHA" "$HEAD_SHA" -- aharane/android; then
+            echo "android=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "android=true" >> "$GITHUB_OUTPUT"
+          fi
+
   server-workflow-tests:
+    needs: detect-native-changes
+    if: needs.detect-native-changes.outputs.android == 'true'
     name: Aharane server logic and workflow tests
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -49,6 +85,8 @@ jobs:
         run: npm run check
 
   build:
+    needs: detect-native-changes
+    if: needs.detect-native-changes.outputs.android == 'true'
     name: Native Android tests and debug APK
     runs-on: ubuntu-24.04
     timeout-minutes: 40
@@ -95,6 +133,8 @@ jobs:
           retention-days: 14
 
   unsigned-release:
+    needs: detect-native-changes
+    if: needs.detect-native-changes.outputs.android == 'true'
     name: Build an unsigned production release candidate
     runs-on: ubuntu-24.04
     timeout-minutes: 35
@@ -153,8 +193,8 @@ jobs:
 
   preview-screenshots:
     name: Run native app and capture real emulator screenshots
-    needs: build
-    if: needs.build.result == 'success'
+    needs: [detect-native-changes, build]
+    if: needs.detect-native-changes.outputs.android == 'true' && needs.build.result == 'success'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:

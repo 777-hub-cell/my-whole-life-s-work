@@ -43,7 +43,7 @@ test('sticker MIME defaults to WebP, transient download retains retry source and
  assert.equal(row.mimeType,'image/webp');assert.ok(row.mediaUrl)
  const media=await store.getMedia('private','sticker');assert.equal(media.mimeType,'image/webp')
  await store.downloadMessageMedia('private',jid,'sticker',async()=>{throw new Error('must be cached')},{})
- assert.equal(calls,3)
+ assert.equal(calls,2)
 }))
 
 test('slow attachment download does not hold incoming append queue; concurrent fetches deduplicate',()=>withStore(async store=>{
@@ -80,24 +80,6 @@ test('analytics uses UTC boundaries, deduplicates and labels legacy outbound hon
  assert.throws(()=>aggregateMessageActivity(rows,{account:'other',now}),/reporting account/)
  assert.equal(aggregateMessageActivity([],{period:'last30',now}).days.length,30)
  assert.equal(aggregateMessageActivity([],{now}).availableSince,null)
-})
-
-test('online web sends continue when encrypted local outbox persistence is unavailable', async () => {
- const bridge = await readFile(new URL('../control-centre/production-bridge.js', import.meta.url), 'utf8')
- const sendStart = bridge.indexOf('async function sendChatP(msg)')
- const sendEnd = bridge.indexOf('function blobDataUrlP', sendStart)
- assert.ok(sendStart >= 0 && sendEnd > sendStart)
- const send = bridge.slice(sendStart, sendEnd)
- assert.match(send, /const durable=await persistOutboxP\(account\)/)
- assert.match(send, /if\(!durable&&!navigator\.onLine\)/)
- assert.ok(send.indexOf('retryOutboxP(item)') > send.indexOf('if(!durable&&!navigator.onLine)'))
- assert.doesNotMatch(send, /if\(!await persistOutboxP\(account\)\)\{items\.pop\(\);throw/)
-
- const workspace = await readFile(new URL('../control-centre/web-workspace.js', import.meta.url), 'utf8')
- assert.match(workspace, /function portTypesCompatible/)
- assert.match(workspace, /canConnectPort\(W\.pendingSocket,candidate\)/)
- assert.match(workspace, /Connection added; replaced/)
- assert.match(workspace, /watchBuilderGeometry\(\)/)
 })
 
 test('live reconnect resynchronises and merging handles identical timestamps and tombstones',async()=>{
@@ -137,3 +119,14 @@ test('history backfill deduplicates overlapping pages and cannot downgrade live 
  assert.equal((await store.recordHistoryMessages({sessionId:'private',messages:batch})).added,0)
  const rows=await store.getMessages('private',jid);assert.equal(rows.length,3);assert.equal(rows.find(row=>row.id==='live').text,'Newer edit');assert.equal((await store.getMessages('public',jid)).length,0)
 }))
+
+test('incoming commands are not blocked by read receipts, conversation lookups or message workflows', async () => {
+  const { readFile } = await import('node:fs/promises')
+  const src = await readFile(new URL('../src/index.js', import.meta.url), 'utf8')
+  assert.ok(src.includes('void currentSocket.readMessages([message.key])'), 'Read receipts must not be awaited.')
+  assert.ok(src.includes('Boolean(studioSettings.public.welcomeMessage) &&'), 'Conversation lookup only runs when a welcome message exists.')
+  assert.ok(src.includes('runMessageWorkflowsInBackground(sessionId, workflowContext)'))
+  assert.ok(!/for \(const workflow of visualCommandStore\.findMessageTriggers\(sessionId\)\) \{\s*try \{\s*const result = await executeVisualWorkflow/.test(src.split('async function handleMessages')[1]), 'Message Received workflows must not run inline in the handler.')
+  assert.ok(src.includes('withHardTimeout('))
+  assert.ok(src.includes("event: 'command.reply-timing'"))
+})

@@ -15,3 +15,7 @@ Reviewed 30 November 2026. The production dependency audit (`npm audit --omit=de
 - Archive generation uses explicit source roots, excludes Android/node_modules/auth/data/log/cache locations and credential-like file types, checks symlinks and secret patterns, reads every ZIP entry for integrity, and computes SHA-256. Its exact results accompany the final archive.
 
 The test harness deliberately uses synthetic identities, an ephemeral signed session, temporary auth fixtures and a local event bridge. It binds only to loopback and must not be published. No such fixture is read by the production entry point.
+
+## Personal verification boundary
+
+Source packaging omits the remote deployment script. The runtime transport logger is silenced at socket creation and on media retrieval. The development transport is loaded only in the isolated fixture child. Tests exercised synthetic data. Real WhatsApp credentials, external deployment, and physical-device acceptance were outside this run.

@@ -65,7 +65,7 @@ test('every execution path derives privilege from the canonical evaluator, never
 test('private and public account management is wired into the supplied Studio preview', async () => {
   const html = await read('../control-centre/index.html')
   const bridge = await read('../control-centre/production-bridge.js')
-  assert.ok(html.includes('<title>Aharane Local Studio</title>'))
+  assert.ok(html.includes('<title>Aharane Control Centre</title>'))
   for (const marker of [
     'id="owner-private"',
     'id="owner-public"',

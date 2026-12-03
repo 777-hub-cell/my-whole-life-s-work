@@ -1,3 +1,21 @@
+# Personal Edition acceptance ledger, 2 December 2026
+
+| Requirement group | Status | Evidence or outstanding gate |
+|---|---|---|
+| Source integrity and baseline | VERIFIED | BASELINE-VERIFICATION.md |
+| Account isolation, socket lifecycle, credentials and expiry under injected transport | VERIFIED | TRANSPORT-RESULTS.md and runtime tests |
+| Chat deduplication, history, group subjects, outbox and analytics | IMPLEMENTED | Storage, authorization and browser regression suites. Remote protocol acceptance requires authorised accounts |
+| Five-tab shell, sapphire themes, pairing, files, editor, command builder | IMPLEMENTED | 34 browser tests and VISUAL-QA.md cover selected workflows |
+| Adaptive limits and bounded queues | IMPLEMENTED | Physical constrained, standard and performance stress matrix remains NOT RUN |
+| End-to-end media playback matrix, physical keyboard and comprehensive accessibility audit | NOT RUN | Browser tests cover selected media, emulated viewports and automated accessibility checks |
+| Full-resolution visual inspection of every state | IN PROGRESS | 112 synthetic captures, visual review at contact-sheet level |
+| Live WhatsApp acceptance | NOT RUN | Requires separately authorised test accounts and environment |
+| Community packaging | NOT STARTED | Deferred until Personal acceptance |
+
+---
+
+## Earlier package records
+
 # Product and feature audit
 
 Baseline: development commit `d97f52ba2da410e215bf4eccd9154d88065b70c2`, inspected under `aharane/`. Audit categories below describe the starting defect; result describes the implementation and evidence. “Transport tests” use controlled sockets, not a paired WhatsApp account. Current verification results are recorded separately in `VERIFICATION.md`.

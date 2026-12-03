@@ -13,13 +13,13 @@ const W={
  workflows:[],groups:[],customNodes:[],draft:null,isNew:true,dirty:false,
  loading:false,builderRequest:0,busy:false,builderReady:false,message:'',messageKind:'info',
  validation:null,testResult:null,search:'',category:'All',selectedNodeId:null,
- pendingSocket:null,configNodeId:null,configDraft:null,zoom:.72,drag:null,
+ pendingSocket:null,selectedEdgeId:null,ghost:null,justDragged:false,configNodeId:null,configDraft:null,zoom:.72,drag:null,
  engines:[],enginesReady:false,engine:null,caps:null,engineMode:'list',
  engineMessage:'',engineBusy:false,engineSearch:'',editingId:null,
  editorName:'',editorId:'',editorVersion:'1',editorInputs:'query:string',
  editorOutputs:'results:list',editorHosts:'',
  editorCode:'export async function run(inputs) {\n  return { results: [inputs.query] }\n}',
- engineTestInputs:'{}',engineResult:null,workspaceFraction:.52,resizing:null,wireObserver:null
+ engineTestInputs:'{}',engineResult:null,workspaceFraction:.52,resizing:null
 };
 const esc=v=>String(v==null?'':v).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const clone=v=>JSON.parse(JSON.stringify(v));
@@ -31,7 +31,7 @@ async function api(path,opts){
  if(opts.body&&typeof opts.body!=='string'){opts.headers['Content-Type']='application/json';opts.body=JSON.stringify(opts.body)}
  const response=await fetch('/aharane/api/'+path,opts),raw=await response.text();
  let data={};try{data=raw?JSON.parse(raw):{}}catch{throw new Error('Aharane returned an invalid response.')}
- if(!response.ok)throw new Error(data.error||data.message||('Request failed ('+response.status+').'));
+ if(!response.ok||data?.ok===false)throw new Error(data.error||data.result?.error||data.message||('Request failed ('+response.status+').'));
  return data;
 }
 async function openCommandDirectory(){
@@ -53,18 +53,12 @@ function def(type){
  return custom?.definition||custom||null;
 }
 function selectedNode(){return W.draft?.nodes.find(node=>node.id===W.selectedNodeId)||null}
-function normalizedPortType(type){return type==='text'?'string':type}
-function portTypesCompatible(sourceType,targetType){
- const source=normalizedPortType(sourceType),target=normalizedPortType(targetType);
- return source===target||(source==='image'&&target==='media');
+function markDirty(){
+ W.dirty=true;W.validation=null;W.testResult=null;
+ const label=document.getElementById('wb-save-state');if(label)label.textContent='Unsaved changes';
+ const test=document.querySelector('[data-wb-test]');if(test)test.disabled=true;
+ document.querySelector('.wb-test-result')?.remove();
 }
-function canConnectPort(pending,candidate){
- if(!pending||!candidate||pending.nodeId===candidate.nodeId||pending.direction===candidate.direction)return false;
- const source=pending.direction==='out'?pending:candidate;
- const target=pending.direction==='in'?pending:candidate;
- return portTypesCompatible(source.type,target.type);
-}
-function markDirty(){W.dirty=true;W.validation=null;W.testResult=null}
 function note(message,kind='info'){W.message=message;W.messageKind=kind;renderWorkspace()}
 function nodeAccent(type,category){
  const value=String(category||type||'').toLowerCase();
@@ -79,14 +73,14 @@ function nodeAccent(type,category){
  return'tool';
 }
 function glyph(type){
- if(type.startsWith('trigger.'))return'⚡';
- if(type.startsWith('message.')||type.startsWith('newsletter.'))return'◌';
- if(type.startsWith('contact.')||type.startsWith('group.')||type.startsWith('profile.'))return'♧';
- if(type.startsWith('moderation.'))return'⬡';
- if(type.startsWith('condition.')||type.startsWith('flow.'))return'⑂';
- if(type.startsWith('media.'))return'▧';
- if(type.startsWith('value.'))return'ƒ';
- return'◆';
+ if(type.startsWith('trigger.'))return ico('bolt');
+ if(type.startsWith('message.')||type.startsWith('newsletter.'))return ico('msg');
+ if(type.startsWith('contact.')||type.startsWith('group.')||type.startsWith('profile.'))return ico('people');
+ if(type.startsWith('moderation.'))return ico('shield');
+ if(type.startsWith('condition.')||type.startsWith('flow.'))return ico('branch');
+ if(type.startsWith('media.'))return ico('image');
+ if(type.startsWith('value.'))return ico('func');
+ return ico('diamond');
 }
 function injectHomeEntry(){
  const view=document.getElementById('view');if(!view||S.tab!=='home'||S.sub)return;
@@ -128,6 +122,7 @@ function openWebEngineLibrary(source){
  openWorkspace('web-engines',W.returnTab);void loadEngines();
 }
 function backFromWorkspace(){
+ if(S.sub==='web-builder'&&W.dirty&&!confirm('Discard unsaved command changes?'))return;
  S.sub=null;S.tab=W.returnTab==='files'?'files':'home';
  W.configNodeId=null;W.configDraft=null;W.pendingSocket=null;W.drag=null;
  document.body.classList.remove('aharane-workspace-open');
@@ -166,7 +161,7 @@ function addNode(type){
  if(type==='trigger.message'&&W.account==='private'){note('Private commands are triggered only from the owner self-chat. Message-event triggers are Public only.','error');return}
  const definition=def(type);if(!definition){note('That node is not in the verified node library.','error');return}
  const index=W.draft.nodes.length,viewportWidth=document.getElementById('wb-viewport')?.clientWidth||window.innerWidth,columns=viewportWidth<700?1:3,column=index%columns,row=Math.floor(index/columns);
- const node={id:uid(),type,x:columns===1?70:85+column*305,y:90+row*(columns===1?180:230),config:{}};
+ const node={id:uid(),type,x:columns===1?70:85+column*350,y:90+row*(columns===1?250:290),config:{}};
  const defaults={
   'trigger.command':{command:'hello',aliases:'',chatScope:'direct',maxMessagesPerRun:'10',requireQuoted:'false',requireReply:'false'},
   'trigger.message':{chatScope:'direct',maxMessagesPerRun:'10'},
@@ -206,15 +201,81 @@ function addNode(type){
  }
  W.draft.nodes.push(node);W.selectedNodeId=node.id;W.pendingSocket=null;markDirty();renderWorkspace();
 }
+
+const TYPE_NAMES={exec:'flow',string:'text',boolean:'yes/no',number:'number',message:'message',list:'list',media:'media',image:'image'};
+const typeName=type=>TYPE_NAMES[type]||String(type||'value');
+const WIRE_COLORS={exec:'#64877a',string:'#3f78b9',number:'#a47a35',boolean:'#9868a5',message:'#4a8992',list:'#c0793f',media:'#5b7fc9',image:'#5b7fc9'};
+function nodeTag(node){
+ if(!node)return'Missing node';
+ const index=(W.draft?.nodes||[]).indexOf(node)+1,definition=def(node.type);
+ return(definition?.name||node.type)+' #'+index;
+}
+function portInfo(nodeId,direction,socketId){
+ const node=(W.draft?.nodes||[]).find(item=>item.id===nodeId),definition=node?def(node.type):null;
+ const ports=definition?.ports?.[direction==='out'?'outputs':'inputs']||[],port=ports.find(item=>item.id===socketId);
+ return{node,definition,port,label:port?.label||socketId,type:port?.type||'',tag:nodeTag(node)};
+}
+function edgeColor(edge,type){
+ return edge.fromSocket==='yes'?'#27855e':edge.fromSocket==='no'?'#c14e54':(WIRE_COLORS[type]||'#64877a');
+}
+function describeEdgeFor(edge,nodeId){
+ const from=portInfo(edge.from,'out',edge.fromSocket),to=portInfo(edge.to,'in',edge.toSocket);
+ return edge.from===nodeId?'Out · '+from.label+'  →  '+to.tag+' · '+to.label:'In · '+to.label+'  ←  '+from.tag+' · '+from.label;
+}
+function socketLinks(nodeId,socketId,output){
+ return(W.draft?.edges||[]).filter(edge=>output?(edge.from===nodeId&&edge.fromSocket===socketId):(edge.to===nodeId&&edge.toSocket===socketId));
+}
+function isCompatible(port,node,output){
+ const pending=W.pendingSocket;if(!pending)return false;
+ return !connectionProblem(pending,{direction:output?'out':'in',type:port.type,nodeId:node.id,socketId:port.id});
+}
+
+const TYPE_HELP={
+ exec:['Flow','Decides which node runs next. Connect a Next output to the following node’s In.'],
+ string:['Text','Words or characters, such as a message body, a name or a phone number.'],
+ number:['Number','A numeric value such as a count, a delay or a coordinate.'],
+ boolean:['Yes / No','A true-or-false result.'],
+ message:['Message','A WhatsApp message with its sender, chat, text and attachments.'],
+ list:['List','Several values in order, such as a set of options.'],
+ media:['Media','An image, video, audio clip or document.'],
+ image:['Image','A single picture.']
+};
+const tip={el:null,timer:0};
+function hideTip(){clearTimeout(tip.timer);tip.timer=0;if(tip.el){tip.el.remove();tip.el=null}}
+function showTip(anchor,html){
+ hideTip();if(!anchor||!anchor.isConnected)return;
+ const el=document.createElement('div');el.className='wb-tip';el.setAttribute('role','tooltip');el.innerHTML=html;document.body.appendChild(el);tip.el=el;
+ const a=anchor.getBoundingClientRect(),t=el.getBoundingClientRect();
+ const left=Math.max(8,Math.min(window.innerWidth-t.width-8,a.left+a.width/2-t.width/2));
+ let top=a.top-t.height-12;if(top<8)top=a.bottom+12;
+ el.style.left=left+'px';el.style.top=top+'px';
+}
+function socketTipHtml(sock){
+ const output=sock.dataset.direction==='out',info=portInfo(sock.dataset.node,sock.dataset.direction,sock.dataset.socket);
+ const help=TYPE_HELP[info.type]||[typeName(info.type),'A '+typeName(info.type)+' value.'];
+ const links=socketLinks(sock.dataset.node,sock.dataset.socket,output).map(edge=>{const other=output?portInfo(edge.to,'in',edge.toSocket):portInfo(edge.from,'out',edge.fromSocket);return(output?'→ ':'← ')+other.tag+' · '+other.label});
+ const rule=output?'Drag to a '+help[0].toLowerCase()+' input on another node.':'Accepts '+help[0].toLowerCase()+' outputs from other nodes.';
+ return '<div class="wb-tip-head" style="--sock:'+(WIRE_COLORS[info.type]||'#64877a')+'"><span class="wb-tip-dot"></span><b>'+esc(info.label)+'</b><small>'+(output?'Output':'Input')+' · '+esc(help[0])+'</small></div><p>'+esc(info.port?.description||help[1])+'</p><p class="wb-tip-rule">'+esc(rule)+'</p>'+(links.length?'<ul>'+links.map(line=>'<li>'+esc(line)+'</li>').join('')+'</ul>':'<p class="wb-tip-empty">Not connected yet</p>');
+}
+function wireTipHtml(edgeId){
+ const edge=(W.draft?.edges||[]).find(item=>item.id===edgeId);if(!edge)return'';
+ const from=portInfo(edge.from,'out',edge.fromSocket),to=portInfo(edge.to,'in',edge.toSocket),help=TYPE_HELP[from.type]||[typeName(from.type),''];
+ return '<div class="wb-tip-head" style="--sock:'+edgeColor(edge,from.type)+'"><span class="wb-tip-dot"></span><b>'+esc(help[0])+' connection</b></div><p><b>From</b> '+esc(from.tag+' · '+from.label)+'</p><p><b>To</b> '+esc(to.tag+' · '+to.label)+'</p><p class="wb-tip-rule">Tap to select, then ✕ to remove.</p>';
+}
+function socketRef(button){
+ return{nodeId:button.dataset.node,socketId:button.dataset.socket,direction:button.dataset.direction,type:button.dataset.type,key:button.dataset.node+'|'+button.dataset.socket+'|'+button.dataset.direction};
+}
 function portMarkup(node,definition,direction){
- const ports=definition?.ports?.[direction]||[];if(!ports.length)return'';
- return '<div class="wb-node-port-list '+(direction==='inputs'?'inputs':'outputs')+'">'+ports.map(port=>{
-  const output=direction==='outputs',socketDirection=output?'out':'in',key=node.id+'|'+port.id+'|'+socketDirection;
-  const pending=W.pendingSocket?.key===key;
-  const candidate={nodeId:node.id,socketId:port.id,direction:socketDirection,type:port.type,key};
-  const connectable=Boolean(W.pendingSocket&&!pending&&canConnectPort(W.pendingSocket,candidate));
-  const incompatible=Boolean(W.pendingSocket&&!pending&&!connectable);
-  return '<div class="wb-port-row '+(output?'out':'in')+'"><button type="button" class="wb-socket type-'+esc(port.type)+' '+(pending?'pending':'')+(connectable?' connectable':'')+(incompatible?' incompatible':'')+'" data-wb-socket data-node="'+esc(node.id)+'" data-socket="'+esc(port.id)+'" data-direction="'+socketDirection+'" data-type="'+esc(port.type)+'" aria-label="'+(output?'Output ':'Input ')+esc(port.label||port.id)+(connectable?', compatible connection target':'')+'"></button><span>'+esc(port.label||port.id)+'</span><small>'+esc(port.type)+'</small></div>';
+ const output=direction==='outputs',ports=definition?.ports?.[direction]||[];
+ return '<div class="wb-node-port-list '+(output?'outputs':'inputs')+'">'+ports.map(port=>{
+  const dir=output?'out':'in',key=node.id+'|'+port.id+'|'+dir,pending=W.pendingSocket?.key===key,links=socketLinks(node.id,port.id,output);
+  const mode=!W.pendingSocket||pending?'':isCompatible(port,node,output)?'compatible':'incompatible';
+  const peers=links.map(edge=>{const other=output?portInfo(edge.to,'in',edge.toSocket):portInfo(edge.from,'out',edge.fromSocket);return(output?'→ ':'← ')+other.tag+' · '+other.label});
+  const linkLine=peers.length?'<em class="wb-port-link">'+esc(peers[0])+(peers.length>1?' <span>+'+(peers.length-1)+'</span>':'')+'</em>':'';
+  const aria=(output?'Output ':'Input ')+(port.label||port.id)+', '+typeName(port.type)+(peers.length?', connected: '+peers.join('; '):', not connected');
+  const socket='<button type="button" class="wb-socket type-'+esc(port.type)+(links.length?' connected':'')+(pending?' pending':'')+(mode?' '+mode:'')+'" data-wb-socket data-node="'+esc(node.id)+'" data-socket="'+esc(port.id)+'" data-direction="'+dir+'" data-type="'+esc(port.type)+'" aria-label="'+esc(aria)+'"></button>';
+  const text='<span class="wb-port-text"><span class="wb-port-main"><b>'+esc(port.label||port.id)+'</b><small>'+esc(typeName(port.type))+'</small></span>'+linkLine+'</span>';
+  return '<div class="wb-port-row type-'+esc(port.type)+' '+dir+(links.length?' linked':'')+(mode?' '+mode:'')+(pending?' pending':'')+'">'+(output?text+socket:socket+text)+'</div>';
  }).join('')+'</div>';
 }
 function renderNode(node,index){
@@ -224,7 +285,7 @@ function renderNode(node,index){
  '<header class="wb-node-head" data-wb-drag="'+esc(node.id)+'"><span class="wb-node-icon">'+glyph(node.type)+'</span><span class="wb-node-title"><b>'+esc(definition.name||node.type)+'</b><small>'+esc(definition.description||'')+'</small></span><button type="button" class="wb-node-config" data-wb-config="'+esc(node.id)+'" aria-label="Configure '+esc(definition.name||node.type)+'">⋯</button></header>'+
  '<div class="wb-node-code">'+esc(node.type)+((node.config?.engineVersion||node.config?.nodeVersion)?' · v'+esc(node.config.engineVersion||node.config.nodeVersion):'')+'</div><div class="wb-node-ports">'+portMarkup(node,definition,'inputs')+portMarkup(node,definition,'outputs')+'</div>'+
  (errors.length?'<div class="wb-node-warning">'+esc(errors[0].message||'Check this node')+'</div>':'')+
- '<footer class="wb-node-foot"><span>NODE '+String(index+1).padStart(2,'0')+'</span><span>'+esc(definition.category||'Action')+'</span></footer></article>';
+ '<footer class="wb-node-foot"><span>#'+(index+1)+'</span><span>'+esc(definition.category||'Action')+'</span></footer></article>';
 }
 function libraryMarkup(){
  const categories=['All',...W.groups.map(group=>group.category||group.name).filter(Boolean)];
@@ -303,18 +364,18 @@ function configDialogMarkup(){
  }
  if(node.type==='trigger.command')extra+='<div class="wb-config-section">'+[['requireQuoted','Require a quoted message'],['requireReply','Only accept replies']].map(([key,label])=>'<label class="wb-config-field toggle"><span>'+label+'</span><input type="checkbox" data-wb-config-field="'+key+'" data-type="boolean" '+(String(config[key])==='true'?'checked':'')+'></label>').join('')+'</div>';
  const edges=W.draft.edges.filter(edge=>edge.from===node.id||edge.to===node.id);
- return '<div class="wb-modal-scrim" data-wb-modal-close><section class="wb-config-dialog" role="dialog" aria-modal="true" aria-labelledby="wb-config-title"><header><div class="wb-config-icon accent-'+nodeAccent(node.type,definition.category)+'">'+glyph(node.type)+'</div><div class="wb-config-heading"><small>'+esc(definition.category||'NODE')+'</small><h2 id="wb-config-title">'+esc(definition.name||node.type)+'</h2><p>'+esc(definition.description||'')+'</p></div><button type="button" data-wb-cancel-config aria-label="Close">×</button></header><div class="wb-config-meta"><code>'+esc(node.type)+'</code><span>'+(definition.ports?.inputs||[]).length+' inputs · '+(definition.ports?.outputs||[]).length+' outputs</span></div><div class="wb-config-body"><h3>Settings</h3>'+(fields||'<div class="wb-config-note">This node uses connected typed sockets. Connect compatible outputs and inputs on the canvas.</div>')+extra+'<section><h3>Connections <small>'+edges.length+'</small></h3>'+(edges.length?edges.map(edge=>'<div class="wb-config-edge"><span>'+esc(edge.from===node.id?'Output '+edge.fromSocket+' → '+edge.toSocket:'Input '+edge.toSocket+' ← '+edge.fromSocket)+'</span><button type="button" data-wb-remove-edge="'+esc(edge.id)+'">Remove</button></div>').join(''):'<p class="wb-config-note">Tap an output socket, then a compatible input socket on another node to connect them.</p>')+'</section></div><footer><button type="button" class="wb-action danger" data-wb-delete-node>Delete node</button><button type="button" class="wb-action secondary" data-wb-disconnect>Disconnect</button><span></span><button type="button" class="wb-action secondary" data-wb-cancel-config>Cancel</button><button type="button" class="wb-action primary" data-wb-apply-config>Apply changes</button></footer></section></div>';
+ return '<div class="wb-modal-scrim" data-wb-modal-close><section class="wb-config-dialog" role="dialog" aria-modal="true" aria-labelledby="wb-config-title"><header><div class="wb-config-icon accent-'+nodeAccent(node.type,definition.category)+'">'+glyph(node.type)+'</div><div class="wb-config-heading"><small>'+esc(definition.category||'NODE')+'</small><h2 id="wb-config-title">'+esc(definition.name||node.type)+'</h2><p>'+esc(definition.description||'')+'</p></div><button type="button" data-wb-cancel-config aria-label="Close">×</button></header><div class="wb-config-meta"><code>'+esc(node.type)+'</code><span>'+(definition.ports?.inputs||[]).length+' inputs · '+(definition.ports?.outputs||[]).length+' outputs</span></div><div class="wb-config-body"><h3>Settings</h3>'+(fields||'<div class="wb-config-note">This node uses connected typed sockets. Connect compatible outputs and inputs on the canvas.</div>')+extra+'<section><h3>Connections <small>'+edges.length+'</small></h3>'+(edges.length?edges.map(edge=>'<div class="wb-config-edge"><span>'+esc(describeEdgeFor(edge,node.id))+'</span><button type="button" data-wb-remove-edge="'+esc(edge.id)+'">Remove</button></div>').join(''):'<p class="wb-config-note">Tap an output socket, then a compatible input socket on another node to connect them.</p>')+'</section></div><footer><button type="button" class="wb-action danger" data-wb-delete-node>Delete node</button><button type="button" class="wb-action secondary" data-wb-disconnect>Disconnect</button><span></span><button type="button" class="wb-action secondary" data-wb-cancel-config>Cancel</button><button type="button" class="wb-action primary" data-wb-apply-config>Apply changes</button></footer></section></div>';
 }
 function renderBuilderPage(){
  const workflow=W.draft||newDraft(),nodes=workflow.nodes||[],edges=workflow.edges||[];
  const saved=W.workflows.map(item=>'<option value="'+esc(item.id)+'" '+(!W.isNew&&item.id===workflow.id?'selected':'')+'>'+esc(item.name||item.id)+(item.enabled?' · Active':' · Draft')+'</option>').join('');
  const status=W.message?'<div class="wb-inline-message '+(W.messageKind==='error'?'error':W.messageKind==='success'?'success':'')+'">'+esc(W.message)+'</div>':W.validation?'<div class="wb-inline-message '+(W.validation.valid?'success':'error')+'">'+(W.validation.valid?'Validation passed':'Validation needs attention')+' · '+(W.validation.summary?.errors||0)+' errors · '+(W.validation.summary?.warnings||0)+' warnings</div>':'';
  const issues=[...(W.validation?.errors||[]),...(W.validation?.warnings||[])];
- return '<main class="wb-workspace wb-command-screen"><header class="wb-topbar"><button type="button" class="wb-back" data-wb-back><span>‹</span> Home</button><div class="wb-brand"><small>COMMAND STUDIO</small><h1>Visual command builder</h1></div><div class="wb-top-actions"><button type="button" class="wb-action secondary" data-wb-catalog>Command directory</button><label class="wb-account-switch"><span>ACCOUNT</span><select id="wb-account"><option value="private" '+(W.account==='private'?'selected':'')+'>Private</option><option value="public" '+(W.account==='public'?'selected':'')+'>Public</option></select></label><select id="wb-saved" class="wb-saved-select" aria-label="Saved commands"><option value="">Saved commands…</option>'+saved+'</select><button type="button" class="wb-action secondary" data-wb-new>New</button><button type="button" class="wb-action secondary" data-wb-manage-engines>My Engines</button><button type="button" class="wb-action secondary" data-wb-test '+(W.isNew?'disabled':'')+'>Test</button><button type="button" class="wb-action primary" data-wb-save>'+(W.busy?'Saving…':'Save')+'</button></div></header>'+
- '<div class="wb-command-preview"><span>COMMAND PREVIEW</span><code>'+esc((W.account==='private'?'.':'!')+(nodes.find(node=>node.type==='trigger.command')?.config?.command||'command'))+'</code><small>'+(W.account==='private'?'Owner self-chat only':'Public account · existing authorization applies')+'</small></div><div class="wb-workflow-strip"><div><span class="wb-live-dot"></span><span>'+(W.account==='private'?'Private self-chat':'Public WhatsApp')+'</span><span class="wb-dot-sep">·</span><span>'+nodes.length+' nodes</span><span class="wb-dot-sep">·</span><span>'+edges.length+' connections</span><span class="wb-dot-sep">·</span><span>'+(W.dirty?'Unsaved changes':'Saved')+'</span></div><label class="wb-workflow-name"><span>COMMAND NAME</span><input id="wb-name" value="'+esc(workflow.name)+'" maxlength="80" placeholder="Name this command"></label><label class="wb-enabled"><input id="wb-enabled" type="checkbox" '+(workflow.enabled?'checked':'')+'><span>Enabled</span></label></div>'+status+
- '<div class="wb-builder-layout"><section class="wb-canvas-section"><div class="wb-section-toolbar"><div><small>WORKSPACE</small><b>Build your flow</b></div><span class="wb-hint">Drag nodes · tap sockets to connect · tap a node to configure</span><div class="wb-canvas-tools"><button type="button" data-wb-fit>Fit</button><button type="button" data-wb-zoom="-" title="Zoom out">−</button><span id="wb-zoom-label">'+Math.round(W.zoom*100)+'%</span><button type="button" data-wb-zoom="+" title="Zoom in">＋</button></div></div>'+
- '<div class="wb-viewport" id="wb-viewport"><div class="wb-world-frame" id="wb-world-frame"><div class="wb-world" id="wb-world"><svg class="wb-wires" id="wb-wires" viewBox="0 0 2400 1800" preserveAspectRatio="none"></svg>'+(nodes.length?nodes.map(renderNode).join(''):'<div class="wb-canvas-empty"><span>⌘</span><b>Your command starts here</b><p>Add a trigger from the Node Library, then connect it to actions. Select a node to configure it.</p></div>')+'</div></div><div class="wb-canvas-help">Pan around the canvas · drag a node to arrange your command</div></div>'+
- (W.pendingSocket?'<div class="wb-connect-banner">Choose a compatible '+(W.pendingSocket.direction==='out'?'input':'output')+' socket to finish this connection. <button type="button" data-wb-cancel-connect>Cancel</button></div>':'')+'</section><div class="wb-pane-splitter" data-wb-resize role="separator" aria-orientation="horizontal" aria-label="Resize workspace and node library" tabindex="0"><span></span></div>'+libraryMarkup()+'</div>'+
+ return '<main class="wb-workspace wb-command-screen"><header class="wb-topbar"><button type="button" class="wb-back" data-wb-back><span>‹</span> Home</button><div class="wb-brand"><small>COMMAND STUDIO</small><h1>Visual command builder</h1></div><div class="wb-top-actions"><button type="button" class="wb-action secondary" data-wb-catalog>Command directory</button><label class="wb-account-switch"><span>ACCOUNT</span><select id="wb-account"><option value="private" '+(W.account==='private'?'selected':'')+'>Private</option><option value="public" '+(W.account==='public'?'selected':'')+'>Public</option></select></label><select id="wb-saved" class="wb-saved-select" aria-label="Saved commands"><option value="">Saved commands…</option>'+saved+'</select><button type="button" class="wb-action secondary" data-wb-new>New</button><button type="button" class="wb-action secondary" data-wb-manage-engines>My Engines</button><button type="button" class="wb-action secondary" data-wb-test '+(W.isNew||W.dirty||W.busy?'disabled':'')+'>Test</button><button type="button" class="wb-action primary" data-wb-save>'+(W.busy?'Saving…':'Save')+'</button></div></header>'+
+ '<div class="wb-command-preview"><span>COMMAND PREVIEW</span><code>'+esc((W.account==='private'?'.':'!')+(nodes.find(node=>node.type==='trigger.command')?.config?.command||'command'))+'</code><small>'+(W.account==='private'?'Owner self-chat only':'Public account · existing authorization applies')+'</small></div><div class="wb-workflow-strip"><div><span class="wb-live-dot"></span><span>'+(W.account==='private'?'Private self-chat':'Public WhatsApp')+'</span><span class="wb-dot-sep">·</span><span>'+nodes.length+' nodes</span><span class="wb-dot-sep">·</span><span>'+edges.length+' connections</span><span class="wb-dot-sep">·</span><span id="wb-save-state">'+(W.dirty?'Unsaved changes':W.isNew?'New draft':'Saved')+'</span></div><label class="wb-workflow-name"><span>COMMAND NAME</span><input id="wb-name" value="'+esc(workflow.name)+'" maxlength="80" placeholder="Name this command"></label><label class="wb-enabled"><input id="wb-enabled" type="checkbox" '+(workflow.enabled?'checked':'')+'><span>Enabled</span></label></div>'+status+
+ '<div class="wb-builder-layout"><section class="wb-canvas-section"><div class="wb-section-toolbar"><div><small>WORKSPACE</small><b>Build your flow</b></div><span class="wb-hint">Drag nodes · drag from a socket to connect · tap a node to configure</span><div class="wb-canvas-tools"><button type="button" data-wb-fit>Fit</button><button type="button" data-wb-zoom="-" title="Zoom out">−</button><span id="wb-zoom-label">'+Math.round(W.zoom*100)+'%</span><button type="button" data-wb-zoom="+" title="Zoom in">＋</button></div></div>'+
+ '<div class="wb-viewport" id="wb-viewport"><div class="wb-world-frame" id="wb-world-frame"><div class="wb-world" id="wb-world"><svg class="wb-wires" id="wb-wires" viewBox="0 0 2400 1800" preserveAspectRatio="none"></svg><div class="wb-wire-labels" id="wb-wire-labels"></div>'+(nodes.length?nodes.map(renderNode).join(''):'<div class="wb-canvas-empty"><span>⌘</span><b>Your command starts here</b><p>Add a trigger from the Node Library, then connect it to actions. Select a node to configure it.</p></div>')+'</div></div><div class="wb-canvas-help" aria-hidden="true">'+['exec','string','message','number','boolean'].map(type=>'<span class="wb-legend-item" style="--dot:'+WIRE_COLORS[type]+'"><i></i>'+typeName(type)+'</span>').join('')+'</div></div>'+
+ (W.pendingSocket?(()=>{const info=portInfo(W.pendingSocket.nodeId,W.pendingSocket.direction,W.pendingSocket.socketId);return'<div class="wb-connect-banner" role="status"><span>Connecting <b>'+esc(info.tag)+' · '+esc(info.label)+'</b> <em>'+esc(typeName(W.pendingSocket.type))+'</em> — tap a glowing '+(W.pendingSocket.direction==='out'?'input':'output')+' socket</span><button type="button" data-wb-cancel-connect>Cancel</button></div>'})():'')+'</section><div class="wb-pane-splitter" data-wb-resize role="separator" aria-orientation="horizontal" aria-label="Resize workspace and node library" tabindex="0"><span></span></div>'+libraryMarkup()+'</div>'+
  (issues.length?'<section class="wb-validation-panel"><b>Validation</b>'+issues.map(item=>'<div class="wb-validation-row"><span class="'+(item.severity==='warning'?'warn':'error')+'">'+esc(item.severity||'error')+'</span><div>'+esc(item.message||'')+'<small>'+esc(item.fix||'')+'</small></div></div>').join('')+'</section>':'')+
  (W.testResult?'<section class="wb-test-result"><b>Latest safe test</b><pre>'+esc(JSON.stringify(W.testResult,null,2))+'</pre></section>':'')+(W.configNodeId?configDialogMarkup():'')+'</main>';
 }
@@ -328,47 +389,95 @@ function applyPaneSplit(){
 function updateZoom(){
  const frame=document.getElementById('wb-world-frame'),world=document.getElementById('wb-world'),label=document.getElementById('wb-zoom-label');
  if(frame){frame.style.width=(2400*W.zoom)+'px';frame.style.height=(1800*W.zoom)+'px'}
- if(world)world.style.transform='scale('+W.zoom+')';
+ if(world){world.style.transform='scale('+W.zoom+')';world.style.setProperty('--inv',String(Math.min(1.6,Math.max(1,1/W.zoom))));world.dataset.far=W.zoom<.5?'true':'false'}
  if(label)label.textContent=Math.round(W.zoom*100)+'%';
 }
-function watchBuilderGeometry(){
- if(typeof ResizeObserver==='undefined')return;
- const viewport=document.getElementById('wb-viewport'),world=document.getElementById('wb-world');
- if(!viewport||!world)return;
- W.wireObserver=new ResizeObserver(()=>{if(S.sub==='web-builder')requestAnimationFrame(drawWires)});
- [viewport,world,...world.querySelectorAll('[data-wb-node]')].forEach(element=>W.wireObserver.observe(element));
+function socketCenter(el,screenToCanvas){
+ const box=el.getBoundingClientRect();
+ return new DOMPoint(box.left+box.width/2,box.top+box.height/2).matrixTransform(screenToCanvas);
 }
-window.addEventListener('resize',()=>{if(S.sub==='web-builder')requestAnimationFrame(drawWires)});
 function drawWires(){
- const world=document.getElementById('wb-world'),svg=document.getElementById('wb-wires');if(!world||!svg)return;
- const rect=world.getBoundingClientRect(),paths=[];
+ const world=document.getElementById('wb-world'),svg=document.getElementById('wb-wires'),labels=document.getElementById('wb-wire-labels');if(!world||!svg)return;
+ const matrix=svg.getScreenCTM();if(!matrix)return;const screenToCanvas=matrix.inverse();
+ const focusEdge=W.selectedEdgeId,focusNode=W.selectedNodeId,hasFocus=Boolean(focusEdge||focusNode);
+ const bendOf=(x1,x2)=>Math.max(48,Math.abs(x2-x1)*.5);
+ const curve=(x1,y1,x2,y2)=>{const bend=bendOf(x1,x2);return'M'+x1+' '+y1+' C'+(x1+bend)+' '+y1+' '+(x2-bend)+' '+y2+' '+x2+' '+y2};
+ const bez=(a,b,t)=>{const bend=bendOf(a.x,b.x),u=1-t;return{x:u*u*u*a.x+3*u*u*t*(a.x+bend)+3*u*t*t*(b.x-bend)+t*t*t*b.x,y:u*u*u*a.y+3*u*u*t*a.y+3*u*t*t*b.y+t*t*t*b.y}};
+ const items=[];
  (W.draft?.edges||[]).forEach(edge=>{
   const from=document.querySelector('[data-wb-socket][data-node="'+CSS.escape(edge.from)+'"][data-socket="'+CSS.escape(edge.fromSocket)+'"][data-direction="out"]');
   const to=document.querySelector('[data-wb-socket][data-node="'+CSS.escape(edge.to)+'"][data-socket="'+CSS.escape(edge.toSocket)+'"][data-direction="in"]');
   if(!from||!to)return;
-  const a=from.getBoundingClientRect(),b=to.getBoundingClientRect();
-  const x1=(a.left+a.width/2-rect.left)/W.zoom,y1=(a.top+a.height/2-rect.top)/W.zoom,x2=(b.left+b.width/2-rect.left)/W.zoom,y2=(b.top+b.height/2-rect.top)/W.zoom;
-  const bend=Math.max(38,Math.abs(x2-x1)*.48);
-  const color=edge.fromSocket==='yes'?'#27855e':edge.fromSocket==='no'?'#c14e54':from.dataset.type==='string'?'#3f78b9':from.dataset.type==='number'?'#a47a35':from.dataset.type==='boolean'?'#9868a5':from.dataset.type==='message'?'#4a8992':'#64877a';
-  paths.push('<path d="M'+x1+' '+y1+' C'+(x1+bend)+' '+y1+' '+(x2-bend)+' '+y2+' '+x2+' '+y2+'" stroke="'+color+'" stroke-width="2.5" fill="none" stroke-linecap="round"/><circle cx="'+x2+'" cy="'+y2+'" r="4" fill="'+color+'"/>');
+  const a=socketCenter(from,screenToCanvas),b=socketCenter(to,screenToCanvas),picked=edge.id===focusEdge;
+  const related=picked||(!focusEdge&&focusNode&&(edge.from===focusNode||edge.to===focusNode));
+  items.push({edge,a,b,picked,color:edgeColor(edge,from.dataset.type),state:related?'active':hasFocus?'dim':'',source:portInfo(edge.from,'out',edge.fromSocket),target:portInfo(edge.to,'in',edge.toSocket)});
  });
- svg.innerHTML=paths.join('');
+ // --- label layout: slide each label along its wire, then stack, to avoid overlaps ---
+ const inv=Math.min(1.6,Math.max(1,1/W.zoom)),far=W.zoom<.5,gap=6;
+ const nodes=[...world.querySelectorAll('.wb-node-card')].map(el=>({x:el.offsetLeft,y:el.offsetTop,w:el.offsetWidth,h:el.offsetHeight})).filter(r=>r.w>0&&r.h>0);
+ const placed=[],previous=W.labelT||{},nextT={};
+ const overlap=(r,o)=>Math.max(0,Math.min(r.x+r.w,o.x+o.w)-Math.max(r.x,o.x))*Math.max(0,Math.min(r.y+r.h,o.y+o.h)-Math.max(r.y,o.y));
+ const order=items.slice().sort((x,y)=>(y.picked-x.picked)||(Number(y.state==='active')-Number(x.state==='active')));
+ order.forEach(item=>{
+  const width=(far?34:Math.min(300,(item.source.label.length+item.target.label.length)*6.4+52))*inv,height=28*inv;
+  const box=(x,y)=>({x:x-width/2-gap,y:y-height/2-gap,w:width+gap*2,h:height+gap*2});
+  const cost=r=>placed.reduce((sum,o)=>sum+overlap(r,o)*4,0)+nodes.reduce((sum,o)=>sum+overlap(r,o),0);
+  const ts=[.5,.42,.58,.34,.66,.27,.73,.22,.78];if(previous[item.edge.id]!=null)ts.unshift(previous[item.edge.id]);
+  let best=null;
+  for(const t of ts){const pt=bez(item.a,item.b,t),c=cost(box(pt.x,pt.y));if(!best||c<best.c){best={t,x:pt.x,y:pt.y,c}}if(c===0)break}
+  if(best.c>0){
+   const step=height+gap,base=bez(item.a,item.b,best.t);
+   for(const k of [1,-1,2,-2,3,-3,4,-4]){const c=cost(box(base.x,base.y+k*step));if(c<best.c){best={t:best.t,x:base.x,y:base.y+k*step,c,base}}if(c===0)break}
+  }
+  const onCurve=bez(item.a,item.b,best.t);
+  item.px=Math.round(best.x);item.py=Math.round(best.y);item.leader=Math.hypot(best.x-onCurve.x,best.y-onCurve.y)>height*.6?onCurve:null;
+  if(!item.leader)nextT[item.edge.id]=best.t;
+  placed.push(box(best.x,best.y));
+ });
+ W.labelT=nextT;
+ const paths=[],pills=[];
+ items.forEach(item=>{
+  const{edge,a,b,picked,color,state,source,target}=item,d=curve(a.x,a.y,b.x,b.y),summary=source.tag+' · '+source.label+' → '+target.tag+' · '+target.label;
+  paths.push('<g class="wb-wire '+state+(picked?' picked':'')+'" style="--wire:'+color+'" data-wb-wire="'+esc(edge.id)+'"><path class="wb-wire-hit" d="'+d+'"/><path class="wb-wire-glow" d="'+d+'"/><path class="wb-wire-line" d="'+d+'"/><circle class="wb-wire-start" cx="'+a.x+'" cy="'+a.y+'" r="4"/><circle class="wb-wire-end" cx="'+b.x+'" cy="'+b.y+'" r="5.5"/>'+(item.leader?'<path class="wb-wire-leader" d="M'+Math.round(item.leader.x)+' '+Math.round(item.leader.y)+' L'+item.px+' '+item.py+'"/><circle class="wb-wire-tick" cx="'+Math.round(item.leader.x)+'" cy="'+Math.round(item.leader.y)+'" r="3"/>':'')+'</g>');
+  pills.push('<div class="wb-wire-pill '+state+(picked?' picked':'')+'" data-wb-pill="'+esc(edge.id)+'" style="left:'+item.px+'px;top:'+item.py+'px;--wire:'+color+'"><button type="button" class="wb-pill-main" data-wb-wire="'+esc(edge.id)+'" aria-label="Connection: '+esc(summary)+'"><span class="wb-pill-short">'+esc(source.label)+'</span><i>→</i><span class="wb-pill-short">'+esc(target.label)+'</span><span class="wb-pill-long">'+esc(summary)+'</span></button>'+(picked?'<button type="button" class="wb-pill-x" data-wb-remove-edge="'+esc(edge.id)+'" aria-label="Remove this connection">✕</button>':'')+'</div>');
+ });
+ const pending=W.pendingSocket;
+ if(pending&&W.ghost){
+  const el=document.querySelector('[data-wb-socket][data-node="'+CSS.escape(pending.nodeId)+'"][data-socket="'+CSS.escape(pending.socketId)+'"][data-direction="'+pending.direction+'"]');
+  if(el){const a=socketCenter(el,screenToCanvas),g=W.ghost,out=pending.direction==='out';paths.push('<path class="wb-wire-ghost" style="--wire:'+(WIRE_COLORS[pending.type]||'#64877a')+'" d="'+(out?curve(a.x,a.y,g.x,g.y):curve(g.x,g.y,a.x,a.y))+'"/>')}
+ }
+ svg.innerHTML=paths.join('');if(labels)labels.innerHTML=pills.join('');
 }
 function fitCanvas(){
  const viewport=document.getElementById('wb-viewport');if(!viewport||!W.draft?.nodes?.length)return;
- const minX=Math.min(...W.draft.nodes.map(node=>Number(node.x)||0)),minY=Math.min(...W.draft.nodes.map(node=>Number(node.y)||0));
- const maxX=Math.max(...W.draft.nodes.map(node=>(Number(node.x)||0)+270)),maxY=Math.max(...W.draft.nodes.map(node=>(Number(node.y)||0)+190));
- W.zoom=Math.min(1.25,Math.max(.28,Math.min((viewport.clientWidth-100)/(maxX-minX+180),(viewport.clientHeight-90)/(maxY-minY+140))));
- updateZoom();requestAnimationFrame(()=>{viewport.scrollLeft=Math.max(0,minX*W.zoom-60);viewport.scrollTop=Math.max(0,minY*W.zoom-50);drawWires()});
+ const cards=[...viewport.querySelectorAll('.wb-node-card')];if(!cards.length)return;
+ const left=Math.min(...cards.map(card=>card.offsetLeft)),top=Math.min(...cards.map(card=>card.offsetTop));
+ const right=Math.max(...cards.map(card=>card.offsetLeft+card.offsetWidth)),bottom=Math.max(...cards.map(card=>card.offsetTop+card.offsetHeight));
+ const margin=14;
+ W.zoom=Math.min(1.25,Math.max(.28,Math.min((viewport.clientWidth-2*margin)/(right-left),(viewport.clientHeight-2*margin)/(bottom-top))));
+ updateZoom();requestAnimationFrame(()=>{
+  viewport.scrollLeft=Math.max(0,(left+right)*W.zoom/2-viewport.clientWidth/2);
+  viewport.scrollTop=Math.max(0,(top+bottom)*W.zoom/2-viewport.clientHeight/2);
+  drawWires();
+ });
+}
+let wireObserver, resizeFrame;
+function observePorts(view) {
+ wireObserver?.disconnect();cancelAnimationFrame(resizeFrame);
+ if (!window.ResizeObserver || !view.querySelector('#wb-world')) return;
+ wireObserver=new ResizeObserver(()=>{
+  cancelAnimationFrame(resizeFrame);resizeFrame=requestAnimationFrame(drawWires);
+ });
+ for(const card of view.querySelectorAll('.wb-node-card')) wireObserver.observe(card);
 }
 function renderWorkspace(){
- W.wireObserver?.disconnect();W.wireObserver=null;
- nav();if(typeof pill==='function')pill();
+ hideTip();nav();if(typeof pill==='function')pill();
  const view=document.getElementById('view');if(!view)return;
  document.body.classList.add('aharane-workspace-open');view.className='pg wb-view';
  if(S.sub==='web-builder'){
+  const keep=(()=>{const vp=document.getElementById('wb-viewport'),lib=document.querySelector('.wb-lib-scroll'),chips=document.querySelector('.wb-category-chips');return W.draft&&vp?{l:vp.scrollLeft,t:vp.scrollTop,ll:lib?lib.scrollTop:0,cl:chips?chips.scrollLeft:0}:null})();
   view.innerHTML=W.draft?renderBuilderPage():'<main class="wb-workspace"><div class="wb-topbar"><button class="wb-back" data-wb-back>‹ Home</button><h1>Visual command builder</h1></div><div class="wb-loading">Loading your command library…</div></main>';
-  bindBuilder();if(W.draft){applyPaneSplit();updateZoom();watchBuilderGeometry();requestAnimationFrame(()=>requestAnimationFrame(drawWires))}if(!W.builderReady&&!W.loading)void loadBuilder();
+  bindBuilder();if(W.draft){applyPaneSplit();updateZoom();if(keep){const vp=document.getElementById('wb-viewport'),lib=document.querySelector('.wb-lib-scroll'),chips=document.querySelector('.wb-category-chips');if(vp){vp.scrollLeft=keep.l;vp.scrollTop=keep.t}if(lib)lib.scrollTop=keep.ll;if(chips)chips.scrollLeft=keep.cl}requestAnimationFrame(drawWires)}observePorts(view);if(!W.builderReady&&!W.loading)void loadBuilder();
  }else if(S.sub==='web-engines'){
   view.innerHTML='<main class="wb-workspace wb-engine-screen">'+renderEnginePage()+'</main>';
   bindEnginePage();if(!W.enginesReady&&!W.engineBusy)void loadEngines();
@@ -376,30 +485,20 @@ function renderWorkspace(){
 }
 function connectSockets(button){
  const current={nodeId:button.dataset.node,socketId:button.dataset.socket,direction:button.dataset.direction,type:button.dataset.type,key:button.dataset.node+'|'+button.dataset.socket+'|'+button.dataset.direction};
- if(!W.pendingSocket){W.pendingSocket=current;W.message='Choose one of the highlighted compatible sockets.';W.messageKind='info';renderWorkspace();return}
- const first=W.pendingSocket;
- if(first.key===current.key){W.pendingSocket=null;W.message='Connection cancelled.';W.messageKind='info';renderWorkspace();return}
+ if(!W.pendingSocket){W.pendingSocket=current;renderWorkspace();return}
+ const first=W.pendingSocket;if(first.key===current.key){W.pendingSocket=null;renderWorkspace();return}
+ tryConnect(first,current);
+}
+function connectionProblem(first,current){
+ return AharaneCore.connectionProblem(first,current,W.draft.edges,edge=>portInfo(edge.from,'out',edge.fromSocket).type==='exec');
+}
+function tryConnect(first,current){
+ const problem=connectionProblem(first,current);
+ if(problem){W.pendingSocket=null;W.ghost=null;note(problem,'error');return}
  const output=first.direction==='out'?first:current.direction==='out'?current:null;
  const input=first.direction==='in'?first:current.direction==='in'?current:null;
- if(!output||!input||output.nodeId===input.nodeId){
-  note('Choose a highlighted socket on a different node and in the opposite direction.','error');return;
- }
- if(!portTypesCompatible(output.type,input.type)){
-  note('These socket types cannot connect ('+output.type+' → '+input.type+'). Choose a highlighted socket or cancel.','error');return;
- }
- const duplicate=W.draft.edges.some(edge=>edge.from===output.nodeId&&edge.fromSocket===output.socketId&&edge.to===input.nodeId&&edge.toSocket===input.socketId);
- if(duplicate){W.pendingSocket=null;note('Those sockets are already connected.','info');return}
- let replaced=0;
- W.draft.edges=W.draft.edges.filter(edge=>{
-  const fillsInput=edge.to===input.nodeId&&edge.toSocket===input.socketId;
-  const occupiesExecOutput=output.type==='exec'&&edge.from===output.nodeId&&edge.fromSocket===output.socketId;
-  if(fillsInput||occupiesExecOutput){replaced++;return false}
-  return true;
- });
  W.draft.edges.push({id:uid(),from:output.nodeId,fromSocket:output.socketId,to:input.nodeId,toSocket:input.socketId});
- W.pendingSocket=null;markDirty();
- W.message=replaced?'Connection added; replaced '+replaced+' existing connection'+(replaced===1?'':'s')+'.':'Connection added.';
- W.messageKind='success';renderWorkspace();
+ const made=W.draft.edges[W.draft.edges.length-1],from=portInfo(made.from,'out',made.fromSocket),to=portInfo(made.to,'in',made.toSocket);W.pendingSocket=null;W.ghost=null;W.selectedEdgeId=made.id;markDirty();W.message='Connected '+from.tag+' · '+from.label+' → '+to.tag+' · '+to.label;W.messageKind='success';renderWorkspace();
 }
 function updateConfigField(target){
  if(!W.configDraft)return;
@@ -431,11 +530,88 @@ function deleteConfiguredNode(){
  if(W.selectedNodeId===id)W.selectedNodeId=null;
  W.configNodeId=null;W.configDraft=null;W.pendingSocket=null;markDirty();renderWorkspace();
 }
+function syncSocketStates(){
+ const pending=W.pendingSocket;
+ document.querySelectorAll('#wb-world .wb-port-row').forEach(row=>{
+  const sock=row.querySelector('[data-wb-socket]');if(!sock)return;
+  const key=sock.dataset.node+'|'+sock.dataset.socket+'|'+sock.dataset.direction,isPending=Boolean(pending&&pending.key===key);
+  const ok=Boolean(pending&&!isPending&&!connectionProblem(pending,socketRef(sock)));
+  row.classList.toggle('pending',isPending);row.classList.toggle('compatible',ok);row.classList.toggle('incompatible',Boolean(pending)&&!isPending&&!ok);
+  sock.classList.toggle('pending',isPending);sock.classList.toggle('compatible',ok);sock.classList.toggle('incompatible',Boolean(pending)&&!isPending&&!ok);
+ });
+}
+function linkTargetAt(x,y){
+ const el=typeof document.elementFromPoint==='function'?document.elementFromPoint(x,y):null;if(!el)return null;
+ return el.closest('[data-wb-socket]')||el.closest('.wb-port-row')?.querySelector('[data-wb-socket]')||null;
+}
+function setGhostFrom(event){
+ const world=document.getElementById('wb-world');if(!world)return;
+ const box=world.getBoundingClientRect();W.ghost={x:(event.clientX-box.left)/W.zoom,y:(event.clientY-box.top)/W.zoom};
+ if(!W.ghostFrame)W.ghostFrame=requestAnimationFrame(()=>{W.ghostFrame=0;drawWires()});
+}
+function moveLink(event){
+ const link=W.linkDrag,dist=Math.hypot(event.clientX-link.startX,event.clientY-link.startY);
+ if(!link.active){
+  if(dist<7)return;
+  link.active=true;clearTimeout(W.pressTimer);hideTip();W.pendingSocket=link.ref;W.selectedEdgeId=null;
+  document.body.classList.add('wb-linking');syncSocketStates();
+ }
+ setGhostFrom(event);
+ const viewport=document.getElementById('wb-viewport');
+ if(viewport){const box=viewport.getBoundingClientRect(),edge=44;
+  if(event.clientX<box.left+edge)viewport.scrollLeft-=14;else if(event.clientX>box.right-edge)viewport.scrollLeft+=14;
+  if(event.clientY<box.top+edge)viewport.scrollTop-=14;else if(event.clientY>box.bottom-edge)viewport.scrollTop+=14;
+ }
+ const target=linkTargetAt(event.clientX,event.clientY);
+ document.querySelectorAll('.wb-port-row.hover-target').forEach(row=>row.classList.remove('hover-target'));
+ if(target&&target.classList.contains('compatible'))target.closest('.wb-port-row')?.classList.add('hover-target');
+}
+function finishLink(event,cancel){
+ const link=W.linkDrag;W.linkDrag=null;if(!link)return;
+ clearTimeout(W.pressTimer);document.body.classList.remove('wb-linking');
+ try{link.el.releasePointerCapture(link.pointerId)}catch{}
+ if(!link.active)return;
+ W.justDragged=true;setTimeout(()=>{W.justDragged=false},140);
+ const first=W.pendingSocket,target=cancel?null:linkTargetAt(event.clientX,event.clientY);
+ W.ghost=null;
+ if(first&&target){const second=socketRef(target);if(second.key!==first.key){tryConnect(first,second);return}}
+ W.pendingSocket=null;renderWorkspace();
+}
+function installTips(){
+ if(window.__aharaneBuilderTips)return;window.__aharaneBuilderTips=true;
+ const idle=()=>S.sub==='web-builder'&&W.draft&&!W.linkDrag?.active&&!W.drag&&!W.configNodeId;
+ document.addEventListener('pointerover',event=>{
+  if(!idle()||event.pointerType==='touch')return;
+  const row=event.target.closest?.('.wb-port-row'),pill=event.target.closest?.('.wb-pill-main');
+  if(row){const sock=row.querySelector('[data-wb-socket]');if(!sock)return;clearTimeout(tip.timer);tip.timer=setTimeout(()=>{if(idle())showTip(sock,socketTipHtml(sock))},280)}
+  else if(pill){clearTimeout(tip.timer);tip.timer=setTimeout(()=>{if(idle())showTip(pill,wireTipHtml(pill.dataset.wbWire))},280)}
+ });
+ document.addEventListener('pointerout',event=>{
+  if(event.pointerType==='touch')return;
+  const from=event.target.closest?.('.wb-port-row,.wb-pill-main');if(!from)return;
+  const into=event.relatedTarget?.closest?.('.wb-port-row,.wb-pill-main');if(into===from)return;
+  hideTip();
+ });
+ document.addEventListener('focusin',event=>{const sock=event.target.closest?.('[data-wb-socket]');if(sock&&idle()&&sock.matches(':focus-visible'))showTip(sock,socketTipHtml(sock))});
+ document.addEventListener('focusout',event=>{if(event.target.closest?.('[data-wb-socket]'))hideTip()});
+ window.addEventListener('scroll',hideTip,true);
+}
 function bindBuilder(){
  const view=document.getElementById('view');if(!view)return;
+ installTips();
+ if(!window.__aharaneBuilderKeys){window.__aharaneBuilderKeys=true;document.addEventListener('keydown',event=>{
+  if(S.sub!=='web-builder'||!W.draft||W.configNodeId)return;
+  const tag=(event.target.tagName||'').toLowerCase();if(tag==='input'||tag==='textarea'||tag==='select')return;
+  if(event.key==='Escape')hideTip();
+  if(event.key==='Escape'&&(W.pendingSocket||W.selectedEdgeId||W.selectedNodeId)){W.pendingSocket=null;W.ghost=null;W.selectedEdgeId=null;W.selectedNodeId=null;renderWorkspace()}
+  else if((event.key==='Delete'||event.key==='Backspace')&&W.selectedEdgeId){event.preventDefault();W.draft.edges=W.draft.edges.filter(edge=>edge.id!==W.selectedEdgeId);W.selectedEdgeId=null;markDirty();renderWorkspace()}
+ })}
  view.onclick=async event=>{
-  const button=event.target.closest('[data-wb-catalog],[data-wb-back],[data-wb-save],[data-wb-test],[data-wb-add],[data-wb-category],[data-wb-manage-engines],[data-wb-config],[data-wb-open-config],[data-wb-apply-config],[data-wb-cancel-config],[data-wb-delete-node],[data-wb-disconnect],[data-wb-remove-edge],[data-wb-modal-close],[data-wb-socket],[data-wb-new],[data-wb-fit],[data-wb-zoom],[data-wb-cancel-connect],[data-wb-scope]');
-  if(!button)return;
+  const button=event.target.closest('[data-wb-catalog],[data-wb-back],[data-wb-save],[data-wb-test],[data-wb-add],[data-wb-category],[data-wb-manage-engines],[data-wb-config],[data-wb-open-config],[data-wb-apply-config],[data-wb-cancel-config],[data-wb-delete-node],[data-wb-disconnect],[data-wb-remove-edge],[data-wb-modal-close],[data-wb-socket],[data-wb-new],[data-wb-fit],[data-wb-zoom],[data-wb-cancel-connect],[data-wb-scope],[data-wb-wire]');
+  if(W.busy)return;
+  if(!button){if(event.target.closest('#wb-viewport')&&(W.selectedNodeId||W.selectedEdgeId||W.pendingSocket)&&!W.justDragged){W.selectedNodeId=null;W.selectedEdgeId=null;W.pendingSocket=null;W.ghost=null;renderWorkspace()}return}
+  if(button.dataset.wbWire&&!button.dataset.wbRemoveEdge){W.selectedEdgeId=W.selectedEdgeId===button.dataset.wbWire?null:button.dataset.wbWire;W.selectedNodeId=null;renderWorkspace();return}
+  if(button.dataset.wbOpenConfig&&W.justDragged)return;
   if(button.hasAttribute('data-wb-back')){backFromWorkspace();return}
   if(button.hasAttribute('data-wb-save')){await saveWorkflow();return}
   if(button.hasAttribute('data-wb-test')){await testWorkflow();return}
@@ -444,21 +620,21 @@ function bindBuilder(){
   if(button.hasAttribute('data-wb-catalog')){void openCommandDirectory();return}
   if(button.hasAttribute('data-wb-manage-engines')){openWebEngineLibrary('builder');return}
   if(button.dataset.wbScope){W.configDraft.chatScope=button.dataset.wbScope;renderWorkspace();return}
-  if(button.dataset.wbConfig||button.dataset.wbOpenConfig){const id=button.dataset.wbConfig||button.dataset.wbOpenConfig,node=W.draft.nodes.find(item=>item.id===id);if(node){W.selectedNodeId=id;W.configNodeId=id;W.configDraft=clone(node.config||{});renderWorkspace()}return}
+  if(button.dataset.wbConfig||button.dataset.wbOpenConfig){const id=button.dataset.wbConfig||button.dataset.wbOpenConfig,node=W.draft.nodes.find(item=>item.id===id);if(node){W.selectedNodeId=id;W.selectedEdgeId=null;W.configNodeId=id;W.configDraft=clone(node.config||{});renderWorkspace()}return}
   if(button.hasAttribute('data-wb-cancel-config')){W.configNodeId=null;W.configDraft=null;renderWorkspace();return}
   if(button.hasAttribute('data-wb-modal-close')&&event.target===button){W.configNodeId=null;W.configDraft=null;renderWorkspace();return}
   if(button.hasAttribute('data-wb-apply-config')){applyNodeConfig();return}
   if(button.hasAttribute('data-wb-delete-node')){deleteConfiguredNode();return}
   if(button.hasAttribute('data-wb-disconnect')){const id=W.configNodeId;W.draft.edges=W.draft.edges.filter(edge=>edge.from!==id&&edge.to!==id);W.configNodeId=null;W.configDraft=null;W.pendingSocket=null;markDirty();renderWorkspace();return}
-  if(button.dataset.wbRemoveEdge){W.draft.edges=W.draft.edges.filter(edge=>edge.id!==button.dataset.wbRemoveEdge);markDirty();renderWorkspace();return}
-  if(button.hasAttribute('data-wb-socket')){connectSockets(button);return}
+  if(button.dataset.wbRemoveEdge){W.draft.edges=W.draft.edges.filter(edge=>edge.id!==button.dataset.wbRemoveEdge);if(W.selectedEdgeId===button.dataset.wbRemoveEdge)W.selectedEdgeId=null;markDirty();renderWorkspace();return}
+  if(button.hasAttribute('data-wb-socket')){if(W.justDragged)return;connectSockets(button);return}
   if(button.hasAttribute('data-wb-new')){if(W.dirty&&!confirm('Discard unsaved command changes and create a new command?'))return;W.draft=newDraft(W.account);W.isNew=true;W.dirty=false;W.validation=null;W.testResult=null;W.selectedNodeId=null;W.message='';renderWorkspace();return}
   if(button.hasAttribute('data-wb-fit')){fitCanvas();return}
   if(button.dataset.wbZoom){W.zoom=Math.min(1.5,Math.max(.28,W.zoom+(button.dataset.wbZoom==='+'?.1:-.1)));updateZoom();requestAnimationFrame(drawWires);return}
-  if(button.hasAttribute('data-wb-cancel-connect')){W.pendingSocket=null;renderWorkspace();return}
+  if(button.hasAttribute('data-wb-cancel-connect')){W.pendingSocket=null;W.ghost=null;renderWorkspace();return}
  };
  view.onchange=event=>{
-  const target=event.target;
+  const target=event.target;if(W.busy)return;
   if(target.id==='wb-account'){switchBuilderAccount(target.value);return}
   if(target.id==='wb-saved'&&target.value)loadWorkflow(target.value);
   if(target.id==='wb-enabled'&&W.draft){W.draft.enabled=target.checked;markDirty()}
@@ -471,6 +647,13 @@ function bindBuilder(){
   if(target.dataset.wbConfigField)updateConfigField(target);
  };
  view.onpointerdown=event=>{
+  const socket=event.target.closest('[data-wb-socket]');
+  if(socket&&event.button===0&&W.draft){
+   hideTip();W.linkDrag={pointerId:event.pointerId,ref:socketRef(socket),startX:event.clientX,startY:event.clientY,active:false,el:socket};
+   try{socket.setPointerCapture(event.pointerId)}catch{}
+   if(event.pointerType==='touch'){clearTimeout(W.pressTimer);W.pressTimer=setTimeout(()=>{if(W.linkDrag&&!W.linkDrag.active){W.justDragged=true;showTip(socket,socketTipHtml(socket));setTimeout(hideTip,2600);setTimeout(()=>{W.justDragged=false},2700)}},480)}
+   return;
+  }
   const splitter=event.target.closest('[data-wb-resize]');
   if(splitter){W.resizing={pointerId:event.pointerId};try{splitter.setPointerCapture(event.pointerId)}catch{}event.preventDefault();return}
   const handle=event.target.closest('[data-wb-drag]');if(!handle||event.target.closest('button'))return;
@@ -479,6 +662,8 @@ function bindBuilder(){
   try{handle.setPointerCapture(event.pointerId)}catch{}event.preventDefault();
  };
  view.onpointermove=event=>{
+  if(W.linkDrag){moveLink(event);return}
+  if(W.pendingSocket&&!W.drag&&!W.resizing){const world=document.getElementById('wb-world');if(world){const box=world.getBoundingClientRect();W.ghost={x:(event.clientX-box.left)/W.zoom,y:(event.clientY-box.top)/W.zoom};if(!W.ghostFrame){W.ghostFrame=requestAnimationFrame(()=>{W.ghostFrame=0;drawWires()})}}return}
   if(W.resizing){
    const layout=view.querySelector('.wb-builder-layout'),rect=layout?.getBoundingClientRect();
    if(rect&&rect.height>0){W.workspaceFraction=Math.min(.72,Math.max(.28,(event.clientY-rect.top)/rect.height));applyPaneSplit();requestAnimationFrame(drawWires)}
@@ -487,11 +672,13 @@ function bindBuilder(){
   if(!W.drag)return;const node=W.draft?.nodes.find(item=>item.id===W.drag.nodeId);if(!node)return;
   const dx=(event.clientX-W.drag.startX)/W.zoom,dy=(event.clientY-W.drag.startY)/W.zoom;
   if(Math.abs(dx)+Math.abs(dy)>3)W.drag.moved=true;
-  node.x=Math.max(8,Math.round(W.drag.startNodeX+dx));node.y=Math.max(8,Math.round(W.drag.startNodeY+dy));
+  const cardSize=view.querySelector('[data-wb-node="'+CSS.escape(node.id)+'"]');
+  node.x=Math.min(2400-(cardSize?.offsetWidth||200),Math.max(8,Math.round(W.drag.startNodeX+dx)));
+  node.y=Math.min(1800-(cardSize?.offsetHeight||150),Math.max(8,Math.round(W.drag.startNodeY+dy)));
   const card=view.querySelector('[data-wb-node="'+CSS.escape(node.id)+'"]');if(card){card.style.left=node.x+'px';card.style.top=node.y+'px'}drawWires();
  };
- view.onpointerup=()=>{if(W.resizing){W.resizing=null;return}if(W.drag){if(W.drag.moved)markDirty();W.drag=null}};
- view.onpointercancel=()=>{if(W.resizing){W.resizing=null;return}if(W.drag){markDirty();W.drag=null}};
+ view.onpointerup=event=>{if(W.linkDrag){finishLink(event,false);return}if(W.resizing){W.resizing=null;return}if(W.drag){if(W.drag.moved){markDirty();W.justDragged=true;setTimeout(()=>{W.justDragged=false},80)}W.drag=null}};
+ view.onpointercancel=event=>{if(W.linkDrag){finishLink(event,true);return}if(W.resizing){W.resizing=null;return}if(W.drag){markDirty();W.drag=null}};
 }
 async function saveWorkflow(){
  if(W.busy||!W.draft)return;W.busy=true;renderWorkspace();
@@ -506,7 +693,8 @@ async function saveWorkflow(){
  finally{W.busy=false;renderWorkspace()}
 }
 async function testWorkflow(){
- if(W.isNew){note('Save this command before testing it.','error');return}
+ if(W.busy)return;
+ if(W.isNew||W.dirty){note('Save this revision before testing it.','error');return}
  W.busy=true;W.message='Running safe test…';renderWorkspace();
  try{W.testResult=await api('visual-commands/'+encodeURIComponent(W.draft.id)+'/test',{method:'POST',body:{}});W.message='Safe test completed. Live WhatsApp actions are suppressed.';W.messageKind='success'}
  catch(error){W.message=error.message;W.messageKind='error'}

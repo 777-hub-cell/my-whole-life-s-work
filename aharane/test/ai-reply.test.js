@@ -5,7 +5,9 @@ import { createAiReplyService } from '../src/ai-reply.js'
 test('AI Reply stays disabled when Aharane has no Groq key', async () => {
   const service = createAiReplyService({ env: {}, fetchImpl: async () => { throw new Error('must not call') } })
   assert.deepEqual(service.availability(), { enabled: false, provider: null, model: null })
-  assert.equal(service.environmentRows().find(row => row.key === 'GROQ_API_KEY').value, 'Not configured')
+  assert.equal(service.environmentRows().find(row => row.key === 'AI_REPLY_STATUS').value, 'Not configured or disabled')
+  // The key itself is an ordinary editable ENV row now, found by source discovery.
+  assert.equal(service.environmentRows().some(row => row.key === 'GROQ_API_KEY'), false)
   await assert.rejects(
     service.generate({ message: 'Hello' }),
     error => error.status === 409

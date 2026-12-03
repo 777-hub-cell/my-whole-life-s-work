@@ -1,7 +1,7 @@
 import { test, expect } from '@playwright/test'
 const group='120363000000000001@g.us'
 const api=path=>'/aharane/api/'+path
-async function home(page){await page.goto('/aharane/studio/');await expect(page.getByRole('heading',{name:'Your workspace, in sync.'})).toBeVisible()}
+async function home(page){await page.goto('/aharane/studio/');await expect(page.getByRole('heading',{name:'Home',exact:true})).toBeVisible()}
 async function chats(page){await home(page);await page.getByRole('button',{name:'Chats',exact:true}).click();await expect(page.locator('[data-chat-row]')).toHaveCount(2)}
 async function thread(page){await chats(page);await page.locator('[data-chat-row]').filter({hasText:/Design collective|Updated collective/}).locator('[data-c]').click();await expect(page.locator('#msgs .b')).toHaveCount(100)}
 test('five destinations, true analytics, historical controls and own-origin assets',async({page})=>{
@@ -46,7 +46,7 @@ test('keyboard message menu, reply preview, failed send and persistent isolated 
 test('offline shell and encrypted conversation cache reopen; recovery restores overrides',async({page,context,request})=>{
  await request.post('/__test__/incoming',{data:{subject:'Design collective'}});await thread(page);await page.waitForFunction(()=>navigator.serviceWorker.controller!==null);await page.waitForTimeout(300);
  await context.setOffline(true);await page.reload();await page.getByRole('button',{name:'Chats',exact:true}).click();await expect(page.locator('#view')).toContainText('Offline');await page.locator('[data-chat-row]').filter({hasText:'Design collective'}).locator('[data-c]').click();await expect(page.locator('#msgs')).toContainText('Design review 129');
- await context.setOffline(false);await page.goto('/aharane/studio/recover.html');await page.getByRole('button',{name:'Clear app edits and restore'}).click();await expect(page).toHaveURL(/\/aharane\/studio\//);await expect(page.getByRole('heading',{name:'Your workspace, in sync.'})).toBeVisible()
+ await context.setOffline(false);await page.goto('/aharane/studio/recover.html');await page.getByRole('button',{name:'Clear app edits and restore'}).click();await expect(page).toHaveURL(/\/aharane\/studio\//);await expect(page.getByRole('heading',{name:'Home',exact:true})).toBeVisible()
 })
 test('pairing controls preserve account boundaries and show real backend failures',async({page})=>{
  await page.goto('/aharane/');await expect(page.locator('#panel')).toBeVisible();await page.getByRole('button',{name:'Public · !',exact:true}).click();await expect(page.locator('#account-name')).toHaveText('Public WhatsApp');
@@ -80,11 +80,11 @@ test('on-device edit applies, PWA update waits for action and recovery removes o
  await home(page);await page.waitForFunction(()=>!!navigator.serviceWorker.controller);
  await page.evaluate(()=>window.AharaneStudio.openSource('design.css'));const editor=page.locator('#app-source-editor');await expect(editor).toContainText('@font-face');const source=await editor.inputValue();await editor.fill(source+'\n/* device-override-fixture */\n');await page.getByRole('button',{name:'Save on this phone'}).click();await expect(page.locator('#app-source-status')).toHaveText('Saved on this phone');
  expect(await page.evaluate(()=>fetch('/aharane/studio/design.css').then(r=>r.text()))).toContain('device-override-fixture');
- await page.goto('/aharane/studio/');await request.post('/__test__/sw-version');await page.evaluate(async()=>{const registration=await navigator.serviceWorker.getRegistration();await registration.update()});await expect(page.getByRole('button',{name:'Reload to update'})).toBeVisible({timeout:10000});await page.getByRole('button',{name:'Reload to update'}).click();await expect(page.getByRole('heading',{name:'Your workspace, in sync.'})).toBeVisible();
- await page.goto('/aharane/studio/recover.html');await page.getByRole('button',{name:'Clear app edits and restore'}).click();await expect(page.getByRole('heading',{name:'Your workspace, in sync.'})).toBeVisible();expect(await page.evaluate(()=>fetch('/aharane/studio/design.css').then(r=>r.text()))).not.toContain('device-override-fixture')
+ await page.goto('/aharane/studio/');await request.post('/__test__/sw-version');await page.evaluate(async()=>{const registration=await navigator.serviceWorker.getRegistration();await registration.update()});await expect(page.getByRole('button',{name:'Reload to update'})).toBeVisible({timeout:10000});await page.getByRole('button',{name:'Reload to update'}).click();await expect(page.getByRole('heading',{name:'Home',exact:true})).toBeVisible();
+ await page.goto('/aharane/studio/recover.html');await page.getByRole('button',{name:'Clear app edits and restore'}).click();await expect(page.getByRole('heading',{name:'Home',exact:true})).toBeVisible();expect(await page.evaluate(()=>fetch('/aharane/studio/design.css').then(r=>r.text()))).not.toContain('device-override-fixture')
 })
 test('server file editor persists an actual isolated draft and discards it safely',async({page,request})=>{
- await home(page);await page.getByRole('button',{name:'Files',exact:true}).click();await page.locator('[data-open="README.md"]').click();await expect(page.locator('#ed')).toBeVisible();const before=await page.locator('#ed').inputValue();await page.locator('#ed').fill(before+'\n<!-- isolated-browser-edit -->\n');await page.locator('#ed').blur();
+ await home(page);await page.getByRole('button',{name:'Files',exact:true}).click();await page.locator('[data-open="README.md"]').click();await expect(page.locator('#wta')).toBeVisible();const before=await page.locator('#wta').inputValue();await page.locator('#wta').fill(before+'\n<!-- isolated-browser-edit -->\n');await page.locator('#wta').blur();
  await expect.poll(async()=>{const response=await request.get(api('files/preview?item=README.md'));return (await response.json()).content||''}).toContain('isolated-browser-edit');
  const discarded=await request.post(api('files/discard'),{data:{confirm:true}});expect(discarded.status()).toBe(200);expect((await (await request.get(api('files/preview?item=README.md'))).json()).content).toBe(before)
 })

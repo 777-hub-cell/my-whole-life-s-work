@@ -1,3 +1,24 @@
+# Personal Edition local verification, 2 December 2026
+
+The input digest, baseline failures and environment appear in BASELINE-VERIFICATION.md. All account operations used isolated synthetic credentials and local transport fixtures. No deployment or Android work was performed.
+
+| Command | Result |
+|---|---|
+| npm ci | Completed with the supplied dependency versions in a fresh extraction |
+| npm test | 403 passed, zero failures or skips |
+| npm run check | 403 passed, zero failures or skips, including source checks |
+| npm run test:e2e | 34 passed on phone and desktop Chromium in 1.3 minutes |
+| node dev/benchmark.mjs | 120 of 120 synthetic messages stored |
+| node dev/delivery-benchmark.mjs | One open-chat local injection-to-visible sample |
+| node dev/transport-benchmark.mjs | Synthetic results in TRANSPORT-RESULTS.md |
+| node dev/command-benchmark.mjs | Scenario measurements in evidence/command-after.json |
+
+Accessibility automation covers Home and conversation. Full WCAG 2.2 AA conformance, physical keyboard and media playback across devices, exhaustive resource pressure testing and live WhatsApp acceptance remain open. See VISUAL-QA.md for the scope of screenshot review.
+
+---
+
+## Earlier package records
+
 # Verification record
 
 Date: 30 November 2026. Baseline: development commit `d97f52ba2da410e215bf4eccd9154d88065b70c2`. No production deployment, branch merge or Android source edit was performed.

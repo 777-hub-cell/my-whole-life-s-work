@@ -12,8 +12,30 @@ function accountId(value) {
   return id
 }
 
-function wait(ms) {
-  return new Promise(resolveWait => setTimeout(resolveWait, ms))
+// Only the current write and one dirty bit are retained during event bursts.
+// The fork snapshots the mutable credentials in saveCreds() before atomic replacement.
+function credentialWriter(save) {
+  let pending = null
+  let dirty = false
+  return {
+    flush() { return pending || Promise.resolve() },
+    save() {
+      dirty = true
+      if (!pending) {
+        pending = Promise.resolve().then(async () => {
+          try {
+            while (dirty) {
+              dirty = false
+              await save()
+            }
+          } finally {
+            pending = null
+          }
+        })
+      }
+      return pending
+    },
+  }
 }
 
 /**
@@ -27,6 +49,7 @@ export function createAccountRuntime({
   makeSocket,
   onMessages = async () => {},
   onGroupMetadata = async () => {},
+  onContacts = async () => {},
   onHistoryMessages = async () => {},
   onMessageUpdates = async () => {},
   onMessageDeletes = async () => {},
@@ -40,11 +63,15 @@ export function createAccountRuntime({
   reconnectLimit = 3,
   reconnectJitterRatio = 0.2,
   reconnectRandom = Math.random,
-  pairingReadyDelayMs = 1500,
+  pairingLifetimeMs = 300_000,
+  ingestionQueueLimit = 128,
   socketConnectTimeoutMs = DEFAULT_WHATSAPP_CONNECT_TIMEOUT_MS,
 }) {
   if (typeof loadAuthState !== 'function' || typeof makeSocket !== 'function') {
     throw new TypeError('Account runtime requires auth-state and socket factories.')
+  }
+  if (!Number.isSafeInteger(ingestionQueueLimit) || ingestionQueueLimit < 1 || ingestionQueueLimit > 65_536) {
+    throw new RangeError('ingestionQueueLimit must be between 1 and 65536 event batches per account.')
   }
   const jitterRatioValue = Number(reconnectJitterRatio)
   const jitterRatio = Number.isFinite(jitterRatioValue)
@@ -103,6 +130,11 @@ export function createAccountRuntime({
     return resolve(dirname(directories[id]), '.aharane-auth-candidates', id)
   }
 
+  async function isCanonicalCandidatePath(id, root) {
+    const expected = join(await realpath(dirname(directories[id])), '.aharane-auth-candidates', id)
+    return await realpath(root) === expected
+  }
+
   async function readActiveAuthDirectory(session) {
     const pointerPath = directories[session.id] + '.active'
     const pointer = await readFile(pointerPath, 'utf8').catch(error => {
@@ -112,7 +144,7 @@ export function createAccountRuntime({
     if (!pointer.trim()) return directories[session.id]
     const active = resolve(pointer.trim())
     const root = candidateRoot(session.id)
-    if (!active.startsWith(root + sep)) {
+    if (dirname(active) !== root || !await isCanonicalCandidatePath(session.id, root)) {
       throw new Error('The saved WhatsApp authentication pointer is outside its protected account directory.')
     }
     const info = await lstat(active).catch(error => {
@@ -168,11 +200,101 @@ export function createAccountRuntime({
     pairingError: '',
     replacementPending: null,
     manuallyStopped: false,
+    credentialWriter: null,
+    credentialPersistence: 'idle',
+    lifecycle: {},
+    ingest: {
+      pending: [], draining: null, received: 0, completed: 0, failed: 0,
+      overflow: 0, affectedMessages: 0, highWater: 0, maxWaitMs: 0, maxWorkMs: 0,
+    },
+    reconnectSeriesStartedAt: null,
   }]))
+  const managerReadyMs = Math.round(process.uptime() * 1000)
   let shuttingDown = false
+  const socketListeners = new WeakMap()
+
+  function listen(socket, name, callback) {
+    socket.ev.on(name, callback)
+    if (!socketListeners.has(socket)) socketListeners.set(socket, [])
+    socketListeners.get(socket).push([name, callback])
+  }
+
+  function detach(socket) {
+    if (!socket) return
+    for (const [name, callback] of socketListeners.get(socket) || []) {
+      socket.ev.off?.(name, callback)
+    }
+    socketListeners.delete(socket)
+  }
+
+  async function closeSocket(socket, error) {
+    if (!socket) return
+    detach(socket)
+    try { await socket.end?.(error) } catch {
+      logger.warn?.({ event: 'whatsapp.socket-close-failed' })
+    }
+  }
+
+  function writerFor(session, auth, candidate = false) {
+    return credentialWriter(async () => {
+      try {
+        await auth.saveCreds?.()
+        if (!candidate && session.credentialPersistence !== 'saved') {
+          session.credentialPersistence = 'saved'
+          emit()
+        }
+      } catch {
+        if (!candidate) session.credentialPersistence = 'failed'
+        logger.error?.({ event: 'auth.save-failed', accountId: session.id, candidate })
+        emit()
+        throw new Error('WhatsApp credentials could not be saved. Check storage space and permissions before restarting.')
+      }
+    })
+  }
 
   function get(id) {
     return sessions.get(accountId(id))
+  }
+
+  function enqueue(session, type, count, work) {
+    const queue = session.ingest
+    queue.received++
+    if (session.state === 'connected') session.lifecycle.firstEventAt ??= Date.now()
+    if (queue.pending.length >= ingestionQueueLimit) {
+      queue.overflow++
+      queue.affectedMessages += count
+      // The event API has no acknowledgment. Report the gap explicitly. Never
+      // retry a side effect or claim that WhatsApp will replay missing history.
+      if (queue.overflow === 1 || queue.overflow % 100 === 0) {
+        logger.error?.({ event: 'whatsapp.ingestion-overflow', accountId: session.id, type, rejectedBatches: queue.overflow })
+        emit()
+      }
+      return
+    }
+    queue.pending.push({ type, work, at: performance.now() })
+    queue.highWater = Math.max(queue.highWater, queue.pending.length)
+    if (!queue.draining) {
+      queue.draining = Promise.resolve().then(async () => {
+        try {
+          while (queue.pending.length) {
+            const item = queue.pending.shift()
+            const started = performance.now()
+            queue.maxWaitMs = Math.max(queue.maxWaitMs, started - item.at)
+            try {
+              await item.work()
+              queue.completed++
+            } catch {
+              queue.failed++
+              logger.error?.({ event: 'whatsapp.ingestion-failed', accountId: session.id, type: item.type })
+            } finally {
+              queue.maxWorkMs = Math.max(queue.maxWorkMs, performance.now() - started)
+            }
+          }
+        } finally {
+          queue.draining = null
+        }
+      })
+    }
   }
 
   function sessionSnapshot(session) {
@@ -184,6 +306,22 @@ export function createAccountRuntime({
       registered: session.registered,
       reconnectAttempts: session.reconnectAttempts,
       lastConnectedAt: session.lastConnectedAt || null,
+      credentialPersistence: session.credentialPersistence,
+      pairingExpiresAt: session.pairingCandidate?.expiresAt ?? null,
+      ingestion: {
+        queueLimit: ingestionQueueLimit,
+        queued: session.ingest.pending.length,
+        active: Boolean(session.ingest.draining),
+        highWater: session.ingest.highWater,
+        receivedBatches: session.ingest.received,
+        completedBatches: session.ingest.completed,
+        failedBatches: session.ingest.failed,
+        rejectedBatches: session.ingest.overflow,
+        rejectedItems: session.ingest.affectedMessages,
+        maxQueueWaitMs: session.ingest.maxWaitMs,
+        maxProcessingMs: session.ingest.maxWorkMs,
+      },
+      lifecycle: { managerReadyMs, ...session.lifecycle },
       pairingInProgress: session.pairRequestActive || Boolean(session.pairingCandidate) || Boolean(session.replacementPending),
       pairingSucceeded: session.pairingSucceeded,
       pairingError: session.pairingError,
@@ -203,7 +341,7 @@ export function createAccountRuntime({
 
   function emit() {
     try { publish(snapshot()) } catch (error) {
-      logger.warn?.({ event: 'account.status-publish-failed', error: String(error?.message || error) })
+      logger.warn?.({ event: 'account.status-publish-failed' })
     }
   }
 
@@ -236,11 +374,15 @@ export function createAccountRuntime({
       reconnectMaxMs,
       Math.max(0, Math.round(baseDelayMs * jitterFactor)),
     )
+    session.reconnectSeriesStartedAt ??= Date.now()
+    session.lifecycle.reconnectScheduledAt = Date.now()
+    session.lifecycle.reconnectDelayMs = delayMs
     session.state = 'reconnecting'
     emit()
     logger.warn?.({ event: 'whatsapp.reconnect-scheduled', accountId: id, attempt: session.reconnectAttempts, delayMs })
     session.reconnectTimer = setTimeout(() => {
       session.reconnectTimer = null
+      session.lifecycle.reconnectStartedAt = Date.now()
       void start(id).catch(() => scheduleReconnect(id))
     }, delayMs)
     session.reconnectTimer.unref?.()
@@ -258,10 +400,22 @@ export function createAccountRuntime({
     session.manuallyStopped = false
 
     session.startPromise = (async () => {
+      session.lifecycle.startAt = Date.now()
+      session.lifecycle.transportConnectingAt = null
+      session.lifecycle.openAt = null
+      session.lifecycle.firstEventAt = null
+      // A closed socket may still have a credential write in flight. Loading
+      // its auth directory earlier can resurrect an obsolete snapshot.
+      if (session.credentialPersistence === 'failed') await session.credentialWriter?.save()
+      await session.credentialWriter?.flush()
       await verifyAuthDirectories()
       session.authDir = await readActiveAuthDirectory(session)
+      session.lifecycle.authReadAt = Date.now()
+      const readAt = performance.now()
       const auth = await loadAuthState(session.authDir)
+      session.lifecycle.authReadMs = performance.now() - readAt
       session.auth = auth
+      session.credentialWriter = writerFor(session, auth)
       session.registered = auth.state?.creds?.registered === true
       if (deferUnregistered && !session.registered) {
         session.state = 'not-paired'
@@ -276,22 +430,25 @@ export function createAccountRuntime({
       // Keep a handler attached for sessions that close before a pairing request awaits readiness.
       void session.readyPromise.catch(() => {})
 
+      const socketAt = performance.now()
       const currentSocket = makeSocket({ sessionId: id, auth: auth.state })
       if (!currentSocket?.ev?.on) throw new Error('WhatsApp socket factory returned an invalid socket.')
+      session.lifecycle.socketCreateMs = performance.now() - socketAt
       session.socket = currentSocket
       session.state = session.registered ? 'connecting' : 'pairing'
       emit()
 
-      currentSocket.ev.on('creds.update', () => {
+      listen(currentSocket, 'creds.update', () => {
+        if (session.socket !== currentSocket || shuttingDown || session.manuallyStopped) return
         session.registered = auth.state?.creds?.registered === true
-        void Promise.resolve(auth.saveCreds?.()).catch(() => {
-          logger.warn?.({ event: 'auth.save-failed', accountId: id })
-        })
+        void session.credentialWriter.save().catch(() => {})
       })
 
-      currentSocket.ev.on('connection.update', update => {
+      listen(currentSocket, 'connection.update', update => {
+        if (session.socket !== currentSocket || shuttingDown || session.manuallyStopped) return
         const normalizedUpdate = normalizeConnectionUpdate(update)
-        Promise.resolve(onConnection({ sessionId: id, socket: currentSocket, update })).catch(error => logger.warn?.({ event: 'whatsapp.connection-hook-failed', accountId: id, error: String(error?.message || error) }))
+        if (normalizedUpdate.state === 'connecting') session.lifecycle.transportConnectingAt ??= Date.now()
+        Promise.resolve(onConnection({ sessionId: id, socket: currentSocket, update })).catch(error => logger.warn?.({ event: 'whatsapp.connection-hook-failed', accountId: id }))
         if (update?.qr) session.qr = String(update.qr)
         if (normalizedUpdate.state === 'connected' || normalizedUpdate.state === 'disconnected') session.qr = ''
         // Phone-number pairing must wait for WhatsApp's initial pair-device/QR
@@ -307,6 +464,11 @@ export function createAccountRuntime({
           session.state = 'connected'
           session.reconnectAttempts = 0
           session.lastConnectedAt = Date.now()
+          session.lifecycle.openAt = session.lastConnectedAt
+          if (session.reconnectSeriesStartedAt !== null) {
+            session.lifecycle.recoveryMs = session.lastConnectedAt - session.reconnectSeriesStartedAt
+            session.reconnectSeriesStartedAt = null
+          }
           if (session.replacementPending) {
             clearTimeout(session.replacementPending.timeoutTimer)
             session.replacementPending = null
@@ -328,15 +490,15 @@ export function createAccountRuntime({
           const disconnectError = update.lastDisconnect?.error
           const code = disconnectError?.output?.statusCode
           const replacement = session.replacementPending
+          detach(currentSocket)
           session.socket = null
           session.pairingCodeIssued = false
           if (code === 515 && session.registered) {
             // 515 is Baileys' normal post-link restart signal. Honour it even
             // while a replacement is pending; do not roll back a valid link.
             session.state = 'reconnecting'
-            session.reconnectAttempts = 0
             emit()
-            scheduleReconnect(id, { immediate: true })
+            scheduleReconnect(id, { immediate: session.reconnectAttempts === 0 })
             return
           }
           if (replacement) {
@@ -347,7 +509,7 @@ export function createAccountRuntime({
               disconnect: disconnectDetails(disconnectError),
             })
             void serializeSessionOperation(id, () => rollbackReplacementInternal(id, replacement, disconnectError))
-              .catch(error => logger.error?.({ event: 'whatsapp.replacement-rollback-failed', accountId: id, error: String(error?.message || error) }))
+              .catch(error => logger.error?.({ event: 'whatsapp.replacement-rollback-failed', accountId: id }))
             emit()
             return
           }
@@ -372,13 +534,18 @@ export function createAccountRuntime({
               event: 'whatsapp.pairing-connection-closed',
               accountId: id,
               code: Number.isFinite(code) ? code : null,
-              reason: String(disconnectError?.message || 'Pairing connection closed').slice(0, 240),
               disconnect: disconnectDetails(disconnectError),
             })
             emit()
             return
           }
-          if (code === loggedOutCode || code === 401 || code === 403) {
+          if (isPairingRateLimit(disconnectError) || code === 440) {
+            session.state = isPairingRateLimit(disconnectError) ? 'rate-limited' : 'connection-replaced'
+            logger.warn?.({ event: 'whatsapp.automatic-reconnect-paused', accountId: id, state: session.state })
+            emit()
+            return
+          }
+          if (code === loggedOutCode || code === 401 || code === 403 || code === 411) {
             session.registered = false
             session.state = 'needs-pairing'
             logger.error?.({ event: 'whatsapp.auth-rejected', accountId: id })
@@ -390,7 +557,6 @@ export function createAccountRuntime({
             event: 'whatsapp.connection-closed',
             accountId: id,
             code: Number.isFinite(code) ? code : null,
-            reason: String(disconnectError?.message || 'Connection closed').slice(0, 240),
             disconnect: disconnectDetails(disconnectError),
           })
           emit()
@@ -398,38 +564,49 @@ export function createAccountRuntime({
         }
       })
 
-      currentSocket.ev.on('call', calls => {
+      listen(currentSocket, 'call', calls => {
         if (session.socket !== currentSocket || session.manuallyStopped || shuttingDown) return
-        Promise.resolve(onCalls({ sessionId: id, socket: currentSocket, calls })).catch(error => logger.warn?.({ event: 'whatsapp.call-hook-failed', accountId: id, error: String(error?.message || error) }))
+        Promise.resolve(onCalls({ sessionId: id, socket: currentSocket, calls })).catch(error => logger.warn?.({ event: 'whatsapp.call-hook-failed', accountId: id }))
       })
 
-      for (const name of ['groups.update', 'groups.upsert']) currentSocket.ev.on(name, updates => {
-        if (session.socket !== currentSocket || session.manuallyStopped || shuttingDown) return
-        Promise.resolve(onGroupMetadata({ sessionId: id, updates })).catch(() => logger.warn?.({ event: 'group.metadata-failed', accountId: id }))
-      })
-      currentSocket.ev.on('messaging-history.set', history => {
-        if (session.socket !== currentSocket || session.manuallyStopped || shuttingDown) return
-        Promise.resolve(onGroupMetadata({ sessionId: id, updates: (history?.chats || []).filter(chat => chat.id?.endsWith('@g.us')).map(chat => ({ id: chat.id, subject: chat.name })) })).catch(() => {})
-        Promise.resolve(onHistoryMessages({ sessionId: id, socket: currentSocket, messages: history?.messages || [], receivedAt: Date.now() })).catch(() => logger.warn?.({ event: 'history.sync-failed', accountId: id }))
-      })
-      currentSocket.ev.on('messages.upsert', event => {
-        if (session.socket !== currentSocket || session.manuallyStopped || shuttingDown) return
-        Promise.resolve(onMessages({ sessionId: id, socket: currentSocket, event: { ...event, receivedAt: Date.now() } })).catch(() => {
-          logger.warn?.({ event: 'message.handler-failed', accountId: id })
+      function ingest(name, handle) {
+        listen(currentSocket, name, payload => {
+          if (session.socket !== currentSocket || session.manuallyStopped || shuttingDown) return
+          const context = { sessionId: id, socket: currentSocket, receivedAt: Date.now() }
+          const count = Array.isArray(payload) ? payload.length : (payload?.messages?.length ?? 1)
+          enqueue(session, name, count, () => handle(payload, context))
         })
+      }
+
+      for (const name of ['groups.update', 'groups.upsert']) {
+        ingest(name, (updates, context) => onGroupMetadata({ ...context, updates }))
+      }
+      for (const name of ['contacts.upsert', 'contacts.update']) {
+        ingest(name, (contacts, context) => onContacts({ ...context, contacts }))
+      }
+      ingest('lid-mapping.update', (mapping, context) => {
+        const contacts = (Array.isArray(mapping) ? mapping : [mapping])
+          .filter(item => item?.lid && item?.pn).map(item => ({ id: item.pn, lid: item.lid }))
+        if (contacts.length) return onContacts({ ...context, contacts })
       })
-      currentSocket.ev.on('messages.update', updates => {
-        if (session.socket !== currentSocket || session.manuallyStopped || shuttingDown) return
-        Promise.resolve(onMessageUpdates({ sessionId: id, socket: currentSocket, updates })).catch(() => {
-          logger.warn?.({ event: 'message-update.handler-failed', accountId: id })
-        })
+      ingest('messaging-history.set', async (history, context) => {
+        const updates = (history?.chats || []).filter(chat => chat.id?.endsWith('@g.us') && chat.name)
+          .map(chat => ({ id: chat.id, subject: chat.name }))
+        await onHistoryMessages({ ...context, messages: history?.messages || [] })
+        if (history?.contacts?.length) await onContacts({ ...context, contacts: history.contacts })
+        if (updates.length) await onGroupMetadata({ ...context, updates })
       })
-      currentSocket.ev.on('messages.delete', update => {
-        if (session.socket !== currentSocket || session.manuallyStopped || shuttingDown) return
-        Promise.resolve(onMessageDeletes({ sessionId: id, socket: currentSocket, update })).catch(() => {
-          logger.warn?.({ event: 'message-delete.handler-failed', accountId: id })
-        })
+      ingest('messages.upsert', (event, context) => {
+        if (!Array.isArray(event?.messages)) return
+        if (event.type === 'append' || event.requestId) {
+          return onHistoryMessages({ ...context, messages: event.messages })
+        }
+        if (event.type === 'notify') {
+          return onMessages({ ...context, event: { ...event, receivedAt: context.receivedAt } })
+        }
       })
+      ingest('messages.update', (updates, context) => onMessageUpdates({ ...context, updates }))
+      ingest('messages.delete', (update, context) => onMessageDeletes({ ...context, update }))
 
       logger.info?.({ event: 'whatsapp.socket-started', accountId: id, registered: session.registered })
       return currentSocket
@@ -450,7 +627,7 @@ export function createAccountRuntime({
         emit()
         queueMicrotask(() => {
           void serializeSessionOperation(id, () => rollbackReplacementInternal(id, replacement, error))
-            .catch(rollbackError => logger.error?.({ event: 'whatsapp.replacement-rollback-failed', accountId: id, error: String(rollbackError?.message || rollbackError) }))
+            .catch(rollbackError => logger.error?.({ event: 'whatsapp.replacement-rollback-failed', accountId: id }))
         })
       } else {
         session.state = 'disconnected'
@@ -464,49 +641,19 @@ export function createAccountRuntime({
   }
 
   function disconnectDetails(error) {
-    if (!error) return { name: null, message: 'Connection closed without an error object.' }
-
-    // Baileys wraps WebSocket errors in Boom and stores the original transport
-    // error under error.data. getCodeFromWSError() defaults to 500 when it
-    // cannot classify an empty/unknown transport error. That is not proof
-    // that WhatsApp returned an HTTP 500 response.
-    const transport = error?.data ?? error?.cause ?? null
-    const transportMessage = String(transport?.message || '').slice(0, 400) || null
-    const outerMessage = String(error?.message || error).slice(0, 400)
-    const combinedMessage = [outerMessage, transportMessage].filter(Boolean).join(' | ')
-    const unexpectedResponse = combinedMessage.match(/Unexpected server response:\s*(\d{3})/i)
-    const explicitResponseStatus =
-      transport?.statusCode ??
-      transport?.status ??
-      transport?.response?.statusCode ??
-      transport?.response?.status ??
-      (unexpectedResponse ? Number(unexpectedResponse[1]) : null)
-    const statusCode = error?.output?.statusCode ?? error?.statusCode ?? error?.status ?? null
-    const isWebSocketError = /^WebSocket Error\s*\(/i.test(outerMessage)
-    const isFallbackStatus = isWebSocketError && statusCode === 500 && explicitResponseStatus == null
-
-    const responseHeaders = transport?.response?.headers ?? transport?.headers ?? {}
-    const safeHeaders = {}
-    for (const key of ['server', 'via', 'cf-ray', 'retry-after', 'content-type']) {
-      const value = responseHeaders?.[key] ?? responseHeaders?.[key.toLowerCase()]
-      if (value != null) safeHeaders[key] = String(value).slice(0, 160)
-    }
-
+    // Socket errors can contain a JID, URL, auth material or arbitrary response
+    // headers. Preserve only numeric statuses and recognized OS error classes.
+    const transport = error?.data ?? error?.cause
+    const codeNumber = value => Number.isInteger(value) && value >= 0 && value <= 999 ? value : null
+    const handshake = String(transport?.message || error?.message || '').match(/Unexpected server response:\s*(\d{3})/i)
+    const statusCode = codeNumber(error?.output?.statusCode ?? error?.statusCode ?? error?.status)
+    const explicitResponseStatus = codeNumber(transport?.statusCode ?? transport?.status ?? transport?.response?.statusCode ??
+      transport?.response?.status ?? (handshake ? Number(handshake[1]) : null))
+    const rawCode = error?.code ?? transport?.code
+    const code = ['ECONNRESET', 'ETIMEDOUT', 'EHOSTUNREACH', 'ENETUNREACH', 'ENOTFOUND', 'ECONNREFUSED', 'EAI_AGAIN', 'ENOSPC', 'EACCES'].includes(rawCode) ? rawCode : null
     return {
-      name: String(error?.name || 'Error'),
-      message: outerMessage,
-      transportName: transport?.name ? String(transport.name).slice(0, 100) : null,
-      transportMessage,
-      statusCode,
-      explicitResponseStatus,
-      statusIsFallback: isFallbackStatus,
-      code: error?.code ?? error?.cause?.code ?? transport?.code ?? transport?.cause?.code ?? null,
-      errno: error?.errno ?? error?.cause?.errno ?? transport?.errno ?? transport?.cause?.errno ?? null,
-      syscall: error?.syscall ?? error?.cause?.syscall ?? transport?.syscall ?? transport?.cause?.syscall ?? null,
-      address: error?.address ?? error?.cause?.address ?? transport?.address ?? transport?.cause?.address ?? null,
-      port: error?.port ?? error?.cause?.port ?? transport?.port ?? transport?.cause?.port ?? null,
-      cause: error?.cause?.message ? String(error.cause.message).slice(0, 240) : null,
-      responseHeaders: Object.keys(safeHeaders).length ? safeHeaders : null,
+      code, statusCode, explicitResponseStatus,
+      statusIsFallback: /^WebSocket Error\s*\(/i.test(error?.message || '') && statusCode === 500 && explicitResponseStatus === null,
     }
   }
 
@@ -524,9 +671,7 @@ export function createAccountRuntime({
     delete creds.me
     delete creds.pairingCode
     delete creds.pairingEphemeralKeyPair
-    void Promise.resolve(auth.saveCreds?.()).catch(() => {
-      logger.warn?.({ event: 'auth.pairing-reset-save-failed', accountId: session.id })
-    })
+    void session.credentialWriter?.save().catch(() => {})
   }
 
   function pairingRateLimitError() {
@@ -537,38 +682,34 @@ export function createAccountRuntime({
     if (isPairingRateLimit(error)) return pairingRateLimitError().message
     const details = disconnectDetails(error)
     const diagnostic = [
-      details.transportMessage && 'WebSocket transport: ' + details.transportMessage,
-      details.message,
-      details.code && 'code ' + details.code,
-      details.errno && 'errno ' + details.errno,
-      details.syscall && 'during ' + details.syscall,
-      details.explicitResponseStatus !== null && details.explicitResponseStatus !== undefined &&
-        'HTTP response ' + details.explicitResponseStatus,
+      details.code,
+      details.explicitResponseStatus !== null && 'HTTP response ' + details.explicitResponseStatus,
       details.statusIsFallback && 'Baileys fallback code 500 (no HTTP 500 response was confirmed)',
-      !details.statusIsFallback && details.explicitResponseStatus == null &&
-        details.statusCode !== null && details.statusCode !== undefined &&
-        'connection status ' + details.statusCode,
-      details.address && 'endpoint ' + details.address + (details.port ? ':' + details.port : ''),
-      details.cause && 'cause ' + details.cause,
-      details.responseHeaders && 'response headers ' + JSON.stringify(details.responseHeaders),
+      !details.statusIsFallback && details.explicitResponseStatus === null && details.statusCode !== null && 'connection status ' + details.statusCode,
     ].filter(Boolean).join('; ')
     return 'The replacement WhatsApp link did not complete (' + (diagnostic || 'The WebSocket closed without a diagnostic reason.') + '). Your previous session was kept. Try again after checking the connection details.'
   }
 
   async function saveCandidate(candidate) {
-    candidate.saveChain = candidate.saveChain.catch(() => {}).then(() => candidate.auth.saveCreds?.())
-    await candidate.saveChain
+    await candidate.writer.save()
+  }
+
+  function endCandidate(candidate) {
+    candidate.closed = true
+    clearTimeout(candidate.expiryTimer)
+    const error = new Error('This WhatsApp pairing attempt has ended.')
+    candidate.rejectReady?.(error)
+    candidate.cancelCode(error)
   }
 
   async function discardCandidateInternal(session, candidate, error) {
     if (session.pairingCandidate !== candidate) return
     session.pairingCandidate = null
-    candidate.closed = true
-    clearTimeout(candidate.expiryTimer)
-    await candidate.saveChain.catch(() => {})
+    endCandidate(candidate)
+    await candidate.writer.flush().catch(() => {})
     session.qr = ''
     session.pairingError = candidateFailureMessage(error)
-    try { candidate.socket?.end?.(error) } catch {}
+    await closeSocket(candidate.socket, error)
     await rm(candidate.authDir, { recursive: true, force: true }).catch(() => {})
     logger.warn?.({
       event: 'whatsapp.replacement-pairing-failed',
@@ -585,7 +726,7 @@ export function createAccountRuntime({
     const failedSocket = session.socket
     session.socket = null
     if (failedSocket) {
-      try { failedSocket.end?.(error) } catch {}
+      await closeSocket(failedSocket, error)
     }
     await writeActiveAuthDirectory(session, replacement.previousAuthDir)
     session.authDir = replacement.previousAuthDir
@@ -605,7 +746,6 @@ export function createAccountRuntime({
         logger.error?.({
           event: 'whatsapp.previous-session-restore-failed',
           accountId: id,
-          error: String(restoreError?.message || restoreError),
         })
       }
     } else {
@@ -632,7 +772,7 @@ export function createAccountRuntime({
       const previousRegistered = session.registered
       const previousState = session.state
       const previousSocketActive = Boolean(session.socket)
-      if (session.auth?.saveCreds) await session.auth.saveCreds()
+      await session.credentialWriter?.save()
       // Persist the candidate pointer while the old socket is still usable. If
       // this fails, the existing session has not been interrupted.
       await writeActiveAuthDirectory(session, candidate.authDir)
@@ -644,7 +784,7 @@ export function createAccountRuntime({
       session.manuallyStopped = false
       session.qr = ''
       session.pairingCandidate = null
-      candidate.closed = true
+      endCandidate(candidate)
       const replacement = {
         previousAuthDir,
         previousRegistered,
@@ -656,17 +796,17 @@ export function createAccountRuntime({
       if (session.socket) {
         const previousSocket = session.socket
         session.socket = null
-        try { previousSocket.end?.(undefined) } catch {}
+        await closeSocket(previousSocket)
       }
       replacement.timeoutTimer = setTimeout(() => {
         void serializeSessionOperation(id, () => rollbackReplacementInternal(
           id,
           replacement,
           new Error('The newly linked WhatsApp session did not reconnect in time.')
-        )).catch(error => logger.error?.({ event: 'whatsapp.replacement-rollback-failed', accountId: id, error: String(error?.message || error) }))
+        )).catch(error => logger.error?.({ event: 'whatsapp.replacement-rollback-failed', accountId: id }))
       }, 30000)
       replacement.timeoutTimer.unref?.()
-      try { candidate.socket?.end?.(undefined) } catch {}
+      await closeSocket(candidate.socket)
       session.state = 'connecting'
       session.reconnectAttempts = 0
       emit()
@@ -675,7 +815,6 @@ export function createAccountRuntime({
         event: 'whatsapp.replacement-session-promoted',
         accountId: id,
         previousSessionPreserved: true,
-        candidateAuthDirectory: candidate.authDir,
       })
     } catch (error) {
       if (session.pairingCandidate === candidate) {
@@ -694,23 +833,28 @@ export function createAccountRuntime({
     if (session.pairingCandidate && !session.pairingCandidate.closed) {
       const previousCandidate = session.pairingCandidate
       session.pairingCandidate = null
-      previousCandidate.closed = true
-      clearTimeout(previousCandidate.expiryTimer)
+      endCandidate(previousCandidate)
       previousCandidate.rejectReady?.(new Error('A newer pairing request replaced this pending attempt.'))
-      try { previousCandidate.socket?.end?.(undefined) } catch {}
-      await previousCandidate.saveChain.catch(() => {})
+      await closeSocket(previousCandidate.socket)
+      await previousCandidate.writer.flush().catch(() => {})
       await rm(previousCandidate.authDir, { recursive: true, force: true }).catch(() => {})
     }
     await verifyAuthDirectories()
     session.authDir = await readActiveAuthDirectory(session)
     if (!session.auth) {
       session.auth = await loadAuthState(session.authDir)
+      session.credentialWriter = writerFor(session, session.auth)
       session.registered = session.auth.state?.creds?.registered === true
     }
     const root = candidateRoot(id)
+    const parent = dirname(root)
+    await mkdir(parent, { recursive: true, mode: 0o700 })
+    if ((await lstat(parent)).isSymbolicLink()) throw new Error('The WhatsApp replacement authentication root must be a real directory.')
     await mkdir(root, { recursive: true, mode: 0o700 })
     const rootInfo = await lstat(root)
-    if (!rootInfo.isDirectory() || rootInfo.isSymbolicLink()) throw new Error('The WhatsApp replacement authentication root must be a real directory.')
+    if (!rootInfo.isDirectory() || rootInfo.isSymbolicLink() || !await isCanonicalCandidatePath(id, root)) {
+      throw new Error('The WhatsApp replacement authentication root must be a real directory.')
+    }
     await chmod(root, 0o700)
     const directory = join(root, randomUUID())
     await mkdir(directory, { mode: 0o700 })
@@ -726,11 +870,14 @@ export function createAccountRuntime({
       readyPromise: null,
       resolveReady: null,
       rejectReady: null,
-      saveChain: Promise.resolve(),
+      writer: writerFor(session, auth, true),
       closed: false,
       promoting: false,
       expiryTimer: null,
+      expiresAt: Date.now() + pairingLifetimeMs,
     }
+    candidate.codeCancelled = new Promise((_, reject) => { candidate.cancelCode = reject })
+    void candidate.codeCancelled.catch(() => {})
     candidate.readyPromise = new Promise((resolveReady, rejectReady) => {
       candidate.resolveReady = resolveReady
       candidate.rejectReady = rejectReady
@@ -738,28 +885,33 @@ export function createAccountRuntime({
     void candidate.readyPromise.catch(() => {})
     try {
       session.pairingCandidate = candidate
+      session.lifecycle.pairingStartedAt = Date.now()
+      session.lifecycle.qrAvailableAt = null
+      session.lifecycle.codeAvailableAt = null
       candidate.expiryTimer = setTimeout(() => {
         void serializeSessionOperation(id, () => discardCandidateInternal(
           session,
           candidate,
           new Error('This WhatsApp pairing attempt expired. Start a fresh attempt to try again.')
-        )).catch(error => logger.warn?.({ event: 'whatsapp.pairing-expiry-failed', accountId: id, error: String(error?.message || error) }))
-      }, 300000)
+        )).catch(error => logger.warn?.({ event: 'whatsapp.pairing-expiry-failed', accountId: id }))
+      }, pairingLifetimeMs)
       candidate.expiryTimer.unref?.()
       const socket = makeSocket({ sessionId: id, auth: auth.state, pairingCandidate: true })
       if (!socket?.ev?.on) throw new Error('WhatsApp pairing socket factory returned an invalid socket.')
       candidate.socket = socket
       session.pairingError = ''
       session.pairingSucceeded = false
-      socket.ev.on('creds.update', () => {
+      listen(socket, 'creds.update', () => {
+        if (session.pairingCandidate !== candidate || candidate.closed || shuttingDown) return
         candidate.registered = auth.state?.creds?.registered === true
         void saveCandidate(candidate).catch(error => {
-          logger.warn?.({ event: 'auth.pairing-candidate-save-failed', accountId: id, error: String(error?.message || error) })
+          logger.warn?.({ event: 'auth.pairing-candidate-save-failed', accountId: id })
         })
       })
-      socket.ev.on('connection.update', update => {
+      listen(socket, 'connection.update', update => {
         if (session.pairingCandidate !== candidate || candidate.closed) return
         if (update?.qr) {
+          session.lifecycle.qrAvailableAt = Date.now()
           candidate.qr = String(update.qr)
           candidate.resolveReady?.()
           candidate.resolveReady = null
@@ -769,7 +921,7 @@ export function createAccountRuntime({
         if (update?.isNewLogin) {
           candidate.registered = true
           void saveCandidate(candidate).catch(error => {
-            logger.warn?.({ event: 'auth.pairing-candidate-save-failed', accountId: id, error: String(error?.message || error) })
+            logger.warn?.({ event: 'auth.pairing-candidate-save-failed', accountId: id })
           })
         }
         if (update?.connection === 'open') {
@@ -782,7 +934,7 @@ export function createAccountRuntime({
           void saveCandidate(candidate).then(() =>
             serializeSessionOperation(id, () => promoteCandidateInternal(id, candidate))
           ).catch(error => {
-            logger.error?.({ event: 'whatsapp.replacement-promote-failed', accountId: id, error: String(error?.message || error) })
+            logger.error?.({ event: 'whatsapp.replacement-promote-failed', accountId: id })
           })
           return
         }
@@ -799,7 +951,7 @@ export function createAccountRuntime({
             }
             return serializeSessionOperation(id, () => discardCandidateInternal(session, candidate, error))
           }).catch(saveError => {
-            logger.error?.({ event: 'whatsapp.replacement-close-save-failed', accountId: id, error: String(saveError?.message || saveError) })
+            logger.error?.({ event: 'whatsapp.replacement-close-save-failed', accountId: id })
           })
         }
         emit()
@@ -843,11 +995,14 @@ export function createAccountRuntime({
       if (session.pairingCandidate !== candidate || candidate.closed) {
         throw new Error('The replacement WhatsApp pairing attempt closed before a code was requested.')
       }
-      if (pairingReadyDelayMs > 0) await wait(pairingReadyDelayMs)
-      if (session.pairingCandidate !== candidate || candidate.closed) {
-        throw new Error('This WhatsApp pairing attempt was cancelled. Start a fresh attempt to try again.')
+      session.lifecycle.codeRequestedAt = Date.now()
+      const code = await Promise.race([
+        candidate.socket.requestPairingCode(phoneNumber), candidate.codeCancelled,
+      ])
+      if (session.pairingCandidate !== candidate || candidate.closed || shuttingDown) {
+        throw new Error('This WhatsApp pairing attempt has ended. Request a fresh code.')
       }
-      const code = await candidate.socket.requestPairingCode(phoneNumber)
+      session.lifecycle.codeAvailableAt = Date.now()
       candidate.pairingCodeIssued = true
       candidate.qr = ''
       emit()
@@ -867,7 +1022,12 @@ export function createAccountRuntime({
         disconnect: disconnectDetails(error),
         rateLimited: isPairingRateLimit(error),
       })
-      throw isPairingRateLimit(error) ? pairingRateLimitError() : error
+      if (isPairingRateLimit(error)) throw pairingRateLimitError()
+      const status = Number(error?.status)
+      const unavailable = error?.output?.statusCode === 428 ? 'Connection Closed. ' : ''
+      throw Object.assign(new Error(unavailable + candidateFailureMessage(error)), {
+        status: Number.isInteger(status) && status >= 400 && status <= 599 ? status : 503,
+      })
     } finally {
       session.pairRequestActive = false
       emit()
@@ -893,11 +1053,10 @@ export function createAccountRuntime({
     if (session.pairingCandidate) {
       const candidate = session.pairingCandidate
       session.pairingCandidate = null
-      candidate.closed = true
-      clearTimeout(candidate.expiryTimer)
+      endCandidate(candidate)
       candidate.rejectReady?.(new Error('This WhatsApp replacement attempt was cancelled.'))
-      try { candidate.socket?.end?.(undefined) } catch {}
-      await candidate.saveChain.catch(() => {})
+      await closeSocket(candidate.socket)
+      await candidate.writer.flush().catch(() => {})
       await rm(candidate.authDir, { recursive: true, force: true }).catch(() => {})
       session.pairingError = ''
       session.pairingSucceeded = false
@@ -962,11 +1121,10 @@ export function createAccountRuntime({
     if (session.pairingCandidate) {
       const candidate = session.pairingCandidate
       session.pairingCandidate = null
-      candidate.closed = true
-      clearTimeout(candidate.expiryTimer)
+      endCandidate(candidate)
       candidate.rejectReady?.(new Error('WhatsApp pairing was cancelled because the account was stopped.'))
-      try { candidate.socket?.end?.(undefined) } catch {}
-      await candidate.saveChain.catch(() => {})
+      await closeSocket(candidate.socket)
+      await candidate.writer.flush().catch(() => {})
       await rm(candidate.authDir, { recursive: true, force: true }).catch(() => {})
     }
     if (session.reconnectTimer) clearTimeout(session.reconnectTimer)
@@ -976,21 +1134,19 @@ export function createAccountRuntime({
     session.resolveReady = null
     session.rejectReady = null
     session.socket = null
-    try { await session.auth?.saveCreds?.() } catch {
-      logger.warn?.({ event: 'auth.save-on-stop-failed', accountId: session.id })
-    }
-    if (currentSocket) {
-      try { currentSocket.end?.(undefined) } catch {}
-    }
+    await closeSocket(currentSocket)
+    await session.ingest.draining
+    let flushError
+    try { await session.credentialWriter?.save() } catch (error) { flushError = error }
     session.state = 'stopped'
     emit()
+    if (flushError) throw flushError
     return sessionSnapshot(session)
   }
 
   async function restartInternal(id) {
     const session = get(id)
     await stopInternal(id)
-    await wait(150)
     session.manuallyStopped = false
     await startInternal(id)
     return sessionSnapshot(session)
@@ -1036,7 +1192,10 @@ export function createAccountRuntime({
 
   async function shutdown() {
     shuttingDown = true
-    await Promise.all(SESSION_IDS.map(id => serializeSessionOperation(id, () => stopInternal(id))))
+    const results = await Promise.allSettled(SESSION_IDS.map(id => serializeSessionOperation(id, () => stopInternal(id))))
+    if (results.some(result => result.status === 'rejected')) {
+      throw new Error('One or more WhatsApp accounts could not finish shutdown. Check credential persistence diagnostics.')
+    }
   }
 
   return {

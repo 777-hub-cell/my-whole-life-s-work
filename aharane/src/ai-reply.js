@@ -81,7 +81,6 @@ export function createAiReplyService({
       { key: 'AI_REPLY_PROVIDER', value: status.provider || 'Not configured', readOnly: true, secret: false },
       { key: 'AI_REPLY_MODEL', value: status.model || 'Not configured', readOnly: true, secret: false },
       { key: 'AI_REPLY_STATUS', value: status.enabled ? 'Ready' : 'Not configured or disabled', readOnly: true, secret: false },
-      { key: 'GROQ_API_KEY', value: keys.length ? 'Configured · value hidden' : 'Not configured', readOnly: true, secret: true },
     ]
   }
 

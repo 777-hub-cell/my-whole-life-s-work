@@ -47,11 +47,12 @@ function notifyP(s){if(typeof toast==='function')toast(s);else console.info(s)}
 async function apiP(path,options={}){
  const response=await fetch(API+'/'+String(path).replace(/^\/+/,''),{credentials:'same-origin',cache:'no-store',...options,headers:{...(options.body&&!(options.body instanceof ArrayBuffer)&&!(options.body instanceof Blob)?{'Content-Type':'application/json'}:{}),...(options.headers||{})}});
  const type=response.headers.get('content-type')||'',data=type.includes('application/json')?await response.json():null;
- if(!response.ok||data?.ok===false){const error=new Error(data?.error||'Request failed ('+response.status+').');error.status=response.status;throw error}
+ if(response.ok&&data===null&&response.status!==204)throw new Error('The server returned an unreadable API response.');
+ if(!response.ok||data?.ok===false){const error=new Error(data?.error||'Request failed ('+response.status+').');error.status=response.status;error.state=data?.state;throw error}
  return data||{};
 }
 let liveP=null,liveRefreshTimerP=null,liveBusyP=false,liveAgainP=false;
-function stopTimersP(){liveP?.stop();liveP=null;clearTimeout(liveRefreshTimerP);['chatTimer','qrTimer','statusTimer'].forEach(k=>{if(P[k])clearInterval(P[k]);P[k]=null})}
+function stopTimersP(){liveP?.stop();liveP=null;clearTimeout(liveRefreshTimerP);liveRefreshTimerP=null;clearTimeout(P.offlineRetry);clearTimeout(P.analyticsTimer);P.analyticsTimer=null;['chatTimer','qrTimer','statusTimer'].forEach(k=>{if(P[k])clearInterval(P[k]);P[k]=null})}
 function loginPanelP(){
  Q('#aharane-auth')?.remove();
  const panel=document.createElement('section');panel.id='aharane-auth';
@@ -110,7 +111,10 @@ async function connectLiveP(){
   if(initial[8].status==='fulfilled')P.filesError=''
   else P.filesError=initial[8].reason?.message||'Source files could not be loaded.'
   applyRuntimeP();applyEnvP();P.offline=false;
-  try{localStorage.setItem(OFFLINE_CONTEXT_KEY,JSON.stringify({owners:P.owners,runtime:P.runtime,snapshot:{uptimeSeconds:0},at:Date.now()}))}catch{}
+  try{
+   const scopes={private:await chatScopeP('private'),public:await chatScopeP('public')};
+   localStorage.setItem(OFFLINE_CONTEXT_KEY,JSON.stringify({scopes,at:Date.now()}));
+  }catch{}
   document.body.classList.remove('aharane-booting');document.body.classList.add('aharane-authenticated');
   render();
   startLiveP();
@@ -121,7 +125,14 @@ async function connectLiveP(){
  }catch(error){
   if(error.status===401){await showLoginP();return}
   P.offline=true;
-  try{const saved=JSON.parse(localStorage.getItem(OFFLINE_CONTEXT_KEY)||'null');if(saved?.owners){P.owners=saved.owners;P.runtime=saved.runtime;P.snapshot=saved.snapshot;P.cachedAt=saved.at;applyRuntimeP();document.body.classList.remove('aharane-booting');document.body.classList.add('aharane-authenticated');render();clearTimeout(P.offlineRetry);P.offlineRetry=setTimeout(()=>connectLiveP(),10000);return}}catch{}
+  try{const saved=JSON.parse(localStorage.getItem(OFFLINE_CONTEXT_KEY)||'null');if(saved?.scopes||saved?.owners){
+   if(saved.scopes)P.cachedScopes=saved.scopes;
+   else {
+    P.owners=saved.owners;
+    P.cachedScopes={private:await chatScopeP('private'),public:await chatScopeP('public')};
+    localStorage.setItem(OFFLINE_CONTEXT_KEY,JSON.stringify({scopes:P.cachedScopes,at:saved.at}));
+   }
+   P.owners={};P.runtime=null;P.snapshot=null;P.cachedAt=saved.at;applyRuntimeP();document.body.classList.remove('aharane-booting');document.body.classList.add('aharane-authenticated');render();clearTimeout(P.offlineRetry);P.offlineRetry=setTimeout(()=>connectLiveP(),10000);return}}catch{}
   document.body.classList.remove('aharane-booting');document.body.classList.add('aharane-authenticated');
   Q('#view').innerHTML='<div class="card" style="padding:20px;margin-top:24px"><h1>Studio temporarily unavailable</h1><p class="sub" id="studio-connect-error"></p><button class="btn p" id="studio-retry">Retry connection</button></div>';
   Q('#studio-connect-error').textContent=error.message||'Could not connect to the Aharane service.';
@@ -163,12 +174,12 @@ async function refreshActivityP(){
  lid=LOGS.length;logs=P.activity.slice(0,8).map(x=>[x.message,new Date(x.at).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'})]);
 }
 function applyEnvP(){
- envs=P.env.map(x=>({k:x.key,v:x.value,s:0,readOnly:Boolean(x.readOnly),scope:x.scope,type:x.type||'text'}));
+ envs=P.env.map(x=>({k:x.key,v:x.value,s:x.secret?1:0,readOnly:Boolean(x.readOnly),scope:x.scope,type:x.type||'text',overridden:Boolean(x.overridden)}));
  const value=key=>String(P.env.find(x=>x.key===key)?.value??'');
  envs.push(
-  {k:'PRIVATE_PREFIX',v:value('PRIVATE_COMMAND_PREFIX')||'.',readOnly:true},
+  {k:'PRIVATE_PREFIX',v:value('PRIVATE_COMMAND_PREFIX')||'.'},
   {k:'OWNER_NUMBER',v:P.owners.ownerNumber||P.owners.privateOwnerNumber||''},
-  {k:'PUBLIC_PREFIX',v:value('PUBLIC_COMMAND_PREFIX')||'!',readOnly:true},
+  {k:'PUBLIC_PREFIX',v:value('PUBLIC_COMMAND_PREFIX')||'!'},
   {k:'PUBLIC_NUMBER',v:P.owners.publicBotNumber||''}
  );
  envDirty=false;show={}
@@ -290,7 +301,7 @@ function packagePageP(){
 }
 window.openPackagePageP=()=>{S.path=['updates'];S.ed=false;render()};
 async function applyFilesP(){
- const editor=Q('#ed');
+ const editor=(S.ed&&Q('#wta')||Q('#ed'));
  if(editor)scheduleFileAutosaveP(S.cur,editor.value,0);
  if(!confirm('Apply staged source changes and restart Aharane?'))return;
  try{
@@ -303,7 +314,7 @@ async function applyFilesP(){
  }catch(error){notifyP(error.message)}
 }
 async function recoverFilesP(){
- const editor=Q('#ed'),editorPath=editor?S.cur:'',editorContent=editor?editor.value:null;
+ const editor=(S.ed&&Q('#wta')||Q('#ed')),editorPath=editor?S.cur:'',editorContent=editor?editor.value:null;
  if(!confirm('Recover the saved draft onto the current Aharane source? Your staged changes will be kept. The running bot will not be restarted.'))return;
  try{
   if(editorPath&&editorContent!==null)scheduleFileAutosaveP(editorPath,editorContent,0);
@@ -381,7 +392,7 @@ async function openLiveFileP(name){
  if(/\.(woff2|png)$/i.test(name)){await downloadSourceFileP([currentPathP(),name].filter(Boolean).join('/'),name);return}
  const path=filePathP(name),remote=await loadSourceFileP(path);
  openFileBase(name);
- const editor=Q('#ed'),draft=fileLocalDraftsP.get(path);
+ const editor=(S.ed&&Q('#wta')||Q('#ed')),draft=fileLocalDraftsP.get(path);
  if(!editor||!draft)return;
  if(draft.content===remote.content){removeFileLocalDraftP(path);fileAutosaveConflictsP.delete(path);return}
  if(draft.baseSha256===remote.sha256){
@@ -397,7 +408,40 @@ async function openLiveFileP(name){
 }
 function setFileEditorStatusP(path, message) {
  if (S.cur !== path) return;
- const status=Q('#es');if(status)status.textContent=message;
+ for(const status of [Q('#es'),Q('#sv')])if(status)status.textContent=message;
+}
+function bindWorkspaceFileP(){
+ const textarea=Q('#wta'),path=S.cur;if(!S.ed||!textarea)return;
+ const scope=Q('#ws'),status=scope.querySelector('#sv');
+ const editorActions=Q('#prod-file-save')?.parentElement;
+ if(editorActions){editorActions.className='ws-server-actions';scope.querySelector('.sb').append(editorActions)}
+ const conflict=fileAutosaveConflictsP.has(path),remote=P.fileData.get(path);
+ const local=fileLocalDraftsP.get(path);
+ if(!remote){
+  textarea.readOnly=true;status.textContent='Loading source…';
+  loadSourceFileP(path).then(()=>{if(S.ed&&S.cur===path)wsDraw()}).catch(error=>{
+   if(S.ed&&S.cur===path)status.textContent='Unable to open file: '+error.message;
+  });
+  return;
+ }
+ if(local&&local.content!==remote.content&&local.baseSha256!==remote.sha256){
+  fileAutosaveConflictsP.add(path);
+ }
+ if(conflict||fileAutosaveConflictsP.has(path)){
+  textarea.readOnly=true;status.textContent='Save conflict';
+  const review=Q('#prod-restore-device-draft')?.closest('.note');
+  if(review)scope.querySelector('.wt').after(review);
+  return;
+ }
+ if(local){textarea.value=local.content;wsSync()}
+ textarea.readOnly=remote.readOnly===true;
+ status.textContent=textarea.readOnly?'Read only':fileAutosaveBusyP.has(path)?'Saving…':local?'Unsaved changes':'Saved';
+ const save=Q('#prod-file-save');if(save)save.disabled=textarea.readOnly;
+ textarea.oninput=()=>{
+  const content=textarea.value;updateSourceMemoryP(path,content);wsSync();caret();
+  scheduleFileAutosaveP(path,content);
+ };
+ textarea.addEventListener('blur',()=>{if(fileAutosaveQueuedP.has(path))void flushFileAutosaveP(path)});
 }
 function updateSourceMemoryP(path, content) {
  const parts=path.split('/'),name=parts.pop();let dir=fs;
@@ -503,7 +547,7 @@ async function flushFileAutosavePathP(path){
   if(fileAutosaveQueuedP.has(path)){
    setFileEditorStatusP(path,'Newer edits · autosaving…');
   }else{
-   const editor=S.cur===path?Q('#ed'):null;
+   const editor=S.cur===path?(S.ed&&Q('#wta')||Q('#ed')):null;
    setFileEditorStatusP(path,editor&&editor.value!==job.content?'Newer edits · autosaving…':'Autosaved to server (staged)');
    const count=Q('#ec');if(count&&S.cur===path)count.textContent=job.content.split('\n').length+' lines';
   }
@@ -557,7 +601,7 @@ async function flushAllFileAutosavesP(){
  return ok&&fileAutosaveQueuedP.size===0&&fileLocalDraftsP.size===0&&fileAutosaveConflictsP.size===0;
 }
 async function restoreDeviceDraftP(){
- const path=S.cur,draft=fileLocalDraftsP.get(path),editor=Q('#ed'),data=P.fileData.get(path);
+ const path=S.cur,draft=fileLocalDraftsP.get(path),editor=(S.ed&&Q('#wta')||Q('#ed')),data=P.fileData.get(path);
  if(!draft||!editor||!data)return;
  if(!confirm('Restore the copy saved on this phone over the current staged server file? The draft on this phone will be kept until the new save is verified.'))return;
  if(draft.content===''&&data.content!==''&&!confirm('This will replace the server file with an empty file. Continue?'))return;
@@ -578,7 +622,7 @@ function keepServerFileP(){
  render();
 }
 async function saveLiveFileP(){
- const editor=Q('#ed'),path=S.cur,data=P.fileData.get(path);
+ const editor=(S.ed&&Q('#wta')||Q('#ed')),path=S.cur,data=P.fileData.get(path);
  if(!editor||!data){notifyP('Could not find the open file editor. Reopen the file and try again.');return}
  const content=editor.value;
  if(!content&&data.content&&!confirm('This will replace the existing file with an empty file. Continue?'))return;
@@ -657,7 +701,7 @@ function accountViewP(){
   const actions=a.connected
    ?'<button class="btn sm" data-account="'+id+'" data-action="restart">Restart session</button><button class="btn sm d" data-account="'+id+'" data-action="stop">Stop session</button>'
    :a.registered?'<button class="btn sm" data-account="'+id+'" data-action="reconnect">Reconnect</button>':'';
-  return '<div class="row"><span class="av">'+(id==='private'?'P':'A')+'<i class="st av-dot '+(a.connected?'':'off')+'"></i></span><span class="grow"><div class="t">'+(id==='private'?'Private account':'Public account')+'</div><div class="d">'+escP(state)+' · '+(a.registered?'Paired':'Not paired')+'</div></span>'+pairButton+'</div>'+(actions?'<div class="row" style="padding-left:64px;flex-wrap:wrap">'+actions+'</div>':'');
+  return '<div class="row"><span class="account-symbol" aria-hidden="true">'+accountIconP()+'</span><span class="grow"><div class="t">'+(id==='private'?'Private account':'Public account')+'</div><div class="d">'+escP(state)+' · '+(a.registered?'Paired':'Not paired')+'</div></span>'+pairButton+'</div>'+(actions?'<div class="row" style="padding-left:64px;flex-wrap:wrap">'+actions+'</div>':'');
  }).join('');
  const privateOwner=P.owners.privateOwnerNumber||P.owners.ownerNumber||'';
  const publicOwner=P.owners.publicOwnerNumber||'';
@@ -672,20 +716,6 @@ function pairStatusLabelP(a){
  const labels={'not-paired':'Not paired',pairing:'Waiting for WhatsApp',connecting:'Connecting to WhatsApp',disconnected:'Connection closed',stopped:'Stopped',degraded:'Connection needs attention'};
  return labels[a.state]||a.state||'Not paired';
 }
-function setPairingNavigationP(hidden){
- const nav=document.querySelector('nav.nav');
- if(!nav)return false;
- if(hidden){
-  nav.hidden=true;
-  nav.style.setProperty('display','none','important');
-  nav.setAttribute('aria-hidden','true');
- }else{
-  nav.hidden=false;
-  nav.style.removeProperty('display');
-  nav.removeAttribute('aria-hidden');
- }
- return getComputedStyle(nav).display===(hidden?'none':getComputedStyle(nav).display);
-}
 function pairErrorTextP(error){
  const message=String(error?.message||'Pairing could not be completed.');
  if(/connection closed/i.test(message))return 'WhatsApp closed the pairing connection. Aharane refreshed the account status; retry when WhatsApp is reachable.';
@@ -698,17 +728,16 @@ async function refreshPairViewAfterFailureP(){
  if(S.tab==='home'&&S.sub==='pair'&&(before.state!==after.state||before.registered!==after.registered||before.connected!==after.connected))render();
 }
 function pairViewP(){
- setPairingNavigationP(true);
  const id=accts[S.pi]?.slot==='public'?'public':'private',a=P.runtime?.accounts?.[id]||{};
  const number=id==='private'?(P.owners.ownerNumber||P.owners.privateOwnerNumber):P.owners.publicBotNumber;
  const label=id==='private'?'Owner number':'Public bot WhatsApp number';
  let panel='';
  if(a.pairingSucceeded){
-  panel+='<div class="empty" style="margin-bottom:12px"><strong>Replacement link connected</strong><p class="d" style="white-space:normal">The new WhatsApp session is active. The previous authentication was retained.</p></div>';
+  panel+='<div class="empty" style="margin-bottom:12px"><strong>Replacement link connected</strong><p class="d" style="white-space:normal">The new WhatsApp session is active and has replaced the old one.</p></div>';
  }else if(a.pairingError){
   panel+='<div class="note" style="margin-bottom:12px">'+escP(a.pairingError)+'</div>';
  }else if(a.registered){
-  panel+='<div class="empty" style="margin-bottom:12px"><strong>'+(a.connected?'Current session connected':'Previously linked session')+'</strong><p class="d" style="white-space:normal">The current WhatsApp session stays available until the replacement link has connected successfully.</p></div>';
+  panel+='<div class="empty" style="margin-bottom:12px"><strong>'+(a.connected?'Current session connected':'Previously linked session')+'</strong><p class="d" style="white-space:normal">Pair again at any time. When the new link connects, it replaces the old session.</p></div>';
  }else{
   panel+='<p class="d" style="white-space:normal">Link this WhatsApp account using a pairing code or QR code.</p>';
  }
@@ -768,62 +797,13 @@ function startPairMonitorP(){
  P.qrTimer=setInterval(()=>{if(!document.hidden)void readQrP()},1800);
 }
 function startQrP(){startPairMonitorP()}
-function pairAttemptActiveP(){
- const id=accts[S.pi]?.slot==='public'?'public':'private',account=P.runtime?.accounts?.[id]||{};
- if(account.pairingSucceeded)return false;
- return Boolean(S.pin||S.qrRequested||account.pairingInProgress);
-}
-async function cancelPairingP(options={}){
+async function cancelPairingP(){
  const id=accts[S.pi]?.slot==='public'?'public':'private';
  if(P.qrTimer){clearInterval(P.qrTimer);P.qrTimer=null}
- let cancelled=!pairAttemptActiveP();
- if(!cancelled){
-  try{
-   await apiP('accounts/'+id+'/cancel-pairing',{method:'POST',body:pack({})});
-   cancelled=true;
-  }catch(error){notifyP(error.message)}
- }
- if(cancelled){
-  const account=P.runtime?.accounts?.[id];
-  if(account){
-   account.pairingInProgress=false;
-   account.pairingError='';
-   account.pairingSucceeded=false;
-   if(account.state==='pairing'||account.state==='connecting'){
-    account.state=account.registered?'disconnected':'not-paired';
-   }
-  }
-  S.pin=null;S.qrRequested=false;qrSeenP='';
- }
- if(!options.silent){await refreshRuntimeP();render()}
- return cancelled;
-}
-async function selectPairMethodP(method){
- if(!['pin','qr'].includes(method)||method===S.pm)return;
- if(pairAttemptActiveP()){
-  const cancelled=await cancelPairingP({silent:true});
-  if(!cancelled)return;
- }else{
-  if(P.qrTimer){clearInterval(P.qrTimer);P.qrTimer=null}
-  S.pin=null;S.qrRequested=false;qrSeenP='';
- }
- S.pm=method;render();
-}
-async function leavePairingP(){
- if(pairAttemptActiveP()){
-  const cancelled=await cancelPairingP({silent:true});
-  if(!cancelled)return;
- }else{
-  if(P.qrTimer){clearInterval(P.qrTimer);P.qrTimer=null}
-  S.pin=null;S.qrRequested=false;qrSeenP='';
- }
- // Return to Home immediately; refreshing the account state must not delay navigation.
- S.tab='home';S.sub=null;render();
- setPairingNavigationP(false);
- try{
-  await refreshRuntimeP();
-  if(S.tab==='home'&&!S.sub)render();
- }catch(error){notifyP('Could not refresh account status: '+error.message)}
+ try{await apiP('accounts/'+id+'/cancel-pairing',{method:'POST',body:pack({})})}
+ catch(error){notifyP(error.message)}
+ S.pin=null;S.qrRequested=false;qrSeenP='';
+ await refreshRuntimeP();render();
 }
 
 async function requestQrP(){
@@ -834,7 +814,7 @@ async function requestQrP(){
 }
 async function repairPairP(){
  const id=accts[S.pi]?.slot==='public'?'public':'private';
- if(!confirm('Start a separate replacement pairing attempt? Your existing WhatsApp authentication and session will stay in place until the new link connects.'))return;
+ if(!confirm('Start a replacement pairing attempt? The new link will replace the old session once it connects.'))return;
  try{await apiP('accounts/'+id+'/repair',{method:'POST',body:pack({})});S.pin=null;S.qrRequested=false;await refreshRuntimeP();render();notifyP('A separate replacement pairing session is ready. Your existing WhatsApp session remains unchanged until the new link connects.')}
  catch(error){await refreshPairViewAfterFailureP();notifyP(error.message)}
 }
@@ -857,12 +837,44 @@ async function saveOwnersP(){
 }
 
 function envViewP(){
- const rows=P.env.map((x,i)=>'<div class="env"><label for="e'+i+'">'+escP(x.key)+(x.readOnly?' · Fixed':'')+'</label><input class="field" id="e'+i+'" data-e="'+i+'" value="'+escP(x.value)+'" '+(x.readOnly?'disabled':'')+' autocomplete="off"></div>').join('');
- const empty=P.env.length?'':'<div class="empty" style="margin:12px 0"><strong>No environment values are available yet.</strong><p class="d" style="white-space:normal;margin-top:6px">When the server exposes managed ENV values, they will appear here. Command prefixes remain fixed by Aharane.</p></div>';
- const save=P.env.length?'<div class="btns"><button class="btn p" id="prod-save-env">Save changes</button></div>':'';
- return '<h1>ENV</h1><p class="sub">Managed environment values for the Private and Public accounts. Command prefixes are fixed by Aharane.</p>'+(rows?'<div class="card list">'+rows+'</div>':empty)+save;
+ const entries=P.env.map((setting,i)=>{
+  const key=escP(setting.key), value=envs[i]?.k===setting.key?envs[i].v:setting.value;
+  const status=setting.readOnly?'<span class="env-readonly">Host managed</span>':setting.overridden?'<span class="env-readonly">Override</span>':'';
+  const toggle=setting.secret?'<button type="button" class="env-toggle" data-env-toggle="'+i+'" aria-label="Show '+key+'" aria-pressed="false">Show</button>':'';
+  return '<div class="env-entry" data-env-key="'+key+'"><div class="env-name"><label for="e'+i+'">'+key+'</label>'+status+toggle+'</div><input class="field" id="e'+i+'" data-e="'+i+'" type="'+(setting.secret?'password':'text')+'" value="'+escP(value)+'" '+(setting.readOnly?'readonly':'')+' autocomplete="off" autocapitalize="off" spellcheck="false"></div>';
+ }).join('');
+ if(!entries)return '<h1>ENV</h1><p class="sub">No environment values are available yet.</p>';
+ return '<h1>ENV</h1><p class="sub">Manage runtime variables. Changes to startup settings take effect after the next restart.</p><input type="search" class="field env-filter" id="env-filter" aria-label="Filter environment variables" placeholder="Find a variable"><div class="env-actions"><button class="btn p" id="prod-save-env" '+(envDirty?'':'disabled')+'>Save changes</button><span id="env-feedback" class="env-feedback" role="status">'+(envDirty?'Unsaved changes':'')+'</span></div><div class="env-grid">'+entries+'</div><p hidden id="env-empty-filter">No variables match this search.</p>';
 }
-async function saveEnvP(){try{const r=await apiP('env',{method:'PUT',body:pack({env:P.env.map((x,i)=>({key:x.key,value:envs[i]?.v??x.value}))})});P.env=r.env||[];applyEnvP();render();notifyP('ENV values saved')}catch(error){notifyP(error.message)}}
+// The Configuration page keeps its own row names (PRIVATE_PREFIX, owner numbers).
+// Map them to the real server keys, drop rows that are not environment variables,
+// and let later rows win so a prefix edited on that page is the one saved.
+function envPayloadP(){
+ const rename={PRIVATE_PREFIX:'PRIVATE_COMMAND_PREFIX',PUBLIC_PREFIX:'PUBLIC_COMMAND_PREFIX'};
+ const skip=new Set(['OWNER_NUMBER','PRIVATE_NUMBER','PUBLIC_NUMBER']);
+ const byKey=new Map();
+ for(const x of envs){if(x.readOnly&&!rename[x.k])continue;if(skip.has(x.k))continue;byKey.set(rename[x.k]||x.k,{key:rename[x.k]||x.k,value:x.v})}
+ return[...byKey.values()];
+}
+async function saveEnvP(){
+ const button=Q('#prod-save-env'),feedback=Q('#env-feedback');
+ if(!button||button.disabled)return;
+ const changes=P.env.flatMap((x,i)=>!x.readOnly&&envs[i]?.k===x.key&&envs[i].v!==x.value?[{key:x.key,value:envs[i].v}]:[]);
+ if(!changes.length){envDirty=false;button.disabled=true;return}
+ button.disabled=true;
+ document.querySelectorAll('.env-entry input').forEach(input=>{input.disabled=true});
+ try{
+  const result=await apiP('env',{method:'PUT',body:pack({env:changes})});
+  P.env=result.env||[];applyEnvP();envDirty=false;
+  if(S.tab==='env'){render();const note=Q('#env-feedback');if(note)note.textContent='Changes saved'}
+  notifyP('ENV values saved');
+ }catch(error){
+  button.disabled=false;
+  document.querySelectorAll('.env-entry input').forEach(input=>{input.disabled=false});
+  if(feedback){feedback.textContent=error.message;feedback.classList.add('error')}
+  notifyP(error.message);
+ }
+}
 async function saveConfigP(){
  const button=Q('#csv');if(button)button.disabled=true;
  try{
@@ -878,13 +890,13 @@ async function saveConfigP(){
   const ownerResult=await apiP('owners',{method:'PUT',body:pack(owners)});
   P.owners=ownerResult.owners||owners;
   cfgSave();
-  const result=await apiP('env',{method:'PUT',body:pack({env:envs.map(x=>({key:x.k,value:x.v}))})});
+  const result=await apiP('env',{method:'PUT',body:pack({env:envPayloadP()})});
   P.env=result.env||[];
   applyEnvP();
   loadP(profile);
   C=CS[profile];
   C.owner=profile==='private'?(P.owners.ownerNumber||P.owners.privateOwnerNumber||''):(P.owners.publicBotNumber||'');
-  C.prefix=profile==='private'?'.':'!';
+  C.prefix=String((P.env.find(x=>x.key===(profile==='private'?'PRIVATE':'PUBLIC')+'_COMMAND_PREFIX')||{}).value||(profile==='private'?'.':'!'));
   C0=JSON.stringify(C);C0S[profile]=C0;
   cfgDirty(false);
   notifyP((profile==='private'?'Private':'Public')+' configuration saved');
@@ -951,12 +963,16 @@ async function resetAppSourceP(){
 }
 function moreViewP(){
  if(S.sub==='source')return appSourceViewP();
- if(P.offline)return '<h1>More</h1><p class="sub">On-device Studio source tools.</p><div class="card list"><button class="row" id="offline-open-source"><span class="grow"><div class="t">Studio source</div><div class="d">Edit HTML, CSS and JavaScript saved on this phone</div></span><span class="d">›</span></button></div>';
- const source=moreBase().replace(
-  '<p class="sub">Additional tools and information</p>',
-  '<p class="sub">Additional tools and information</p><div class="card list"><button class="row" onclick="openAcc()"><span class="grow"><div class="t">Accounts &amp; owners</div><div class="d">Manage both sessions with one shared Owner identity</div></span><span class="d">›</span></button></div>'
- );
- return source+'<h2>Development</h2><div class="card list"><button class="row" id="open-app-source"><span class="grow"><div class="t">Studio source</div><div class="d">Edit the app HTML, CSS and JavaScript on this phone</div></span><span class="d">›</span></button></div><div class="btns" style="margin-top:18px"><button class="btn" id="change-password">Change password</button><button class="btn d" id="sign-out">Sign out</button></div>';
+ const item=(name,detail,action)=>'<button class="row" '+action+'><span class="grow"><span class="t">'+name+'</span><span class="d">'+detail+'</span></span><span aria-hidden="true">›</span></button>';
+ const section=(name,rows)=>'<section><h2>'+name+'</h2><div class="card list">'+rows+'</div></section>';
+ const localSource=item('Studio source','Edit the interface on this device',P.offline?'id="offline-open-source"':'id="open-app-source"');
+ if(P.offline)return '<h1>More</h1><p class="sub">Offline · Device tools are available.</p><div class="more-grid">'+section('Development',localSource)+'</div>';
+ return '<h1>More</h1><div class="more-grid">'+
+  section('Settings',item('Accounts &amp; owners','Manage the two WhatsApp identities','onclick="openAcc()"')+item('Appearance','Theme, density and editor preferences','onclick="openAp()"'))+
+  section('Runtime',item('Activity and logs','Inspect recent events and errors','onclick="openAct()"')+item('Storage information','Disk space and saved media','onclick="openStor()"'))+
+  section('Development',item('Visual command builder','Edit command workflows','onclick="openWebCommandBuilder()"')+item('Engine library','Manage reusable capabilities','onclick="openWebEngineLibrary(\'files\')"')+localSource)+
+  section('Support',item('Help','Using the Control Centre','onclick="helpS()"')+item('About Aharane','Application and source information','onclick="aboutS()"'))+
+  '</div><div class="btns"><button class="btn" id="change-password">Change password</button><button class="btn d" id="sign-out">Sign out</button></div>';
 }
 function changePasswordP(){
  sheet('<h3>Change Studio password</h3><form id="prod-password-form"><label class="d" for="old-password">Current password</label><input class="field" id="old-password" type="password" required><label class="d" for="new-password" style="display:block;margin-top:12px">New password (12–128 characters)</label><input class="field" id="new-password" type="password" minlength="12" maxlength="128" required><div class="btns"><button class="btn" type="button" onclick="closeSheet()">Cancel</button><button class="btn p">Save password</button></div></form>');
@@ -973,14 +989,16 @@ function mapMessageP(row){
  else if(row.type==='video'){m.k='vid';m.u=row.mediaUrl||'';m.f=row.fileName||'Video'}
  else if(row.type==='audio'){m.k='vn';m.u=row.mediaUrl||'';m.f=row.fileName||'Audio'}
  else if(row.type==='document'){m.f=row.fileName||'Attachment';m.z=fsz(row.size||0);m.dl=row.mediaUrl||''}
- if(row.pushName)m.s=row.pushName;return m;
+ m.unsupported=!m.k&&!m.f&&!m.t;
+ if(row.senderName||row.pushName)m.s=row.senderName||row.pushName;return m;
 }
 window.openViewOnceP=async function(index){
  const message=CH[S.chat]?.m?.[index];
  if(!message||message.k!=='once'||message.viewed||message.loading||message.unavailable)return;
  message.loading=true;drawMsgs();
  const account=S.cacc==='private'?'private':'public';
- const endpoint=API+'/chats/'+account+'/media/'+encodeURIComponent(message.id)+'/view-once';
+ const jid=CH[S.chat].jid;
+ const endpoint=API+'/chats/'+account+'/media/'+encodeURIComponent(message.id)+'/view-once?jid='+encodeURIComponent(jid);
  try{
   const response=await fetch(endpoint,{method:'POST',credentials:'same-origin',cache:'no-store',headers:{Accept:'image/*,video/*'}});
   if(!response.ok){
@@ -993,6 +1011,7 @@ window.openViewOnceP=async function(index){
   message.viewed=true;message.loading=false;drawMsgs();
   const blob=await response.blob();
   if(!blob.size)throw new Error('The view-once media was empty.');
+  if(S.cacc!==account||CH[S.chat]?.jid!==jid)return;
   const url=URL.createObjectURL(blob);
   if(typeof window.showViewOnceMedia==='function'){
    window.showViewOnceMedia({name:message.f,k:message.type==='video'?'vid':'img',url,size:blob.size});
@@ -1048,25 +1067,44 @@ function openChatCacheDbP(){
 }
 function chatIdbGetP(store,key){return openChatCacheDbP().then(db=>new Promise((resolve,reject)=>{const tx=db.transaction(store,'readonly'),r=tx.objectStore(store).get(key);r.onsuccess=()=>resolve(r.result||null);r.onerror=()=>reject(r.error)}))}
 function chatIdbPutP(store,value){return openChatCacheDbP().then(db=>new Promise((resolve,reject)=>{const tx=db.transaction(store,'readwrite');tx.objectStore(store).put(value);tx.oncomplete=()=>resolve(true);tx.onerror=()=>reject(tx.error);tx.onabort=()=>reject(tx.error)}))}
-function chatIdbGetAllP(store){return openChatCacheDbP().then(db=>new Promise((resolve,reject)=>{const tx=db.transaction(store,'readonly'),r=tx.objectStore(store).getAll();r.onsuccess=()=>resolve(r.result||[]);r.onerror=()=>reject(r.error)}))}
+async function cacheMetadataP(scope,type){
+ const db=await openChatCacheDbP();
+ return new Promise((resolve,reject)=>{
+  const rows=[],tx=db.transaction('records','readonly');
+  const cursor=tx.objectStore('records').openCursor();
+  cursor.onsuccess=()=>{
+   const entry=cursor.result;if(!entry)return;
+   const {id,scope:recordScope,type:recordType,updatedAt,sizeBytes,ciphertext}=entry.value;
+   if(recordScope===scope&&recordType===type)rows.push({id,updatedAt,sizeBytes:sizeBytes||ciphertext?.byteLength||0});
+   entry.continue();
+  };
+  tx.oncomplete=()=>resolve(rows.sort((a,b)=>b.updatedAt-a.updatedAt));
+  tx.onerror=tx.onabort=()=>reject(tx.error);
+ });
+}
 function chatIdbDeleteManyP(store,keys){if(!keys.length)return Promise.resolve(true);return openChatCacheDbP().then(db=>new Promise((resolve,reject)=>{const tx=db.transaction(store,'readwrite'),objectStore=tx.objectStore(store);keys.forEach(key=>objectStore.delete(key));tx.oncomplete=()=>resolve(true);tx.onerror=()=>reject(tx.error);tx.onabort=()=>reject(tx.error)}))}
 async function chatHashP(value){const data=new TextEncoder().encode(String(value));const hash=await crypto.subtle.digest('SHA-256',data);return Array.from(new Uint8Array(hash)).map(x=>x.toString(16).padStart(2,'0')).join('')}
 async function chatScopeP(account){
  if(!window.isSecureContext||!window.crypto?.subtle||!('indexedDB' in window))return null;
  const identity=account==='private'?String(P.owners?.privateOwnerNumber||P.owners?.ownerNumber||''):[P.owners?.publicBotNumber||'',P.owners?.publicOwnerNumber||''].join('|');
- if(!identity.replace(/\|/g,'').trim())return null;
+ if(!identity.replace(/\|/g,'').trim())return P.offline?P.cachedScopes?.[account]||null:null;
  return'aharane-chat-v1:'+account+':'+await chatHashP(identity);
 }
 async function chatKeyP(scope){
  if(chatCacheKeysP.has(scope))return chatCacheKeysP.get(scope);
- const promise=(async()=>{const old=await chatIdbGetP('keys',scope);if(old?.key)return old.key;const key=await crypto.subtle.generateKey({name:'AES-GCM',length:256},false,['encrypt','decrypt']);await chatIdbPutP('keys',{scope,key,createdAt:Date.now()});return key})();
+ const promise=(async()=>{const old=await chatIdbGetP('keys',scope);if(old?.key)return old.key;const key=await crypto.subtle.generateKey({name:'AES-GCM',length:256},false,['encrypt','decrypt']);const db=await openChatCacheDbP();
+  return new Promise((resolve,reject)=>{
+   const tx=db.transaction('keys','readwrite'),keys=tx.objectStore('keys'),look=keys.get(scope);let selected=key;
+   look.onsuccess=()=>{if(look.result)selected=look.result.key;else keys.add({scope,key,createdAt:Date.now()})};
+   tx.oncomplete=()=>resolve(selected);tx.onerror=tx.onabort=()=>reject(tx.error);
+  })})();
  chatCacheKeysP.set(scope,promise);try{return await promise}catch(error){chatCacheKeysP.delete(scope);throw error}
 }
 const CHAT_CACHE_MAX_MESSAGE_CHATS_P=150;
 const CHAT_CACHE_MAX_BYTES_P=20*1024*1024;
 async function pruneChatCacheP(scope){
  try{
-  const rows=(await chatIdbGetAllP('records')).filter(row=>row.scope===scope&&row.type==='messages').sort((a,b)=>(Number(b.updatedAt)||0)-(Number(a.updatedAt)||0));
+  const rows=await cacheMetadataP(scope,'messages');
   let kept=0,bytes=0;const remove=[];
   for(const row of rows){
    const size=Number(row.sizeBytes)||Number(row.ciphertext?.byteLength)||0;
@@ -1092,14 +1130,14 @@ async function writeChatCacheP(account,type,identity,value){
   const cipher=await crypto.subtle.encrypt({name:'AES-GCM',iv},key,clear);
   await chatIdbPutP('records',{id,scope,type,iv:iv.buffer,ciphertext:cipher,sizeBytes:clear.byteLength,updatedAt:Date.now()});
   if(type==='messages')await pruneChatCacheP(scope);
-  if(type==='media'){const rows=(await chatIdbGetAllP('records')).filter(row=>row.scope===scope&&row.type==='media').sort((a,b)=>b.updatedAt-a.updatedAt);let bytes=0;await chatIdbDeleteManyP('records',rows.filter(row=>(bytes+=row.sizeBytes)>64*1024*1024).map(row=>row.id))}
+  if(type==='media'){const rows=await cacheMetadataP(scope,'media');let bytes=0;await chatIdbDeleteManyP('records',rows.filter(row=>(bytes+=row.sizeBytes)>64*1024*1024).map(row=>row.id))}
   diagnosticsP.push({stage:'cache-write',durationMs:performance.now()-diagnosticStarted,at:Date.now()});if(diagnosticsP.length>100)diagnosticsP.splice(0,diagnosticsP.length-100);
   return true;
  }catch(error){console.warn('[Aharane] Encrypted chat cache write unavailable:',String(error?.message||error));return false}
 }
-async function readChatCacheP(account,type,identity){
+async function readChatCacheP(account,type,identity,strict=false){
  try{const scope=await chatScopeP(account);if(!scope)return null;const id=scope+':'+await chatHashP(type+'|'+String(identity||'')),record=await chatIdbGetP('records',id);if(!record||record.scope!==scope||record.type!==type)return null;const key=await chatKeyP(scope),clear=await crypto.subtle.decrypt({name:'AES-GCM',iv:new Uint8Array(record.iv)},key,record.ciphertext);return JSON.parse(new TextDecoder().decode(clear))}
- catch(error){console.warn('[Aharane] Encrypted chat cache read unavailable:',String(error?.message||error));return null}
+ catch(error){if(strict)throw new Error('The saved outbox could not be read. Check browser storage before sending.');console.warn('[Aharane] Encrypted chat cache read unavailable:',String(error?.message||error));return null}
 }
 function applyChatListP(payload,current){
  const previous=new Map(CH.map(chat=>[chat.jid,chat]));
@@ -1126,8 +1164,8 @@ async function loadMessagesP(index=S.chat,before=0){
  const r=await apiP(url);
  if(S.cacc!==account||CH[index]?.jid!==jid||generation!==P.messageGeneration)return;
  const messages=Array.isArray(r.messages)?r.messages:[],fingerprint=JSON.stringify(messages);
- if(P.messageFingerprints.get(key)===fingerprint)return;
- P.messageFingerprints.set(key,fingerprint);c=CH[index];
+ if(!before&&c.rawMessages&&P.messageFingerprints.get(key)===fingerprint&&!r.deletedMessageIds?.length)return;
+ P.messageFingerprints.clear();if(!before)P.messageFingerprints.set(key,fingerprint);c=CH[index];
  // Keep loaded older pages; replace authoritative records in overlapping pages.
  c.rawMessages=AharaneCore.mergeMessages(c.rawMessages||[],messages,r.deletedMessageIds||[]);
  c.m=mapThreadP(c.rawMessages);P.chatHasOlder=Boolean(r.hasOlder);P.nextBefore=r.nextBefore;
@@ -1160,58 +1198,73 @@ function startLiveP(){
  if(liveP)return;
  liveP=AharaneCore.createLiveConnection({url:(location.protocol==='https:'?'wss://':'ws://')+location.host+'/aharane/ws',onSync:()=>{scheduleLiveP();void refreshRuntimeP().catch(()=>{})},onState:state=>{P.liveState=state},onEvent:event=>{
   if(event.type==='chat.changed'||event.type.startsWith('whatsapp.message.')){
-   if(!event.data.accountId||event.data.accountId===S.cacc)scheduleLiveP();
+   if(!event.data?.accountId||event.data.accountId===S.cacc)scheduleLiveP();
    if(S.tab==='home'&&!S.sub&&!P.analyticsTimer)P.analyticsTimer=setTimeout(()=>{P.analyticsTimer=null;void window.AharaneActivity?.refresh()},1000);
-   if(event.data.receivedAt)diagnosticsP.push({stage:'event-received',receivedAt:event.data.receivedAt,persistedAt:event.data.persistedAt,publishedAt:event.data.publishedAt,browserAt:Date.now()});if(diagnosticsP.length>100)diagnosticsP.splice(0,diagnosticsP.length-100);
+   if(event.data?.receivedAt)diagnosticsP.push({stage:'event-received',receivedAt:event.data.receivedAt,persistedAt:event.data.persistedAt,publishedAt:event.data.publishedAt,browserAt:Date.now()});if(diagnosticsP.length>100)diagnosticsP.splice(0,diagnosticsP.length-100);
   }else if(event.type==='settings.updated'){scheduleLiveP()}else if(event.type.includes('connection')||event.type==='whatsapp.status'||event.type==='studio.snapshot')void refreshRuntimeP().catch(()=>{});
  }});liveP.start();
 }
 window.addEventListener('online',()=>{if(P.offline){void connectLiveP();return}scheduleLiveP();if(document.body.classList.contains('aharane-authenticated')){liveP?.stop();liveP=null;startLiveP()}});
 document.addEventListener('visibilitychange',()=>{if(!document.hidden&&document.body.classList.contains('aharane-authenticated'))scheduleLiveP()});
 
-let outboxP=[],outboxAccountP='',outboxLoadedP=false;const outboxesP=new Map();
-async function loadOutboxP(account){
- if(!outboxesP.has(account))outboxesP.set(account,(await readChatCacheP(account,'outbox','pending'))?.items||[]);
- outboxP=outboxesP.get(account);outboxAccountP=account;outboxLoadedP=true;
+let outboxP=[],outboxAccountP='';
+const outboxesP=new Map(),sendingItemsP=new Set();
+async function loadOutboxP(account,strict=false){
+ const items=(await readChatCacheP(account,'outbox','pending',strict))?.items||[];
+ outboxesP.set(account,items);
+ if(S.cacc===account){outboxP=items;outboxAccountP=account}
+ return items;
 }
-async function persistOutboxP(account=outboxAccountP){return writeChatCacheP(account,'outbox','pending',{items:outboxesP.get(account)||[]})}
+async function editOutboxP(account,change){
+ const scope=await chatScopeP(account);
+ if(!scope||!navigator.locks)throw new Error('Encrypted outbox storage is unavailable. Open Studio over HTTPS and check browser storage permissions.');
+ return navigator.locks.request(scope+':outbox',async()=>{
+  const saved=await loadOutboxP(account,true),items=saved.slice();
+  change(items);
+  if(!await writeChatCacheP(account,'outbox','pending',{items}))throw new Error('The outbox could not be saved. Check browser storage space and permissions.');
+  outboxesP.set(account,items);if(S.cacc===account){outboxP=items;outboxAccountP=account}
+ });
+}
 async function retryOutboxP(item){
- if(!item||item.busy)return;item.busy=true;const account=item.account||outboxAccountP;
- const base='chats/'+account+'/'+encodeURIComponent(item.jid);
+ if(!item||sendingItemsP.has(item.id))return false;
+ const account=item.account,base='chats/'+account+'/'+encodeURIComponent(item.jid);
+ sendingItemsP.add(item.id);
  try{
-  if(item.text)await apiP(base+'/send',{method:'POST',body:pack({text:item.text,quotedMessageId:item.quotedMessageId,clientMessageId:item.id})});
-  else {const response=await fetch(item.dataUrl);const blob=await response.blob();await apiP(base+'/media',{method:'POST',body:await blob.arrayBuffer(),headers:{'Content-Type':'application/octet-stream','X-Media-Type':item.mime,'X-File-Name':encodeURIComponent(item.filename),'X-Client-Message-Id':item.id,'X-Voice-Note':item.ptt?'true':'false','X-Duration-Seconds':String(item.duration||0)}})}
-  const items=outboxesP.get(account)||[];const index=items.findIndex(row=>row.id===item.id);if(index>=0)items.splice(index,1);await persistOutboxP(account);scheduleLiveP();return true;
- }catch(error){item.error=error.message;item.uncertain=error.status===409;return false}
- finally{item.busy=false;await persistOutboxP(account)}
+  try{
+   if(item.text)await apiP(base+'/send',{method:'POST',body:pack({text:item.text,quotedMessageId:item.quotedMessageId,clientMessageId:item.id})});
+   else {const response=await fetch(item.dataUrl);const blob=await response.blob();await apiP(base+'/media',{method:'POST',body:await blob.arrayBuffer(),headers:{'Content-Type':'application/octet-stream','X-Media-Type':item.mime,'X-File-Name':encodeURIComponent(item.filename),'X-Client-Message-Id':item.id,'X-Voice-Note':item.ptt?'true':'false','X-Duration-Seconds':String(item.duration||0)}})}
+  }catch(error){
+   await editOutboxP(account,items=>{
+    const index=items.findIndex(row=>row.id===item.id);
+    if(index>=0)items[index]={...items[index],error:error.message,uncertain:error.state==='uncertain'||!error.status};
+   });
+   return false;
+  }
+  await editOutboxP(account,items=>{const index=items.findIndex(row=>row.id===item.id);if(index>=0)items.splice(index,1)});
+  scheduleLiveP();return true;
+ }finally{sendingItemsP.delete(item.id)}
 }
 async function openOutboxP(){
  await loadOutboxP(S.cacc==='public'?'public':'private');
  sheet('<h3>Outbox · '+(outboxAccountP==='private'?'Private':'Public')+'</h3><p class="sub">Unsent messages are stored encrypted on this device. Retry keeps the same send identifier to prevent duplicates.</p>'+ (outboxP.length?outboxP.map(item=>'<div class="outbox-item"><p>'+escP(item.text||item.filename||'Attachment')+'</p><div class="outbox-state">'+escP(item.error||'Waiting to send')+'</div><div class="btns"><button class="btn sm p" data-outbox-retry="'+escP(item.id)+'">'+(item.uncertain?'Check delivery':'Retry')+'</button><button class="btn sm d" data-outbox-remove="'+escP(item.id)+'">Remove</button></div></div>').join(''):'<div class="empty">Everything has been sent.</div>')+'<button class="btn" onclick="closeSheet()">Close</button>');
- document.querySelectorAll('[data-outbox-retry]').forEach(button=>button.onclick=async()=>{button.disabled=true;await retryOutboxP(outboxP.find(item=>item.id===button.dataset.outboxRetry));await openOutboxP()});
- document.querySelectorAll('[data-outbox-remove]').forEach(button=>button.onclick=async()=>{const index=outboxP.findIndex(item=>item.id===button.dataset.outboxRemove);if(index>=0)outboxP.splice(index,1);await persistOutboxP();await openOutboxP()});
+ document.querySelectorAll('[data-outbox-retry]').forEach(button=>button.onclick=async()=>{button.disabled=true;try{await retryOutboxP(outboxP.find(item=>item.id===button.dataset.outboxRetry));await openOutboxP()}catch(error){button.disabled=false;notifyP(error.message)}});
+ document.querySelectorAll('[data-outbox-remove]').forEach(button=>button.onclick=async()=>{try{await editOutboxP(outboxAccountP,items=>{const index=items.findIndex(item=>item.id===button.dataset.outboxRemove);if(index>=0)items.splice(index,1)});await openOutboxP()}catch(error){notifyP(error.message)}});
 }
 async function sendChatP(msg){
  const c=CH[S.chat];if(!c?.jid)throw new Error('Open a conversation first.');
- const account=S.cacc==='private'?'private':'public';await loadOutboxP(account);
- const items=outboxesP.get(account);
+ const account=S.cacc==='private'?'private':'public';
  const item={account,id:crypto.randomUUID(),jid:c.jid,text:msg.t||'',quotedMessageId:S.rp?.ref?.id||'',createdAt:Date.now(),error:''};
  if(msg.b instanceof Blob){if(msg.b.size>24*1024*1024)throw new Error('Attachments are limited to 24 MB.');item.filename=msg.f||'attachment';item.mime=msg.b.type||'application/octet-stream';item.ptt=msg.ptt===true;item.duration=msg.dur||0;item.dataUrl=await blobDataUrlP(msg.b)}
  if(!item.text&&!item.dataUrl)return;
- if(items.length>=50)throw new Error('The outbox is full. Review pending messages before sending another.');
- items.push(item);
- const durable=await persistOutboxP(account);
- if(!durable&&!navigator.onLine){items.pop();throw new Error('This device cannot save messages for offline sending. Free storage or remove pending attachments, then retry while online.');}
+ await editOutboxP(account,items=>{
+  if(items.length>=50)throw new Error('The outbox is full. Review pending messages before sending another.');
+  items.push(item);
+ });
  S.rp=null;rpDraw();
  if(S.chat!==null&&CH[S.chat]?.jid===item.jid){CH[S.chat].m=mapThreadP(CH[S.chat].rawMessages||[]);drawMsgs()}
  const sent=await retryOutboxP(item);
  if(!sent&&S.chat!==null&&CH[S.chat]?.jid===item.jid){CH[S.chat].m=mapThreadP(CH[S.chat].rawMessages||[]);drawMsgs()}
- if(!sent){
-  notifyP(durable
-   ?'Message saved in your encrypted Outbox. Open conversation tools to retry.'
-   :'Message was not sent and could not be saved on this device. Keep this page open and retry while online; free device storage to enable offline sending.');
-  return;
- }
+ if(!sent){notifyP('Message kept in Outbox. Open conversation tools to retry.');return}
  const index=CH.findIndex(chat=>chat.jid===item.jid);if(S.cacc===account&&S.chat===index&&index>=0){P.messageFingerprints.delete(account+'|'+item.jid+'|latest');await loadMessagesP(index)}
 }
 function blobDataUrlP(blob){return new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(reader.result);reader.onerror=()=>reject(new Error('Attachment could not be read.'));reader.readAsDataURL(blob)})}
@@ -1219,11 +1272,11 @@ const hydrationTasksP=new Set();
 async function hydrateChatMediaP(account,jid){
  const chat=CH.find(row=>row.jid===jid);if(!chat)return;let changed=false;
  for(const message of chat.m.filter(row=>row.k!=='once'&&row.id&&(row.u||row.dl))){
-  const key=account+'|'+message.id;if(hydrationTasksP.has(key))continue;hydrationTasksP.add(key);
+  const identity=JSON.stringify([jid,message.id]),key=account+'|'+identity;if(hydrationTasksP.has(key))continue;hydrationTasksP.add(key);
   try{
-   const cached=await readChatCacheP(account,'media',message.id);
+   const cached=await readChatCacheP(account,'media',identity);
    if(cached?.dataUrl&&S.cacc===account){if(message.dl&&message.dl!==cached.dataUrl){message.dl=cached.dataUrl;changed=true}else if(!message.dl&&message.u!==cached.dataUrl){message.u=cached.dataUrl;changed=true}}
-   else if(navigator.onLine){const response=await fetch(message.u||message.dl,{credentials:'same-origin'});if(response.ok&&Number(response.headers.get('content-length'))<=8*1024*1024){const blob=await response.blob();if(blob.size<=8*1024*1024)void writeChatCacheP(account,'media',message.id,{dataUrl:await blobDataUrlP(blob)})}}
+   else if(navigator.onLine){const response=await fetch(message.u||message.dl,{credentials:'same-origin'});if(response.ok&&Number(response.headers.get('content-length'))<=8*1024*1024){const blob=await response.blob();if(blob.size<=8*1024*1024)void writeChatCacheP(account,'media',identity,{dataUrl:await blobDataUrlP(blob)})}}
   }catch{}finally{hydrationTasksP.delete(key)}
  }
  if(changed&&S.cacc===account&&CH[S.chat]?.jid===jid)drawMsgs();
@@ -1352,7 +1405,7 @@ function scheduleOpenChatSearchP(value){
   const account=S.cacc==='private'?'private':'public',current=CH[S.chat];
   try{
    const response=await apiP('chats/'+account+'/'+encodeURIComponent(current.jid)+'/search?q='+encodeURIComponent(query)+'&limit=100');
-   if(P.openChatQuery!==query||S.chat===null||CH[S.chat]?.jid!==current.jid)return;
+   if(S.cacc!==account||P.openChatQuery!==query||S.chat===null||CH[S.chat]?.jid!==current.jid)return;
    P.openChatSearchResults=response.results||[];P.openChatSearchIndex=0;setOpenChatSearchCountP();
    if(P.openChatSearchResults.length)await focusOpenChatSearchP(0);
   }catch(error){notifyP(error.message)}
@@ -1394,7 +1447,7 @@ function chatSearchPanelP(){
  else if(P.chatSearchLoading)body='<div class="empty">Searching message history…</div>';
  else if(P.chatSearchError)body='<div class="empty">Search unavailable: '+escP(P.chatSearchError)+'</div>';
  else if(!P.chatSearchResults.length)body='<div class="empty">No stored messages match “'+escP(query)+'”. Search includes older saved messages, not only the latest preview.</div>';
- else body=P.chatSearchResults.map(hit=>'<button class="row" data-search-jid="'+escP(hit.jid)+'" data-search-before="'+escP(String(Number(hit.timestamp||0)+1))+'"><span class="av '+(String(hit.jid).endsWith('@g.us')?'grp':'')+'">'+(String(hit.jid).endsWith('@g.us')?ico('grp'):escP(String(hit.pushName||hit.jid).charAt(0).toUpperCase()))+'</span><span class="grow"><span class="t" style="display:block">'+escP(hit.pushName||hit.jid)+'</span><span class="d" style="display:block;white-space:normal">'+escP(hit.text||hit.fileName||('Attachment · '+hit.type))+'</span></span><span class="d">'+rel(hit.timestamp)+'</span></button>').join('');
+ else body=P.chatSearchResults.map(hit=>'<button class="row" data-search-jid="'+escP(hit.jid)+'" data-search-before="'+escP(String(Number(hit.timestamp||0)+1))+'"><span class="av '+(String(hit.jid).endsWith('@g.us')?'grp':'')+'">'+(String(hit.jid).endsWith('@g.us')?ico('grp'):escP(String(hit.name||hit.pushName||hit.jid).charAt(0).toUpperCase()))+'</span><span class="grow"><span class="t" style="display:block">'+escP(hit.name||hit.pushName||hit.jid)+'</span><span class="d" style="display:block;white-space:normal">'+escP(hit.text||hit.fileName||('Attachment · '+hit.type))+'</span></span><span class="d">'+rel(hit.timestamp)+'</span></button>').join('');
  return '<div style="margin:0 0 14px"><div class="d" style="margin:0 2px 6px">Message matches</div><div class="card list">'+body+'</div></div>';
 }
 function updateChatSearchPanelP(){
@@ -1438,13 +1491,33 @@ function bindProductionP(){
  document.querySelectorAll('[data-package]').forEach(b=>b.onclick=()=>packageMenuP(b.dataset.package,b));
  document.querySelectorAll('[data-c]').forEach(b=>b.onclick=()=>{const wrap=b.closest('.chat-row-wrap');if(wrap?.dataset.swipeHandled==='1'){wrap.dataset.swipeHandled='0';return}if(wrap?.classList.contains('swiped'))return;openChat(+b.dataset.c)});
  document.querySelectorAll('[data-pair-account]').forEach(b=>b.onclick=()=>openPair(b.dataset.pairAccount==='private'?0:1));
- // Pairing is launched from Home only (native-app contract); Chats empty states point there.
- document.querySelectorAll('[data-chat-go-home]').forEach(b=>b.onclick=()=>{S.tab='home';S.sub=null;render()});
  document.querySelectorAll('[data-account]').forEach(b=>b.onclick=()=>accountActionP(b.dataset.account,b.dataset.action));
  const owner=Q('#save-owners');if(owner)owner.onclick=saveOwnersP;
  const env=Q('#prod-save-env');if(env)env.onclick=saveEnvP;
  const saveConfig=Q('#csv');if(saveConfig)saveConfig.onclick=saveConfigP;
- document.querySelectorAll('[data-e]').forEach(input=>input.oninput=()=>{const row=envs[Number(input.dataset.e)];if(row&&!row.readOnly){row.v=input.value;envDirty=true}});
+ document.querySelectorAll('[data-env-toggle]').forEach(button=>button.onclick=()=>{
+  const input=Q('#e'+button.dataset.envToggle),show=input.type==='password';
+  input.type=show?'text':'password';button.textContent=show?'Hide':'Show';
+  button.setAttribute('aria-pressed',String(show));
+  button.setAttribute('aria-label',button.textContent+' '+P.env[Number(button.dataset.envToggle)].key);
+ });
+ const filter=Q('#env-filter');
+ if(filter)filter.oninput=()=>{
+  const term=filter.value.trim().toLowerCase();
+  const entries=[...document.querySelectorAll('[data-env-key]')];
+  for(const entry of entries)entry.classList.toggle('env-row-hidden',!entry.dataset.envKey.toLowerCase().includes(term));
+  Q('#env-empty-filter').hidden=entries.some(entry=>!entry.classList.contains('env-row-hidden'));
+ };
+ document.querySelectorAll('[data-e]').forEach(input=>input.oninput=()=>{
+  const row=envs[Number(input.dataset.e)];
+  if(row&&!row.readOnly){
+   row.v=input.value;
+   envDirty=P.env.some((setting,i)=>!setting.readOnly&&envs[i]?.v!==setting.value);
+   if(env)env.disabled=!envDirty;
+   const feedback=Q('#env-feedback');
+   if(feedback){feedback.classList.remove('error');feedback.textContent=envDirty?'Unsaved changes':''}
+  }
+ });
  const fileEditor=Q('#ed');if(fileEditor){
   const editorPath=S.cur;
   fileEditor.oninput=()=>{
@@ -1482,17 +1555,20 @@ function bindProductionP(){
  const visibility=Q('#chat-visibility');if(visibility)visibility.onclick=()=>openChatVisibilityP();
  const pair=Q('#prod-pair-code');if(pair)pair.onclick=getPairCodeP;
  const qr=Q('#prod-qr-request');if(qr)qr.onclick=requestQrP;
- const cancelPair=Q('#prod-cancel-pairing');if(cancelPair)cancelPair.onclick=()=>{void cancelPairingP()};
- const pairBack=Q('#prod-pair-back');if(pairBack)pairBack.onclick=leavePairingP;
+ const cancelPair=Q('#prod-cancel-pairing');if(cancelPair)cancelPair.onclick=cancelPairingP;
+ const pairBack=Q('#prod-pair-back');if(pairBack)pairBack.onclick=()=>{void cancelPairingP();S.sub=null;render()};
  const repair=Q('#prod-pair-repair');if(repair)repair.onclick=repairPairP;
  const reconnect=Q('#prod-pair-reconnect');if(reconnect)reconnect.onclick=reconnectPairP;
  const openConfig=Q('#pair-open-config');if(openConfig)openConfig.onclick=()=>{
   S.cprof=S.pi===1?'public':'private';C=CS[S.cprof];
-  C.owner=S.cprof==='private'?(P.owners.ownerNumber||P.owners.privateOwnerNumber||''):(P.owners.publicBotNumber||'');C.prefix=S.cprof==='private'?'.':'!';
+  C.owner=S.cprof==='private'?(P.owners.ownerNumber||P.owners.privateOwnerNumber||''):(P.owners.publicBotNumber||'');C.prefix=String((P.env.find(x=>x.key===(S.cprof==='private'?'PRIVATE':'PUBLIC')+'_COMMAND_PREFIX')||{}).value||(S.cprof==='private'?'.':'!'));
   C0=JSON.stringify(C);C0S[S.cprof]=C0;cfgD=false;DS[S.cprof]=false;openCfg();
  };
  const copy=Q('#prod-copy-code');if(copy)copy.onclick=()=>navigator.clipboard?.writeText(S.pin||'').then(()=>notifyP('Pairing code copied')).catch(()=>notifyP('Select and copy the code'));
- document.querySelectorAll('[data-pm]').forEach(b=>b.onclick=()=>{void selectPairMethodP(b.dataset.pm)});
+ document.querySelectorAll('[data-pm]').forEach(b=>b.onclick=()=>{
+  void cancelPairingP();
+  S.pm=b.dataset.pm;S.pin=null;S.qrRequested=false;render();
+ });
  const clear=Q('#lcl');if(clear)clear.onclick=clearActivityP;
  const starred=Q('#chat-starred');if(starred)starred.onclick=()=>openStarredMessagesP();
  const appearanceList=Q('#chat-appearance-list');if(appearanceList)appearanceList.onclick=()=>openChatAppearanceP();
@@ -1537,24 +1613,40 @@ function bindProductionP(){
  if(S.tab!=='chats'&&P.chatTimer){clearInterval(P.chatTimer);P.chatTimer=null}
 }
 function homeViewP(){
- const accounts=['private','public'].map(id=>{
-  const a=P.runtime?.accounts?.[id]||{},name=id==='private'?'Private WhatsApp':'Public WhatsApp';
-  const state=P.offline?'Cached connection state':a.connected?'Connected':['needs-pairing','reconnect-exhausted'].includes(a.state)?'Needs re-pairing':a.registered?'Paired · offline':'Not paired';
-  const tone=a.connected?'':(a.state==='needs-pairing'?'off':'warn');
-  let action='';
-  if(a.connected)action='<button class="btn sm" data-pair-account="'+id+'">Manage</button><button class="btn sm" data-account="'+id+'" data-action="stop">Stop</button>';
-  else if(a.state==='needs-pairing')action='<button class="btn sm d" data-pair-account="'+id+'">Re-pair</button>';
-  else if(a.registered)action='<button class="btn sm p" data-account="'+id+'" data-action="reconnect">Reconnect</button>';
-  else action='<button class="btn sm p" data-pair-account="'+id+'">Link account</button>';
-  return '<div class="row"><span class="av">'+(id==='private'?'P':'A')+'<i class="st av-dot '+(a.connected?'':'off')+'"></i></span><span class="grow"><div class="t">'+name+'</div><div class="d">'+escP(state)+'</div></span><span class="btns" style="margin:0;gap:6px;flex-wrap:wrap">'+action+'</span></div>';
+ const ids=['private','public'];
+ const accounts=P.runtime?.accounts;
+ const available=Boolean(accounts)&&!P.offline;
+ const connected=ids.filter(id=>accounts?.[id]?.connected).length;
+ const labels={
+  connected:'Connected', connecting:'Connecting', reconnecting:'Reconnecting',
+  'needs-pairing':'Link expired', 'reconnect-exhausted':'Reconnect failed',
+  'not-paired':'Not paired', pairing:'Linking', stopped:'Stopped',
+  disconnected:'Disconnected', 'rate-limited':'Temporarily rate limited'
+ };
+ const summary=!available?'Aharane service unavailable':connected===2?'Both accounts connected':
+  connected===1?'One account needs attention':'No accounts connected';
+ const rows=ids.map(id=>{
+  const account=accounts?.[id];
+  const state=available&&account?(labels[account.state]||(account.connected?'Connected':'Status unknown')):'Status unavailable';
+  const name=id==='private'?'Private WhatsApp':'Public WhatsApp';
+  let actions='';
+  if(available&&account){
+   const link=label=>'<button class="btn sm" data-pair-account="'+id+'">'+label+'</button>';
+   if(account.connected)actions=link('Re-pair')+'<button class="btn sm d" data-account="'+id+'" data-action="stop">Stop</button>';
+   else if(['connecting','reconnecting','pairing','rate-limited'].includes(account.state))actions=link('Review');
+   else if(['needs-pairing','reconnect-exhausted'].includes(account.state))actions=link('Re-pair');
+   else if(account.registered)actions='<button class="btn sm" data-account="'+id+'" data-action="reconnect">Reconnect</button>';
+   else actions=link('Link account');
+  }
+  return '<div class="account-line"><button class="account-link" data-pair-account="'+id+'" aria-label="Review '+name+' connection" '+(available?'':'disabled')+'><span class="account-symbol" aria-hidden="true">'+accountIconP()+'</span><span class="account-meta"><b>'+name+'</b><span>'+escP(state)+'</span></span></button><div class="account-actions">'+actions+'</div></div>';
  }).join('');
- const serviceOnline=Boolean(P.runtime)&&!P.offline;
- const service=serviceOnline?'Connected to Aharane service':'Service unavailable';
- const owner=P.owners.ownerNumber||P.owners.privateOwnerNumber||P.owners.publicOwnerNumber;
- const ownerStatus=owner?'Configured':'Needs configuration';
- const publicBot=P.owners.publicBotNumber?'Configured':'Needs configuration';
- return '<div class="page-heading"><span class="eyebrow">CONTROL CENTRE</span><h1>Your workspace, in sync.</h1><p class="sub">Conversations, commands and everything behind them.</p></div><section class="card status-summary" aria-labelledby="status-title"><div class="status-heading"><h2 id="status-title">Your connections</h2><span class="service-state"><span class="dot"></span>'+ (serviceOnline?'Service online':'Service unavailable')+'</span></div>'+accounts+(P.offline?'<p class="chart-note">Cached account states. Reconnect to synchronise.</p>':'')+'</section>'+(window.AharaneActivity?.markup()||'')+'<h2>Setup</h2><div class="card list"><button class="row" onclick="openCfg()"><span class="ic">'+ico('cfg')+'</span><span class="grow"><div class="t">Configuration</div><div class="d">Owner and account settings</div></span><span class="d">›</span></button></div><h2>Recent activity</h2><div class="card log" id="log">'+(logs.filter(l=>l[0]!=='whatsapp.status').length?logs.filter(l=>l[0]!=='whatsapp.status').slice(0,5).map(l=>'<div><b>'+escP(l[1]||'now')+'</b> '+escP(l[0].replaceAll('.',' · '))+'</div>').join(''):'<div class="d" style="padding:16px">No recent actions to show.</div>')+'</div>';
+ const activity=logs.filter(entry=>entry[0]!=='whatsapp.status').slice(0,5);
+ return '<div class="page-heading"><h1>Home</h1></div><div class="home-grid"><section class="status-summary" aria-labelledby="status-title"><h2 id="status-title">WhatsApp accounts</h2><p class="account-summary '+(connected===2&&available?'healthy':'attention')+'">'+summary+'</p>'+rows+'</section>'+
+ (window.AharaneActivity?.markup()||'')+'<section class="home-tools"><h2>Setup</h2><div class="card list"><button class="row" onclick="openCfg()"><span class="ic">'+ico('cfg')+'</span><span class="grow"><span class="t">Configuration</span><span class="d">Owner and account settings</span></span><span aria-hidden="true">›</span></button></div></section><section class="recent-activity"><h2>Recent activity</h2><div class="log" id="log">'+(activity.length?activity.map(entry=>'<div><b>'+escP(entry[1]||'')+'</b> '+escP(entry[0].replaceAll('.',' · '))+'</div>').join(''):'<p>No recent actions to show.</p>')+'</div></section></div>';
+}
 
+function accountIconP(){
+ return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M20.5 11.4a8.4 8.4 0 0 1-12 7.7L4 20.5l1.3-4.3A8.4 8.4 0 1 1 20.5 11.4Z"/><path d="M8.5 7.8c-.8 1.8 1 4.8 3.5 6.4 1.7 1.1 3.1 1.1 3.7.2l.4-1.1-2.4-1-.7.9a6.6 6.6 0 0 1-2.7-2.8l.8-.7-.8-2.1Z"/></svg>';
 }
 
 function installFileSaveLifecycleP(){
@@ -1577,7 +1669,10 @@ let appearanceDraftP=null;
 function applyChatAppearanceP(value){
  const a={...CHAT_APPEARANCE_DEFAULTS_P,...(value||{})},root=document.documentElement,chat=Q('#chat'),msgs=Q('#msgs');
  P.chatAppearance=a;
- if(a.theme==='system')root.removeAttribute('data-theme');else root.setAttribute('data-theme',a.theme);
+ // Theme (System/Light/Dark/AMOLED) is an app-wide setting controlled from
+ // More → Appearance (see applyPrefs in app.js). Chat appearance must never
+ // touch data-theme here — doing so previously caused opening a chat to
+ // override the app's theme with this per-chat value on every openChat().
  const bubbleInk=color=>{const hex=String(color||'').replace('#','');if(!/^[a-f0-9]{6}$/i.test(hex))return 'var(--ink)';const linear=[0,2,4].map(i=>parseInt(hex.slice(i,i+2),16)/255).map(c=>c<=.04045?c/12.92:((c+.055)/1.055)**2.4);return linear[0]*.2126+linear[1]*.7152+linear[2]*.0722>.179?'#000000':'#ffffff'};
  const defaultIncoming=a.incomingBubble===CHAT_APPEARANCE_DEFAULTS_P.incomingBubble,defaultOutgoing=a.outgoingBubble===CHAT_APPEARANCE_DEFAULTS_P.outgoingBubble;
  root.style.setProperty('--chat-incoming',defaultIncoming?'var(--surf)':a.incomingBubble);
@@ -1620,8 +1715,7 @@ function appearanceOptionsP(){
  const a=appearanceDraftP||{...CHAT_APPEARANCE_DEFAULTS_P};
  const choices=(field,items)=>'<div class="appearance-choices">'+items.map(([value,label])=>'<button type="button" class="appearance-choice '+(a[field]===value?'on':'')+'" data-app-choice="'+field+'" data-value="'+value+'">'+label+'</button>').join('')+'</div>';
  const toggle=(field,label,description)=>'<label class="appearance-toggle"><span><b>'+label+'</b><small>'+description+'</small></span><input type="checkbox" data-app-input="'+field+'" '+(a[field]?'checked':'')+'></label>';
- sheet('<div class="appearance-sheet-body"><div class="appearance-head"><div><h3>Chat appearance</h3><p class="sub">Changes apply across Private and Public chat views.</p></div></div>'+
- '<h4>Theme</h4>'+choices('theme',[['system','System'],['light','Light'],['dark','Dark']])+
+ sheet('<div class="appearance-sheet-body"><div class="appearance-head"><div><h3>Chat appearance</h3><p class="sub">Changes apply across Private and Public chat views. For Light, Dark or System theme, see More → Appearance.</p></div></div>'+
  '<h4>Chat wallpaper</h4>'+choices('wallpaper',[['default','Default'],['sage','Sage'],['sand','Sand'],['slate','Slate'],['lavender','Lavender'],['dots','Dots'],['grid','Grid'],['custom','Custom']])+
  '<div class="appearance-inline"><button class="btn sm" type="button" data-app-action="upload">Choose image</button><button class="btn sm" type="button" data-app-action="clear-wallpaper">Remove custom image</button><input type="file" id="appearance-upload" accept="image/jpeg,image/png,image/webp" hidden></div>'+
  '<h4>Message bubbles</h4><div class="appearance-colours"><label>Incoming <input type="color" data-app-input="incomingBubble" value="'+escP(a.incomingBubble)+'"></label><label>Outgoing <input type="color" data-app-input="outgoingBubble" value="'+escP(a.outgoingBubble)+'"></label></div>'+
@@ -1704,7 +1798,7 @@ async function openChatInfoP(){
  try{
   const account=S.cacc==='private'?'private':'public',r=await apiP('chats/'+account+'/'+encodeURIComponent(chat.jid)+'/info'),info=r.info||{};
   const picture=String(info.pictureUrl||'').startsWith('https:')?'<img class="chat-info-picture" src="'+escP(info.pictureUrl)+'" alt="">':'<div class="chat-info-picture fallback">'+escP((info.name||chat.n||'?').charAt(0).toUpperCase())+'</div>';
-  const participants=(info.participants||[]).map(person=>'<div class="chat-info-person"><span>'+escP(String(person.id||'').replace(/@.*$/,''))+'</span><small>'+(person.superAdmin?'Group creator':person.admin?'Admin':'Member')+'</small></div>').join('');
+  const participants=(info.participants||[]).map(person=>'<div class="chat-info-person"><span>'+escP(person.name||String(person.id||'').replace(/@.*$/,''))+'</span><small>'+(person.superAdmin?'Group creator':person.admin?'Admin':'Member')+'</small></div>').join('');
   sheet('<div class="chat-info-panel">'+picture+'<h3>'+escP(info.name||chat.n)+'</h3><p class="sub">'+(info.group?'Group conversation':'WhatsApp contact')+'</p><div class="chat-info-actions"><button class="btn sm" data-info-action="gallery">Shared media</button><button class="btn sm" data-info-action="export">Export chat</button></div>'+
   '<div class="chat-info-row"><span>WhatsApp ID</span><b>'+escP(info.jid||chat.jid)+'</b></div>'+
   (info.description?'<div class="chat-info-row"><span>Description</span><p>'+escP(info.description)+'</p></div>':'')+
@@ -1789,7 +1883,7 @@ async function openStarredMessagesP(){
  const account=S.cacc==='private'?'private':'public';
  try{
   const r=await apiP('chats/'+account+'/starred?limit=200'),messages=r.messages||[];
-  const html=messages.map((message,index)=>'<button type="button" class="row" data-starred-index="'+index+'"><span class="ic">★</span><span class="grow"><span class="t" style="display:block">'+escP(message.pushName||message.jid.split('@')[0])+'</span><span class="d" style="display:block;white-space:normal">'+escP(message.text||message.fileName||('Attachment · '+message.type))+'</span></span><span class="d">'+rel(message.timestamp)+'</span></button>').join('');
+  const html=messages.map((message,index)=>'<button type="button" class="row" data-starred-index="'+index+'"><span class="ic'+'">'+ico('star')+'</span><span class="grow"><span class="t" style="display:block">'+escP(message.name||message.pushName||message.jid.split('@')[0])+'</span><span class="d" style="display:block;white-space:normal">'+escP(message.text||message.fileName||('Attachment · '+message.type))+'</span></span><span class="d">'+rel(message.timestamp)+'</span></button>').join('');
   sheet('<h3>Starred messages</h3><div class="card list">'+(html||'<div class="empty">No starred messages yet. Long-press a message and choose Star.</div>')+'</div><div class="btns"><button class="btn" type="button" onclick="closeSheet()">Close</button></div>');
   Q('#sheet')?.querySelectorAll('[data-starred-index]').forEach(button=>button.onclick=async()=>{
    const message=messages[Number(button.dataset.starredIndex)];if(!message)return;
@@ -1882,7 +1976,7 @@ function installBridgeP(){
    loadP(next);
    C=CS[next];
    C.owner=next==='private'?(P.owners.ownerNumber||P.owners.privateOwnerNumber||''):(P.owners.publicBotNumber||'');
-   C.prefix=next==='private'?'.':'!';
+   C.prefix=String((P.env.find(x=>x.key===(next==='private'?'PRIVATE':'PUBLIC')+'_COMMAND_PREFIX')||{}).value||(next==='private'?'.':'!'));
    C0=JSON.stringify(C);C0S[next]=C0;
   }else C0=C0S[next];
   cfgD=Boolean(DS[next]);
@@ -1891,32 +1985,25 @@ function installBridgeP(){
  cfgV=function(){
   // Preserve the original Configuration page. Prefixes are fixed in the
   // runtime (. for Private, ! for Public), so display them read-only.
-  return configViewBaseP().replace('data-cf="prefix"','data-cf="prefix" readonly aria-readonly="true"');
+  return configViewBaseP();
  };
  openCfg=function(){
   if(!cfgD){
    cfgLoad();C=CS[S.cprof];
    C.owner=S.cprof==='private'?(P.owners.ownerNumber||P.owners.privateOwnerNumber||''):(P.owners.publicBotNumber||'');
-   C.prefix=S.cprof==='private'?'.':'!';
+   C.prefix=String((P.env.find(x=>x.key===(S.cprof==='private'?'PRIVATE':'PUBLIC')+'_COMMAND_PREFIX')||{}).value||(S.cprof==='private'?'.':'!'));
    C0=JSON.stringify(C);C0S[S.cprof]=C0;
   }
   S.sub='cfg';render();scrollTo(0,0);
  };
+ const drawFileWorkspace=wsDraw;
+ wsDraw=function(){drawFileWorkspace();bindWorkspaceFileP()};
  filesBase=filesV;openFileBase=openF;actBase=actV;moreBase=moreV;homeBase=home;bubBase=bub;bindSel=bindLiveSelectionP;
  exportZip=function(source,filename){
   const paths=Object.keys(source||{}).map(name=>[...S.path,name].filter(Boolean).join('/'));
   exportSelectionZipP(paths,filename).catch(error=>notifyP(error.message));
  };
- openPairBaseP=openPair;openPair=async function(i){
-  // The native app always launches pairing from Home's Private/Public account rows.
-  // Keep the same navigation contract on web, regardless of the current tab.
-  if(P.qrTimer){clearInterval(P.qrTimer);P.qrTimer=null}
-  S.pin=null;S.qrRequested=false;S.pm='pin';qrSeenP='';S.tab='home';S.sub='pair';S.pi=i;
-  try{await refreshRuntimeP()}catch(error){notifyP('Could not refresh account status: '+error.message)}
-  openPairBaseP(i);
-  // Pairing is a dedicated full-screen route, matching the native app.
-  setPairingNavigationP(true);
- };
+ openPairBaseP=openPair;openPair=async function(i){if(P.qrTimer){clearInterval(P.qrTimer);P.qrTimer=null}S.pin=null;S.qrRequested=false;try{await refreshRuntimeP()}catch(error){notifyP('Could not refresh account status: '+error.message)}openPairBaseP(i)};
  const chatsBaseP=chatsV;chatsV=function(){
   let html=chatsBaseP().replace('</button></div><p class="sub">','</button><button class="modeb" id="chat-visibility" aria-label="Configure chat visibility">'+ico('cfg')+'</button><button class="modeb" id="inbox-tools" aria-label="Inbox tools">•••</button></div><p class="sub">');
   const accountId=S.cacc==='public'?'public':'private';
@@ -1927,15 +2014,15 @@ function installBridgeP(){
    const linking=['pairing','connecting'].includes(account.state);
    let title='Link your '+accountName+' WhatsApp account';
    let copy='Connect this session to start receiving and viewing conversations.';
-   let action='<button class="btn p sm" data-chat-go-home="1">Open Home to link</button>';
+   let action='<button class="btn p sm" data-pair-account="'+accountId+'">Link account</button>';
    if(needsRepair){
     title='Re-pair your '+accountName+' WhatsApp account';
     copy='This session needs a fresh WhatsApp link before its conversations can load.';
-    action='<button class="btn p sm" data-chat-go-home="1">Open Home to re-pair</button>';
+    action='<button class="btn p sm" data-pair-account="'+accountId+'">Re-pair account</button>';
    }else if(linking){
     title='Finish linking your '+accountName+' account';
     copy='Complete the WhatsApp pairing steps. Your conversations will appear here when the session connects.';
-    action='<button class="btn p sm" data-chat-go-home="1">Open Home to continue pairing</button>';
+    action='<button class="btn p sm" data-pair-account="'+accountId+'">Continue pairing</button>';
    }else if(account.registered){
     title=accountName+' WhatsApp account is offline';
     copy='Reconnect this session to load its conversations.';
@@ -1958,8 +2045,8 @@ function installBridgeP(){
  openChatBase=openChat;openChat=function(i){P.bulkMode=false;P.selectedMessageIds.clear();openChatBase(i);ensureChatToolsP();updateBulkBarP();if(P.chatAppearance)applyChatAppearanceP(P.chatAppearance);else void loadChatAppearanceP();P.openChatSearchResults=[];P.openChatQuery='';if(Q('#chat-searchbar'))Q('#chat-searchbar').hidden=true;if(Q('#chat-search-input'))Q('#chat-search-input').value='';bindConversationSearchP();loadMessagesP(i).catch(e=>notifyP(e.message))};
  switchChats=switchChatsP;sendMsg=async msg=>{if(P.sending)return;P.sending=true;Q('#cs').disabled=true;try{return await sendChatP(msg)}catch(e){notifyP(e.message);throw e}finally{P.sending=false;Q('#cs').disabled=false}};attach=attachLiveP;
  bub=function(msg,first,last,index){
-  const starred=msg.starred?'<span class="star-indicator" aria-label="Starred">★</span>':'';
-  const select=P.bulkMode&&msg.id?'<button type="button" class="msg-select-marker '+(P.selectedMessageIds.has(msg.id)?'selected':'')+'" data-bulk-toggle="'+index+'" aria-label="Select message">'+(P.selectedMessageIds.has(msg.id)?'✓':'')+'</button>':'';
+  const starred=msg.starred?'<span class="star-indicator" aria-label="Starred">'+ico('star')+'</span>':'';
+  const select=P.bulkMode&&msg.id?'<button type="button" class="msg-select-marker '+(P.selectedMessageIds.has(msg.id)?'selected':'')+'" data-bulk-toggle="'+index+'" aria-label="Select message">'+(P.selectedMessageIds.has(msg.id)?ico('check'):'')+'</button>':'';
   if(msg.dl)return '<div class="b '+(msg.d==='o'?'o ':'')+(first?'f ':'')+(last?'l':'')+'" data-i="'+index+'" data-message-id="'+escP(msg.id||'')+'">'+select+starred+'<a href="'+escP(msg.dl)+'" download="'+escP(msg.f||'attachment')+'" target="_blank" rel="noopener" style="color:inherit;text-decoration:none">'+escP(msg.f||'Attachment')+'</a>'+(msg.reactions?.length?'<div class="reaction-chips">'+msg.reactions.map(item=>'<span class="reaction-chip">'+escP(item.emoji)+' <small>'+escP(item.actor)+'</small></span>').join('')+'</div>':'')+'<span class="mt">'+fmtT(msg.ts)+'</span></div>';
   let html=bubBase(msg,first,last,index);
   if(starred)html=html.replace('<span class="mt">',starred+'<span class="mt">');

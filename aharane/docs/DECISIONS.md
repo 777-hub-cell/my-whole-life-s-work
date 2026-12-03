@@ -14,3 +14,9 @@
 12. **Self-host runtime assets.** Fonts, QR generation and JSZip are vendored with attribution. Only developer tools need npm packages. CSP blocks runtime CDN requests; legacy inline event handlers still require `unsafe-inline`, so this is documented rather than claiming a strict nonce-only CSP.
 13. **Preserve security boundaries.** Existing authorization evaluator and account identity proof remain authoritative. Private media still requires the configured private identity. WebSocket sessions are periodically revalidated; downloaded media has a sandboxed CSP. The optional release-root environment variable keeps its production default and allows real file-edit tests in a temporary installation.
 14. **Testing limits are explicit.** Synthetic fixtures test storage, HTTP, browser rendering and a controlled event bridge; existing transport tests exercise fake sockets. No paired user credentials were available. Those tests cannot certify WhatsApp's live service, real-device installation, or an actual deployment. Nothing is marked as live-verified without that evidence.
+
+## Personal integration, December 2026
+
+The updater previously demanded a different transport from the runtime. Personal update validation now requires the same exact fork as package.json. Mixed transport packages and floating versions are rejected. The source distribution remains distinct from a marked update payload.
+The local harness replaces only the imported socket factory through a development-only module hook. Production has no environment switch to enable the fixture.
+Official package metadata and existing credits are preserved. No new trademark or project distribution licence has been asserted.

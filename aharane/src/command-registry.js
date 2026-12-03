@@ -1,4 +1,5 @@
-import { readdir } from 'node:fs/promises'
+import { createHash } from 'node:crypto'
+import { readdir, readFile } from 'node:fs/promises'
 import { relative, sep } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { VALID_NAME, parseCommand } from './command-parser.js'
@@ -20,7 +21,7 @@ async function commandFiles(rootPath, directoryPath = rootPath) {
   return files
 }
 
-export async function loadCommandRegistry(directoryUrl, { scope, cacheBust = Date.now() } = {}) {
+export async function loadCommandRegistry(directoryUrl, { scope, cacheBust } = {}) {
   if (!['private', 'public'].includes(scope)) throw new Error('Command registry scope must be private or public.')
   const directory = directoryUrl instanceof URL ? directoryUrl : new URL(directoryUrl, import.meta.url)
   const rootPath = fileURLToPath(directory)
@@ -31,7 +32,10 @@ export async function loadCommandRegistry(directoryUrl, { scope, cacheBust = Dat
   for (const file of files) {
     const relativePath = relative(rootPath, file)
     const url = pathToFileURL(file)
-    url.searchParams.set('v', String(cacheBust))
+    // Loading happens only at startup or an explicit registry reload. Reuse
+    // unchanged ESM instances and notice edits even in the same millisecond.
+    const version = cacheBust ?? createHash('sha256').update(await readFile(file)).digest('hex')
+    url.searchParams.set('v', String(version))
     const module = await import(url.href)
     const command = module.default
     if (!command || !VALID_NAME.test(String(command.name || '').trim().toLowerCase()) ||
@@ -62,9 +66,8 @@ export async function loadCommandRegistry(directoryUrl, { scope, cacheBust = Dat
  * Any `privateControl`/`isPublicOwner`/`isPrivateOwner` in `context` is
  * overwritten with the evaluator's result. Missing `auth` denies.
  */
-export async function dispatchCommand({ registry, rawText, context = {}, prefix = '!', auth, onDenied } = {}) {
+export async function dispatchCommand({ registry, rawText, context = {}, prefix = '!', parsed = parseCommand(rawText, prefix), auth, onDenied } = {}) {
   if (!registry?.commands) return false
-  const parsed = parseCommand(rawText, prefix)
   if (!parsed) return false
   const command = registry.commands.get(parsed.name)
   if (!command) return false

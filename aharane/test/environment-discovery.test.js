@@ -39,17 +39,17 @@ test('environment keys are discovered from current executable source and sorted'
       'AHARANE_DATABASE_URL',
       'AHARANE_WEBHOOK_URL',
     ].sort((a, b) => a.localeCompare(b)))
+    // Everything is editable from the Studio and real values are returned to the
+    // admin-only route; secret-looking names are only flagged so the client masks them.
     const adminToken = rows.find(row => row.key === 'AHARANE_ADMIN_TOKEN')
-    assert.equal(adminToken.value, 'Configured')
-    assert.equal(rows.find(row => row.key === 'AHARANE_DATABASE_URL').value, 'Configured')
-    assert.equal(rows.find(row => row.key === 'AHARANE_WEBHOOK_URL').value, 'Configured')
+    assert.equal(adminToken.value, 'never-return-this')
     assert.equal(adminToken.secret, true)
-    assert.equal(adminToken.readOnly, true)
-    assert.equal(rows.find(row => row.key === 'GROQ_API_KEY').value, 'Configured')
+    assert.equal(adminToken.readOnly, false)
+    assert.equal(rows.find(row => row.key === 'AHARANE_DATABASE_URL').value, 'postgres://user:password@host/db')
+    assert.equal(rows.find(row => row.key === 'GROQ_API_KEY').value, 'never-return-this-either')
     assert.equal(rows.find(row => row.key === 'AHARANE_PORT').value, '8790')
-    assert.equal(JSON.stringify(rows).includes('never-return-this'), false)
-    assert.equal(JSON.stringify(rows).includes('postgres://user'), false)
-    assert.equal(JSON.stringify(rows).includes('token=private'), false)
+    assert.equal(rows.find(row => row.key === 'AHARANE_PORT').secret, false)
+    assert.ok(rows.every(row => row.readOnly === false))
     assert.equal(rows.some(row => row.key.includes('TEST_ONLY') || row.key.includes('DEPENDENCY_ONLY')), false)
   } finally {
     await rm(root, { recursive: true, force: true })

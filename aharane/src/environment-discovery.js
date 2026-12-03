@@ -1,5 +1,6 @@
 import { readdir, readFile } from 'node:fs/promises'
 import { join, extname } from 'node:path'
+import { envOverrideInfo } from './env-overrides.js'
 
 const SOURCE_DIRECTORIES = Object.freeze([
   'src',
@@ -42,9 +43,9 @@ async function collectSourceFiles(directory) {
 
 /**
  * Discover environment keys actually referenced by executable source.
- * This intentionally returns values only for non-secret variables; secret
- * values are reduced to a configured/not-configured state and are never sent
- * to the Studio client.
+ * Every row is editable from the Studio. Secret-looking names are flagged so the
+ * client can mask them, but the real value is returned: the route is admin-only
+ * and the owner has asked to be able to view and change secrets.
  */
 export async function discoverEnvironmentRows(sourceRoot, environment = process.env) {
   const keys = new Set()
@@ -63,15 +64,14 @@ export async function discoverEnvironmentRows(sourceRoot, environment = process.
   }
 
   return [...keys].sort((a, b) => a.localeCompare(b)).map(key => {
-    const configuredValue = environment?.[key]
-    const configured = configuredValue !== undefined && String(configuredValue).trim() !== ''
-    const secret = SECRET_NAME.test(key)
+    const info = envOverrideInfo(key)
     return {
       key,
-      value: secret ? (configured ? 'Configured' : 'Not configured') : String(configuredValue ?? ''),
-      readOnly: true,
-      secret,
+      value: String(environment?.[key] ?? ''),
+      readOnly: info.bootstrap,
+      secret: SECRET_NAME.test(key),
       type: 'runtime',
+      overridden: info.overridden,
     }
   })
 }

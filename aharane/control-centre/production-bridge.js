@@ -1075,6 +1075,7 @@ function openChatCacheDbP(){
    if(settled){db.close();return}
    settled=true;
    db.onversionchange=()=>{db.close();if(chatCacheDbPromiseP===pending)chatCacheDbPromiseP=null};
+   db.onclose=()=>{if(chatCacheDbPromiseP===pending)chatCacheDbPromiseP=null};
    resolve(db);
   };
   request.onerror=()=>fail(request.error||new Error('Encrypted browser storage could not be opened.'));
@@ -1335,36 +1336,54 @@ async function sendChatP(msg){
  volatileOutboxForP(account).set(item.id,item);
  S.rp=null;rpDraw();
  if(S.chat!==null&&CH[S.chat]?.jid===item.jid){CH[S.chat].m=mapThreadP(CH[S.chat].rawMessages||[]);drawMsgs()}
+
+ // Persist a retry copy concurrently, never as a prerequisite for the live send.
+ const durableSavePromise=editOutboxP(account,items=>{
+  if(!items.some(row=>row.id===item.id)){if(items.length>=50)throw new Error('The outbox is full.');items.push({...item})}
+ }).then(()=>true).catch(error=>{
+  console.warn('[Aharane] Could not persist outgoing message to local outbox:',String(error?.message||error));
+  return false;
+ });
+ if(!navigator.onLine){
+  const saved=await durableSavePromise;
+  if(saved){volatileOutboxForP(account).delete(item.id);notifyP('Offline. Message saved in the encrypted Outbox and will need to be retried.')}
+  else{item.error='Offline; browser storage is unavailable.';notifyP('Message is not sent and could not be saved. It remains only in this open page; keep the page open and retry.')}
+  if(S.cacc===account){outboxP=pendingOutboxItemsP(account);outboxAccountP=account}
+  if(S.chat!==null&&CH[S.chat]?.jid===item.jid){CH[S.chat].m=mapThreadP(CH[S.chat].rawMessages||[]);drawMsgs()}
+  return;
+ }
  try{
-  // On a live connection, deliver first. Local IndexedDB is only a retry
-  // queue; its failure must not prevent an ordinary online send.
+  // Online sending does not wait for browser storage. The server idempotency
+  // key makes a later retry safe if the response was lost in transit.
   await transmitOutboxItemP(item);
   volatileOutboxForP(account).delete(item.id);
   if(S.cacc===account){outboxP=pendingOutboxItemsP(account);outboxAccountP=account}
+  void durableSavePromise.then(saved=>{
+   if(!saved)return;
+   return editOutboxP(account,items=>{const index=items.findIndex(row=>row.id===item.id);if(index>=0)items.splice(index,1)});
+  }).catch(error=>console.warn('[Aharane] Sent item outbox cleanup will retry later:',String(error?.message||error)));
   scheduleLiveP();
   const index=CH.findIndex(chat=>chat.jid===item.jid);
   if(S.cacc===account&&S.chat===index&&index>=0){P.messageFingerprints.delete(account+'|'+item.jid+'|latest');void loadMessagesP(index)}
   return;
  }catch(sendError){
   item.error=sendError.message;item.uncertain=sendError.state==='uncertain'||!sendError.status;
-  if(!navigator.onLine){
+  const saved=await durableSavePromise;
+  if(saved){
    try{
-    await editOutboxP(account,items=>{if(!items.some(row=>row.id===item.id)){if(items.length>=50)throw new Error('The outbox is full.');items.push({...item})}});
-    volatileOutboxForP(account).delete(item.id);
-    notifyP('Offline. Message saved in the encrypted Outbox and will need to be retried.');
-   }catch(storageError){
-    item.error=sendError.message+' · Could not save locally: '+storageError.message;
-    notifyP('Message is not sent and could not be saved to the Outbox. Keep this page open and retry.');
-   }
-  }else{
-   try{
-    await editOutboxP(account,items=>{if(!items.some(row=>row.id===item.id)){if(items.length>=50)throw new Error('The outbox is full.');items.push({...item})}});
+    await editOutboxP(account,items=>{
+     const index=items.findIndex(row=>row.id===item.id);
+     if(index>=0)items[index]={...items[index],error:item.error,uncertain:item.uncertain};
+    });
     volatileOutboxForP(account).delete(item.id);
     notifyP('Message was not confirmed as sent. It is in the encrypted Outbox; retry uses the same send identifier.');
    }catch(storageError){
-    item.error=sendError.message+' · Could not save locally: '+storageError.message;
-    notifyP('Message was not confirmed as sent and browser storage is unavailable. It remains only in this open page; keep the page open and retry.');
+    item.error=sendError.message+' · Outbox status update failed: '+storageError.message;
+    notifyP('Message was not confirmed as sent. A retry copy was saved, but its status could not be updated.');
    }
+  }else{
+   item.error=sendError.message+' · Browser storage could not save a retry copy.';
+   notifyP('Message was not confirmed as sent and browser storage is unavailable. It remains only in this open page; keep the page open and retry.');
   }
   if(S.cacc===account){outboxP=pendingOutboxItemsP(account);outboxAccountP=account}
   if(S.chat!==null&&CH[S.chat]?.jid===item.jid){CH[S.chat].m=mapThreadP(CH[S.chat].rawMessages||[]);drawMsgs()}

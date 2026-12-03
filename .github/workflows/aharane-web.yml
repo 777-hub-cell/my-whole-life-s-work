@@ -10,6 +10,7 @@ on:
       - "aharane/src/**"
       - "aharane/test/**"
       - "aharane/package.json"
+      - "aharane/dev/visual-qa.mjs"
       - "aharane/scripts/capture_web_reference.mjs"
       - ".github/workflows/aharane-web.yml"
   push:
@@ -24,6 +25,7 @@ on:
       - "aharane/src/**"
       - "aharane/test/**"
       - "aharane/package.json"
+      - "aharane/dev/visual-qa.mjs"
       - "aharane/scripts/capture_web_reference.mjs"
       - ".github/workflows/aharane-web.yml"
 

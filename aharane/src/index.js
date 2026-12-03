@@ -37,6 +37,7 @@ import { compareUpdateContents, extractUpdateArchive, inspectUpdateArchive, MAX_
 import { resourceProfile } from './resource-profile.js'
 import { createAutomationQueue } from './automation-queue.js'
 import { createChatStore } from './chat-store.js'
+import { createMessageDedupeStore } from './message-dedupe-store.js'
 import { createEngineStore } from './engine-store.js'
 import { createSchedulerStore } from './scheduler-store.js'
 import { createSchedulerRunner } from './scheduler-runner.js'
@@ -117,11 +118,12 @@ let ownerConfig = await loadOwnerConfig(OWNER_CONFIG_FILE, {
   publicBotNumber: LEGACY_PUBLIC_BOT_NUMBER,
 })
 const chatStore = createChatStore({ dataDir: DATA_DIR, logger, onChange: data => publishStudioEvent('chat.changed', data) })
+const messageDedupeStore = createMessageDedupeStore({ dataDir: DATA_DIR, logger })
 const activityStore = createActivityStore({ dataDir: DATA_DIR })
 const visualCommandStore = createVisualCommandStore(join(DATA_DIR, 'visual-commands.json'))
 const engineStore = createEngineStore({ dataDir: DATA_DIR })
 const schedulerStore = createSchedulerStore(join(DATA_DIR, 'scheduled-workflows.json'))
-await Promise.all([chatStore.init(), activityStore.init(), visualCommandStore.init(), engineStore.init(), schedulerStore.init()])
+await Promise.all([chatStore.init(), messageDedupeStore.init(), activityStore.init(), visualCommandStore.init(), engineStore.init(), schedulerStore.init()])
 for (const engine of await engineStore.list()) registerEngineNode(engine)
 
 // Workflows and the Scheduler reach the sandbox only through invokeEngine (via this runner). A
@@ -1251,6 +1253,29 @@ function runMessageWorkflowsInBackground(sessionId, workflowContext) {
   }
 }
 
+function persistChatMessageInBackground(args) {
+  void chatStore.recordMessage(args).catch(error => {
+    logger.warn({
+      event: 'chat-history.background-write-failed',
+      account: args.sessionId,
+      messageId: String(args.message?.key?.id || ''),
+      error: String(error?.message || error),
+    })
+  })
+}
+
+function persistCommandOutcomeInBackground(sessionId, remoteJid, messageId, outcome, afterPersistence) {
+  void Promise.resolve(afterPersistence)
+    .then(() => chatStore.setCommandOutcome(sessionId, remoteJid, messageId, outcome))
+    .catch(error => logger.warn({
+      event: 'chat-history.command-outcome-write-failed',
+      account: sessionId,
+      messageId: String(messageId || ''),
+      outcome,
+      error: String(error?.message || error),
+    }))
+}
+
 async function handleMessages(sessionId, currentSocket, event) {
   if (!isSafeMessageUpsert(event)) return
   const receivedAt = Number(event.receivedAt) || Date.now()
@@ -1267,23 +1292,56 @@ async function handleMessages(sessionId, currentSocket, event) {
     }
     const systemText = await groupSystemNotificationText(sessionId, message)
     if (!message.message && !systemText) continue
+
+    // Chat history is written independently. Command admission never waits for
+    // the chat JSONL queue or for the website to display the message.
     let insertion
-    await chatStore.recordMessage({ sessionId, message, receivedAt, systemText,
+    const chatPersistencePromise = chatStore.recordMessage({
+      sessionId, message, receivedAt, systemText,
       onInsert: info => { insertion = info },
+    }).then(() => insertion).catch(error => {
+      logger.warn({
+        event: 'chat-history.incoming-write-failed',
+        account: sessionId,
+        messageId: String(message.key.id),
+        error: String(error?.message || error),
+      })
+      return null
     })
-    if (!insertion || systemText) continue
-    refreshGroupSubject(sessionId, currentSocket, jid)
+    if (systemText) continue
     if (sessionId === 'public' && message.key.fromMe === true) continue
+
     const messageText = textFromMessage(message)
     const prefix = commandPrefixFor(sessionId)
     const parsedCommand = parseCommand(messageText, prefix)
     if (sessionId === 'private' && (!parsedCommand || message.key.fromMe !== true)) continue
+
+    let claimed
+    try {
+      claimed = await messageDedupeStore.claim(sessionId, jid, String(message.key.id))
+    } catch (error) {
+      logger.warn({
+        event: 'automation.dedupe-claim-failed',
+        account: sessionId,
+        messageId: String(message.key.id),
+        error: String(error?.message || error),
+      })
+      continue
+    }
+    if (!claimed) continue
+
+    const firstConversationPromise = chatPersistencePromise.then(info => info?.firstConversationMessage === true)
+    void chatPersistencePromise.then(info => {
+      if (info) refreshGroupSubject(sessionId, currentSocket, jid)
+    })
     const accepted = automationQueue.submit(sessionId, jid, () => {
       if (currentSocket !== accountRuntime.get(sessionId).socket) {
         throw new Error('The message socket has been superseded.')
       }
-      return handleLiveAutomation({ sessionId, currentSocket, message, messageText,
-        parsedCommand, prefix, receivedAt, remoteJid: jid, firstInConversation: insertion.firstConversationMessage })
+      return handleLiveAutomation({
+        sessionId, currentSocket, message, messageText, parsedCommand, prefix, receivedAt,
+        remoteJid: jid, firstConversationPromise, chatPersistencePromise,
+      })
     })
     if (!accepted) {
       logger.warn({ event: 'automation.queue-full', account: sessionId })
@@ -1293,7 +1351,8 @@ async function handleMessages(sessionId, currentSocket, event) {
 }
 
 async function handleLiveAutomation({ sessionId, currentSocket, message, messageText,
-  parsedCommand, prefix, receivedAt, remoteJid, firstInConversation }) {
+  parsedCommand, prefix, receivedAt, remoteJid, firstConversationPromise = Promise.resolve(false),
+  chatPersistencePromise = Promise.resolve(null) }) {
   const handlerStartedAt = Date.now()
   const rawSenderJid = String(message.key?.participant || remoteJid)
   const senderAlternateJid = String(remoteJid.endsWith('@g.us')
@@ -1330,7 +1389,7 @@ async function handleLiveAutomation({ sessionId, currentSocket, message, message
 
   if (sessionId === 'private') {
     if (!isPrivateVisibleChatJid(remoteJid)) return
-    // Already persisted before authorization.
+    // Chat history is persisted independently of command execution.
     if (!privileges.privateControl) return
     if (!parsedCommand) return
     privateControl = privileges.privateControl
@@ -1344,13 +1403,18 @@ async function handleLiveAutomation({ sessionId, currentSocket, message, message
     const allowedToUseCommands = privileges.canRunPublicCommands
     const allowedVisualSender = privileges.allowedPublicSender
     // The store establishes conversation creation atomically with insertion.
-    const firstConversationMessage = allowedToUseCommands && Boolean(studioSettings.public.welcomeMessage) &&
-      firstInConversation
     if (studioSettings.public.autoRead) void currentSocket.readMessages([message.key]).catch(() => {})
     if (!allowedVisualSender) return
-    if (allowedToUseCommands && firstConversationMessage && studioSettings.public.welcomeMessage) {
-      const welcome = await currentSocket.sendMessage(remoteJid, { text: studioSettings.public.welcomeMessage })
-      await chatStore.recordMessage({ sessionId, message: welcome, socket: currentSocket, origin: 'bot' })
+    if (allowedToUseCommands && studioSettings.public.welcomeMessage) {
+      void Promise.resolve(firstConversationPromise).then(async firstConversationMessage => {
+        if (!firstConversationMessage || currentSocket !== accountRuntime.get(sessionId).socket) return
+        const welcome = await currentSocket.sendMessage(remoteJid, { text: studioSettings.public.welcomeMessage })
+        if (welcome?.key?.id) persistChatMessageInBackground({ sessionId, message: welcome, socket: currentSocket, origin: 'bot' })
+      }).catch(error => logger.warn({
+        event: 'chat.welcome.send-failed',
+        account: sessionId,
+        error: String(error?.message || error),
+      }))
     }
     allowedForAutomation = true
     if (allowedToUseCommands) registry = publicCommandRegistry
@@ -1362,7 +1426,7 @@ async function handleLiveAutomation({ sessionId, currentSocket, message, message
   const visualWorkflowSocket = {
     sendMessage: async (...args) => {
       const sent = await currentSocket.sendMessage(...args)
-      if (sent?.key?.id) await chatStore.recordMessage({ sessionId, message: sent, socket: currentSocket, origin: 'bot' })
+      if (sent?.key?.id) persistChatMessageInBackground({ sessionId, message: sent, socket: currentSocket, origin: 'bot' })
       return sent
     },
   }
@@ -1421,7 +1485,7 @@ async function handleLiveAutomation({ sessionId, currentSocket, message, message
 
   const command = parsedCommand.name.slice(0, 40)
   if (visualWorkflows.length) {
-    await chatStore.setCommandOutcome(sessionId, remoteJid, message.key.id, 'pending')
+    persistCommandOutcomeInBackground(sessionId, remoteJid, message.key.id, 'pending', chatPersistencePromise)
     let commandSucceeded = true
     for (const workflow of visualWorkflows) {
       try {
@@ -1449,14 +1513,14 @@ async function handleLiveAutomation({ sessionId, currentSocket, message, message
         logger.warn({ event: 'visual-workflow.failed', workflowId: workflow.id, account: sessionId, command, error: String(error?.message || error) })
       }
     }
-    await chatStore.setCommandOutcome(sessionId, remoteJid, message.key.id, commandSucceeded ? 'succeeded' : 'failed')
+    persistCommandOutcomeInBackground(sessionId, remoteJid, message.key.id, commandSucceeded ? 'succeeded' : 'failed', chatPersistencePromise)
     publishStudioEvent('whatsapp.command.received', { sessionId, scope: sessionId, command, visual: true })
     return
   }
   if (!registry?.commands?.has(parsedCommand.name)) return
   const commandStartedAt = Date.now()
   logger.info({ event: 'command.start', sessionId, command, sinceReceivedMs: commandStartedAt - receivedAt, sinceHandlerStartMs: commandStartedAt - handlerStartedAt })
-  await chatStore.setCommandOutcome(sessionId, remoteJid, message.key.id, 'pending')
+  persistCommandOutcomeInBackground(sessionId, remoteJid, message.key.id, 'pending', chatPersistencePromise)
 
   const commandSignal = AbortSignal.timeout(MESSAGE_WORKFLOW_TIMEOUT_MS)
   try {
@@ -1477,7 +1541,7 @@ async function handleLiveAutomation({ sessionId, currentSocket, message, message
             const sent = await currentSocket.sendMessage(remoteJid, { text: String(value) }, { quoted: message })
             if (!sent?.key?.id) throw new Error('WhatsApp response did not include a message key.')
             logger.info({ event: 'command.reply-timing', sessionId, command, sinceReceivedMs: Date.now() - receivedAt, sinceHandlerStartMs: Date.now() - handlerStartedAt, sinceCommandStartMs: Date.now() - commandStartedAt })
-            await chatStore.recordMessage({ sessionId, message: sent, socket: currentSocket, origin: 'bot' })
+            persistChatMessageInBackground({ sessionId, message: sent, socket: currentSocket, origin: 'bot' })
             return sent
           } finally {
             if (studioSettings[sessionId].showTyping) void currentSocket.sendPresenceUpdate('paused', remoteJid).catch(() => {})
@@ -1486,12 +1550,12 @@ async function handleLiveAutomation({ sessionId, currentSocket, message, message
       },
     })
     commandSignal.throwIfAborted()
-    if (!handled) { await chatStore.setCommandOutcome(sessionId, remoteJid, message.key.id, 'failed'); return }
-    await chatStore.setCommandOutcome(sessionId, remoteJid, message.key.id, 'succeeded')
+    if (!handled) { persistCommandOutcomeInBackground(sessionId, remoteJid, message.key.id, 'failed', chatPersistencePromise); return }
+    persistCommandOutcomeInBackground(sessionId, remoteJid, message.key.id, 'succeeded', chatPersistencePromise)
     publishStudioEvent('whatsapp.command.received', { sessionId, scope: sessionId, command })
     publishStudioEvent('whatsapp.command.replied', { sessionId, scope: sessionId, command })
   } catch {
-    await chatStore.setCommandOutcome(sessionId, remoteJid, message.key.id, 'failed')
+    persistCommandOutcomeInBackground(sessionId, remoteJid, message.key.id, 'failed', chatPersistencePromise)
     logger.warn({ event: 'message.command-failed', sessionId, command })
   }
 }

@@ -1,3 +1,9 @@
+import https from 'node:https'
+
+export function createWhatsAppHttpsAgent() {
+  return new https.Agent({ family: 4 })
+}
+
 export const DEFAULT_WHATSAPP_CONNECT_TIMEOUT_MS = 60_000
 export const MIN_WHATSAPP_CONNECT_TIMEOUT_MS = 15_000
 export const MAX_WHATSAPP_CONNECT_TIMEOUT_MS = 90_000

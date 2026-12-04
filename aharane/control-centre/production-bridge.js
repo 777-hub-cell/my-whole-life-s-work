@@ -1156,8 +1156,64 @@ async function writeChatCacheP(account,type,identity,value){
  }catch(error){console.warn('[Aharane] Encrypted chat cache write unavailable:',String(error?.message||error));return false}
 }
 async function readChatCacheP(account,type,identity,strict=false){
- try{const scope=await chatScopeP(account);if(!scope)return null;const id=scope+':'+await chatHashP(type+'|'+String(identity||'')),record=await chatIdbGetP('records',id);if(!record||record.scope!==scope||record.type!==type)return null;const key=await chatKeyP(scope),clear=await crypto.subtle.decrypt({name:'AES-GCM',iv:new Uint8Array(record.iv)},key,record.ciphertext);return JSON.parse(new TextDecoder().decode(clear))}
- catch(error){if(strict)throw new Error('The saved outbox could not be read. Check browser storage before sending.');console.warn('[Aharane] Encrypted chat cache read unavailable:',String(error?.message||error));return null}
+ try{
+  const scope=await chatScopeP(account);
+  if(!scope){
+   if(strict&&type==='outbox'){
+    const error=new Error('Encrypted Outbox storage is unavailable in this browser context. Open Studio over HTTPS in a browser with IndexedDB and Web Crypto enabled.');
+    error.code='OUTBOX_STORAGE_UNAVAILABLE';throw error;
+   }
+   return null;
+  }
+  const id=scope+':'+await chatHashP(type+'|'+String(identity||''));
+  const record=await chatIdbGetP('records',id);
+  if(!record||record.scope!==scope||record.type!==type)return null;
+
+  // Reads must never create a key: an existing ciphertext can only be opened
+  // with its original persisted key. New keys are created only by write paths
+  // when there is no saved record to read.
+  const storedKey=await chatIdbGetP('keys',scope);
+  if(!storedKey?.key){
+   const error=new Error(type==='outbox'
+    ?'The encryption key for this saved Outbox is missing.'
+    :'The encryption key for this saved chat cache is missing.');
+   error.code=type==='outbox'?'OUTBOX_KEY_MISSING':'CACHE_KEY_MISSING';throw error;
+  }
+  const key=storedKey.key;
+
+  let clear;
+  try{
+   clear=await crypto.subtle.decrypt({name:'AES-GCM',iv:new Uint8Array(record.iv)},key,record.ciphertext);
+  }catch(cause){
+   const error=new Error(type==='outbox'?'The saved Outbox record could not be decrypted.':'The encrypted chat cache record could not be decrypted.');
+   error.code=type==='outbox'?'OUTBOX_DECRYPT_FAILED':'CACHE_DECRYPT_FAILED';error.cause=cause;throw error;
+  }
+
+  let value;
+  try{value=JSON.parse(new TextDecoder().decode(clear))}
+  catch(cause){
+   const error=new Error(type==='outbox'?'The saved Outbox data has an invalid format.':'The encrypted chat cache data has an invalid format.');
+   error.code=type==='outbox'?'OUTBOX_INVALID_FORMAT':'CACHE_INVALID_FORMAT';error.cause=cause;throw error;
+  }
+  if(type==='outbox'&&(!value||typeof value!=='object'||!Array.isArray(value.items))){
+   const error=new Error('The saved Outbox data has an invalid format.');
+   error.code='OUTBOX_INVALID_FORMAT';throw error;
+  }
+  return value;
+ }catch(error){
+  if(strict){
+   if(type==='outbox'&&String(error?.code||'').startsWith('OUTBOX_'))throw error;
+   const name=String(error?.name||'');
+   const reason=name==='SecurityError'?'browser security policy blocked storage access'
+    :name==='QuotaExceededError'?'browser storage quota was exceeded'
+    :name==='InvalidStateError'?'IndexedDB is not currently available'
+    :name==='NotFoundError'?'the required browser storage record was not found'
+    :String(error?.message||name||'unknown storage failure').slice(0,120);
+   const wrapped=new Error('The saved Outbox could not be read ('+reason+'). Its encrypted record was left untouched. Keep this browser profile and do not clear Studio site data.');
+   wrapped.code='OUTBOX_READ_FAILED';wrapped.cause=error;throw wrapped;
+  }
+  console.warn('[Aharane] Encrypted chat cache read unavailable:',String(error?.message||error));return null;
+ }
 }
 function applyChatListP(payload,current){
  const previous=new Map(CH.map(chat=>[chat.jid,chat]));
@@ -1261,7 +1317,7 @@ function pendingOutboxItemsP(account){
  for(const [id,item] of volatileOutboxForP(account))merged.set(id,item);
  return [...merged.values()];
 }
-async function loadOutboxP(account,strict=false){
+async function loadOutboxP(account,strict=true){
  const items=(await readChatCacheP(account,'outbox','pending',strict))?.items||[];
  outboxesP.set(account,items);
  if(S.cacc===account){outboxP=pendingOutboxItemsP(account);outboxAccountP=account}
@@ -1320,7 +1376,12 @@ async function retryOutboxP(item){
 }
 async function openOutboxP(){
  const account=S.cacc==='public'?'public':'private';
- await loadOutboxP(account);
+ try{await loadOutboxP(account,true)}
+ catch(error){
+  sheet('<h3>Outbox storage issue</h3><p class="sub">'+escP(error.message||'The saved Outbox could not be read.')+'</p><p class="d" style="white-space:normal">The encrypted saved copy has not been deleted or replaced. Keep using this same browser profile and do not clear Studio site data yet. Sending online messages remains separate from the local retry-copy storage.</p><button class="btn" id="outbox-read-close">Close</button>');
+  const close=Q('#outbox-read-close');if(close)close.onclick=closeSheet;
+  return;
+ }
  const items=pendingOutboxItemsP(account);outboxP=items;outboxAccountP=account;
  sheet('<h3>Outbox · '+(account==='private'?'Private':'Public')+'</h3><p class="sub">Unsent messages are stored encrypted on this device. Retry keeps the same send identifier to prevent duplicates. Items that could not be saved locally remain only while this page stays open.</p>'+ (items.length?items.map(item=>'<div class="outbox-item"><p>'+escP(item.text||item.filename||'Attachment')+'</p><div class="outbox-state">'+escP(item.error||'Waiting to send')+'</div><div class="btns"><button class="btn sm p" data-outbox-retry="'+escP(item.id)+'">'+(item.uncertain?'Check delivery':'Retry')+'</button><button class="btn sm d" data-outbox-remove="'+escP(item.id)+'">Remove</button></div></div>').join(''):'<div class="empty">Everything has been sent.</div>')+'<button class="btn" onclick="closeSheet()">Close</button>');
  document.querySelectorAll('[data-outbox-retry]').forEach(button=>button.onclick=async()=>{button.disabled=true;try{await retryOutboxP(items.find(item=>item.id===button.dataset.outboxRetry));await openOutboxP()}catch(error){button.disabled=false;notifyP(error.message)}});

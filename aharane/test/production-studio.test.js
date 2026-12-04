@@ -590,3 +590,25 @@ test('Home account cards open pairing on tap, connected or not, without double-f
  assert.doesNotMatch(result, /<button[^>]+class="account-link"[^>]*>[^]*?<button[^>]*>(?:(?!<\/button>).)*<\/button>[^<]*<\/button>/)
  assert.doesNotMatch(bridge,/querySelectorAll\('\[data-pair-row\]'\)/)
 })
+
+
+test('server-managed node packs are admin-reloaded into the Builder Engine library', async () => {
+  const index = await read('../src/index.js')
+  const workspace = await read('../control-centre/web-workspace.js')
+  assert.ok(index.includes("app.get('/api/node-packs', requireAdmin"))
+  assert.ok(index.includes("app.post('/api/node-packs/reload', requireAdmin"))
+  assert.ok(index.includes("createServerNodePackStore({ dataDir: DATA_DIR, engineStore, registerEngineNode, logger })"))
+  assert.ok(workspace.includes('Reload server nodes'))
+  assert.ok(workspace.includes("api('node-packs/reload'"))
+  assert.ok(workspace.includes("api('visual-commands?account='+encodeURIComponent(W.account))"))
+})
+
+test('encrypted outbox read preserves ciphertext when its original key is missing', async () => {
+  const bridge = await read('../control-centre/production-bridge.js')
+  assert.ok(bridge.includes("const storedKey=await chatIdbGetP('keys',scope)"))
+  assert.ok(bridge.includes("error.code=type==='outbox'?'OUTBOX_KEY_MISSING':'CACHE_KEY_MISSING'"))
+  assert.ok(bridge.includes("async function loadOutboxP(account,strict=true)"))
+  assert.ok(bridge.includes('The encrypted saved copy has not been deleted or replaced.'))
+  assert.ok(bridge.includes('The saved Outbox record could not be decrypted.'))
+  assert.ok(bridge.includes('// Online sending does not wait for browser storage.'))
+})

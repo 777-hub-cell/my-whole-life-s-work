@@ -39,6 +39,7 @@ import { createAutomationQueue } from './automation-queue.js'
 import { createChatStore } from './chat-store.js'
 import { createMessageDedupeStore } from './message-dedupe-store.js'
 import { createEngineStore } from './engine-store.js'
+import { createServerNodePackStore } from './node-pack-store.js'
 import { createSchedulerStore } from './scheduler-store.js'
 import { createSchedulerRunner } from './scheduler-runner.js'
 import {
@@ -122,6 +123,7 @@ const messageDedupeStore = createMessageDedupeStore({ dataDir: DATA_DIR, logger 
 const activityStore = createActivityStore({ dataDir: DATA_DIR })
 const visualCommandStore = createVisualCommandStore(join(DATA_DIR, 'visual-commands.json'))
 const engineStore = createEngineStore({ dataDir: DATA_DIR })
+const serverNodePackStore = createServerNodePackStore({ dataDir: DATA_DIR, engineStore, registerEngineNode, logger })
 const schedulerStore = createSchedulerStore(join(DATA_DIR, 'scheduled-workflows.json'))
 await Promise.all([chatStore.init(), messageDedupeStore.init(), activityStore.init(), visualCommandStore.init(), engineStore.init(), schedulerStore.init()])
 // The first rollout seeds the independent automation dedupe journal from
@@ -144,6 +146,14 @@ if (await messageDedupeStore.needsHistorySeed()) {
   }
 }
 for (const engine of await engineStore.list()) registerEngineNode(engine)
+await serverNodePackStore.init()
+try {
+  const nodePackReport = await serverNodePackStore.reload()
+  if (nodePackReport.errors.length) logger.warn({ event: 'node-pack.startup-errors', count: nodePackReport.errors.length })
+} catch (error) {
+  // Pack loading is optional: a broken pack must not stop WhatsApp pairing or the Studio.
+  logger.warn({ event: 'node-pack.startup-unavailable', error: String(error?.message || error).slice(0, 240) })
+}
 
 // Workflows and the Scheduler reach the sandbox only through invokeEngine (via this runner). A
 // pinned revision runs exactly that saved snapshot; otherwise the latest saved Engine runs and its
@@ -1846,6 +1856,25 @@ function visualWorkflowCommandConflict(workflow) {
 function visualWorkflowPayload(workflow) {
   return { ...workflow, validation: validateWorkflow(workflow) }
 }
+
+// Server-managed node packs are JSON files placed by the server administrator in
+// DATA_DIR/node-packs. Pack code becomes a normal revisioned Engine and runs only
+// in the existing isolated QuickJS sandbox; this API never accepts code uploads.
+app.get('/api/node-packs', requireAdmin, async (_req, res) => {
+  try {
+    res.json({ ok: true, ...(await serverNodePackStore.list()), directory: join(DATA_DIR, 'node-packs') })
+  } catch (error) {
+    res.status(500).json({ ok: false, error: String(error?.message || error) })
+  }
+})
+app.post('/api/node-packs/reload', requireAdmin, async (_req, res) => {
+  try {
+    const report = await serverNodePackStore.reload()
+    res.json({ ok: true, ...report, library: currentVisualNodeLibrary() })
+  } catch (error) {
+    res.status(500).json({ ok: false, error: String(error?.message || error) })
+  }
+})
 
 // Custom Engine source is executed in a constrained QuickJS WASM context.
 // Only declared exact HTTPS host allowlists are exposed through the network capability.

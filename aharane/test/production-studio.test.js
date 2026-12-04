@@ -606,7 +606,7 @@ test('server-managed node packs are admin-reloaded into the Builder Engine libra
 test('encrypted outbox read preserves ciphertext when its original key is missing', async () => {
   const bridge = await read('../control-centre/production-bridge.js')
   assert.ok(bridge.includes("const storedKey=await chatIdbGetP('keys',scope)"))
-  assert.ok(bridge.includes("error.code='OUTBOX_KEY_MISSING'"))
+  assert.ok(bridge.includes("error.code=type==='outbox'?'OUTBOX_KEY_MISSING':'CACHE_KEY_MISSING'"))
   assert.ok(bridge.includes("async function loadOutboxP(account,strict=true)"))
   assert.ok(bridge.includes('The encrypted saved copy has not been deleted or replaced.'))
   assert.ok(bridge.includes('The saved Outbox record could not be decrypted.'))

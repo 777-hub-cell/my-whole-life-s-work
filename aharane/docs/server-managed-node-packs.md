@@ -54,6 +54,8 @@ The Engine ID must start with the pack ID and a hyphen. In this example, the pac
 
 Aharane validates the pack and stores each Engine in the regular revisioned Engine library. The new Engine nodes then appear in the Command Builder's **Engine** category. Connect them to the existing built-in actions (for example, a reply or send node) to use their outputs in WhatsApp workflows.
 
+The server pack is the source of truth for Engines that it owns. A change made to the same Engine through the regular Engine editor may be overwritten the next time its pack is reloaded; update the JSON pack file for those nodes instead.
+
 For updates, edit the pack file and reload. Increase the individual Engine's `manifest.version` when changing its input/output interface; the Engine store enforces compatibility and revision rules. The pack's own `version` is a human-readable pack revision.
 
 ## Execution and safety boundaries

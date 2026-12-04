@@ -1057,13 +1057,33 @@ let chatCacheDbPromiseP=null;
 const chatCacheKeysP=new Map();
 function openChatCacheDbP(){
  if(chatCacheDbPromiseP)return chatCacheDbPromiseP;
- chatCacheDbPromiseP=new Promise((resolve,reject)=>{
-  if(!('indexedDB' in window)||!window.isSecureContext||!window.crypto?.subtle){reject(new Error('Encrypted browser storage is unavailable.'));return}
-  const request=indexedDB.open(CHAT_CACHE_DB_P,1);
+ let pending;
+ pending=new Promise((resolve,reject)=>{
+  let settled=false;
+  const fail=error=>{
+   if(settled)return;
+   settled=true;
+   if(chatCacheDbPromiseP===pending)chatCacheDbPromiseP=null;
+   reject(error instanceof Error?error:new Error(String(error||'Encrypted browser storage could not be opened.')));
+  };
+  if(!('indexedDB' in window)||!window.isSecureContext||!window.crypto?.subtle){fail(new Error('Encrypted browser storage is unavailable.'));return}
+  let request;
+  try{request=indexedDB.open(CHAT_CACHE_DB_P,1)}catch(error){fail(error);return}
   request.onupgradeneeded=()=>{const db=request.result;if(!db.objectStoreNames.contains('keys'))db.createObjectStore('keys',{keyPath:'scope'});if(!db.objectStoreNames.contains('records'))db.createObjectStore('records',{keyPath:'id'})};
-  request.onsuccess=()=>resolve(request.result);request.onerror=()=>reject(request.error);request.onblocked=()=>reject(new Error('Encrypted chat storage is blocked by another tab.'));
+  request.onsuccess=()=>{
+   const db=request.result;
+   if(settled){db.close();return}
+   settled=true;
+   db.onversionchange=()=>{db.close();if(chatCacheDbPromiseP===pending)chatCacheDbPromiseP=null};
+   db.onclose=()=>{if(chatCacheDbPromiseP===pending)chatCacheDbPromiseP=null};
+   resolve(db);
+  };
+  request.onerror=()=>fail(request.error||new Error('Encrypted browser storage could not be opened.'));
+  request.onblocked=()=>fail(new Error('Encrypted chat storage is blocked by another tab.'));
  });
- return chatCacheDbPromiseP;
+ chatCacheDbPromiseP=pending;
+ pending.catch(()=>{if(chatCacheDbPromiseP===pending)chatCacheDbPromiseP=null});
+ return pending;
 }
 function chatIdbGetP(store,key){return openChatCacheDbP().then(db=>new Promise((resolve,reject)=>{const tx=db.transaction(store,'readonly'),r=tx.objectStore(store).get(key);r.onsuccess=()=>resolve(r.result||null);r.onerror=()=>reject(r.error)}))}
 function chatIdbPutP(store,value){return openChatCacheDbP().then(db=>new Promise((resolve,reject)=>{const tx=db.transaction(store,'readwrite');tx.objectStore(store).put(value);tx.oncomplete=()=>resolve(true);tx.onerror=()=>reject(tx.error);tx.onabort=()=>reject(tx.error)}))}
@@ -1147,22 +1167,48 @@ function applyChatListP(payload,current){
 }
 
 async function refreshChatsP(){
- const account=S.cacc==='private'?'private':'public',current=P.chatJid,cached=(!P.chatLoaded||P.chatLoading)?await readChatCacheP(account,'chat-list',''):null;
- if(cached&&S.cacc===account){applyChatListP(cached,current);P.chatLoaded=true;if(S.tab==='chats')render()}
- if(P.offline&&!navigator.onLine)return;
+ const account=S.cacc==='private'?'private':'public',current=P.chatJid;
+ const needsCache=!P.chatLoaded||P.chatLoading,offline=P.offline&&!navigator.onLine;
+ let serverLoaded=false;
+ const cachePromise=needsCache?readChatCacheP(account,'chat-list',''):Promise.resolve(null);
+ if(offline){
+  const cached=await cachePromise;
+  if(cached&&S.cacc===account){applyChatListP(cached,current);P.chatLoaded=true;if(S.tab==='chats')render()}
+  return;
+ }
+ // Browser cache is stale-while-revalidate: never make the live chat list wait
+ // for a local IndexedDB read or crypto operation.
+ if(needsCache)void cachePromise.then(cached=>{
+  if(!cached||serverLoaded||S.cacc!==account)return;
+  applyChatListP(cached,current);P.chatLoaded=true;if(S.tab==='chats')render();
+ }).catch(error=>console.warn('[Aharane] Local chat-list cache unavailable:',String(error?.message||error)));
  const r=await apiP('chats/'+account+'?limit=500');if(S.cacc!==account)return;
+ serverLoaded=true;
  const payload={chats:r.chats||[],preferences:r.preferences||{pinned:[],muted:[],archived:[]}};
  P.chatsError='';applyChatListP(payload,current);void writeChatCacheP(account,'chat-list','',payload);
 }
 async function loadMessagesP(index=S.chat,before=0){
  let c=CH[index];if(!c?.jid)return;const jid=c.jid,account=S.cacc==='private'?'private':'public',key=account+'|'+jid+'|'+(before||'latest');P.chatJid=jid;
- const generation=(P.messageGeneration=(P.messageGeneration||0)+1),started=performance.now();
- await loadOutboxP(account);if(S.cacc!==account||CH[index]?.jid!==jid)return;
- if(!before&&!c.rawMessages){const cached=await readChatCacheP(account,'messages',jid);if(cached&&Array.isArray(cached.messages)&&S.cacc===account&&CH[index]?.jid===jid){c.rawMessages=cached.messages;c.m=mapThreadP(c.rawMessages);P.chatHasOlder=Boolean(cached.hasMore);if(S.chat===index)drawMsgs();void hydrateChatMediaP(account,jid)}}
+ const generation=(P.messageGeneration=(P.messageGeneration||0)+1),started=performance.now(),offline=P.offline&&!navigator.onLine;
+ let serverLoaded=false;
+ const isCurrent=()=>S.cacc===account&&CH[index]?.jid===jid&&generation===P.messageGeneration;
+ const outboxPromise=loadOutboxP(account).then(()=>{
+  if(isCurrent()&&S.chat===index)drawMsgs();
+ }).catch(error=>console.warn('[Aharane] Local outbox read unavailable:',String(error?.message||error)));
+ let cachePromise=Promise.resolve(null);
+ if(!before&&!c.rawMessages){
+  cachePromise=readChatCacheP(account,'messages',jid).then(cached=>{
+   if(!cached||!Array.isArray(cached.messages)||serverLoaded||!isCurrent()||CH[index]?.rawMessages)return;
+   c=CH[index];c.rawMessages=cached.messages;c.m=mapThreadP(c.rawMessages);
+   P.chatHasOlder=Boolean(cached.hasMore);P.nextBefore=cached.nextBefore;
+   if(S.chat===index)drawMsgs();void hydrateChatMediaP(account,jid);
+  }).catch(error=>console.warn('[Aharane] Local message cache unavailable:',String(error?.message||error)));
+ }
  const cursor=typeof before==='object'?before:{timestamp:before},url='chats/'+account+'/'+encodeURIComponent(jid)+'/messages?limit=100'+(cursor.timestamp?'&before='+encodeURIComponent(cursor.timestamp)+'&beforeId='+encodeURIComponent(cursor.id||''):'');
- if(P.offline&&!navigator.onLine){if(S.chat===index)drawMsgs();return}
+ if(offline){await Promise.all([outboxPromise,cachePromise]);if(S.chat===index&&isCurrent())drawMsgs();return}
  const r=await apiP(url);
- if(S.cacc!==account||CH[index]?.jid!==jid||generation!==P.messageGeneration)return;
+ if(!isCurrent())return;
+ serverLoaded=true;
  const messages=Array.isArray(r.messages)?r.messages:[],fingerprint=JSON.stringify(messages);
  if(!before&&c.rawMessages&&P.messageFingerprints.get(key)===fingerprint&&!r.deletedMessageIds?.length)return;
  P.messageFingerprints.clear();if(!before)P.messageFingerprints.set(key,fingerprint);c=CH[index];
@@ -1178,7 +1224,7 @@ async function loadMessagesP(index=S.chat,before=0){
 function mapThreadP(rows){
  const mapped=rows.map(mapMessageP),byId=new Map(mapped.map(message=>[message.id,message]));
  mapped.forEach((message,index)=>{const row=rows[index];if(row.quotedMessageId)message.q={n:byId.get(row.quotedMessageId)?.d==='o'?'You':byId.get(row.quotedMessageId)?.s||'Reply',t:row.quotedMessageText||byId.get(row.quotedMessageId)?.t||'Message',ref:byId.get(row.quotedMessageId)}});
- const pending=outboxesP.get(S.cacc)||[];for(const item of pending.filter(item=>item.jid===P.chatJid))mapped.push({id:'pending-'+item.id,pending:true,d:'o',t:item.text||item.filename||'Attachment',status:item.error?'failed':'pending',ts:item.createdAt});
+ const pending=pendingOutboxItemsP(S.cacc);for(const item of pending.filter(item=>item.jid===P.chatJid))mapped.push({id:'pending-'+item.id,pending:true,d:'o',t:item.text||item.filename||'Attachment',status:item.error?'failed':'pending',ts:item.createdAt});
  return mapped;
 }
 async function syncLiveP(){
@@ -1208,47 +1254,77 @@ window.addEventListener('online',()=>{if(P.offline){void connectLiveP();return}s
 document.addEventListener('visibilitychange',()=>{if(!document.hidden&&document.body.classList.contains('aharane-authenticated'))scheduleLiveP()});
 
 let outboxP=[],outboxAccountP='';
-const outboxesP=new Map(),sendingItemsP=new Set();
+const outboxesP=new Map(),sendingItemsP=new Set(),volatileOutboxP=new Map();
+function volatileOutboxForP(account){let items=volatileOutboxP.get(account);if(!items){items=new Map();volatileOutboxP.set(account,items)}return items}
+function pendingOutboxItemsP(account){
+ const merged=new Map((outboxesP.get(account)||[]).map(item=>[item.id,item]));
+ for(const [id,item] of volatileOutboxForP(account))merged.set(id,item);
+ return [...merged.values()];
+}
 async function loadOutboxP(account,strict=false){
  const items=(await readChatCacheP(account,'outbox','pending',strict))?.items||[];
  outboxesP.set(account,items);
- if(S.cacc===account){outboxP=items;outboxAccountP=account}
- return items;
+ if(S.cacc===account){outboxP=pendingOutboxItemsP(account);outboxAccountP=account}
+ return pendingOutboxItemsP(account);
 }
 async function editOutboxP(account,change){
  const scope=await chatScopeP(account);
  if(!scope||!navigator.locks)throw new Error('Encrypted outbox storage is unavailable. Open Studio over HTTPS and check browser storage permissions.');
  return navigator.locks.request(scope+':outbox',async()=>{
-  const saved=await loadOutboxP(account,true),items=saved.slice();
+  const saved=await loadOutboxP(account,true),items=saved.filter(item=>!volatileOutboxForP(account).has(item.id));
   change(items);
   if(!await writeChatCacheP(account,'outbox','pending',{items}))throw new Error('The outbox could not be saved. Check browser storage space and permissions.');
-  outboxesP.set(account,items);if(S.cacc===account){outboxP=items;outboxAccountP=account}
+  outboxesP.set(account,items);if(S.cacc===account){outboxP=pendingOutboxItemsP(account);outboxAccountP=account}
  });
+}
+async function transmitOutboxItemP(item){
+ const base='chats/'+item.account+'/'+encodeURIComponent(item.jid);
+ if(item.text){
+  return apiP(base+'/send',{method:'POST',body:pack({text:item.text,quotedMessageId:item.quotedMessageId,clientMessageId:item.id})});
+ }
+ const response=await fetch(item.dataUrl);
+ if(!response.ok)throw new Error('The queued attachment could not be read from this device.');
+ const blob=await response.blob();
+ if(!blob.size)throw new Error('The queued attachment is empty.');
+ return apiP(base+'/media',{method:'POST',body:await blob.arrayBuffer(),headers:{'Content-Type':'application/octet-stream','X-Media-Type':item.mime,'X-File-Name':encodeURIComponent(item.filename),'X-Client-Message-Id':item.id,'X-Voice-Note':item.ptt?'true':'false','X-Duration-Seconds':String(item.duration||0)}});
 }
 async function retryOutboxP(item){
  if(!item||sendingItemsP.has(item.id))return false;
- const account=item.account,base='chats/'+account+'/'+encodeURIComponent(item.jid);
+ const account=item.account;
  sendingItemsP.add(item.id);
  try{
-  try{
-   if(item.text)await apiP(base+'/send',{method:'POST',body:pack({text:item.text,quotedMessageId:item.quotedMessageId,clientMessageId:item.id})});
-   else {const response=await fetch(item.dataUrl);const blob=await response.blob();await apiP(base+'/media',{method:'POST',body:await blob.arrayBuffer(),headers:{'Content-Type':'application/octet-stream','X-Media-Type':item.mime,'X-File-Name':encodeURIComponent(item.filename),'X-Client-Message-Id':item.id,'X-Voice-Note':item.ptt?'true':'false','X-Duration-Seconds':String(item.duration||0)}})}
-  }catch(error){
-   await editOutboxP(account,items=>{
-    const index=items.findIndex(row=>row.id===item.id);
-    if(index>=0)items[index]={...items[index],error:error.message,uncertain:error.state==='uncertain'||!error.status};
-   });
+  try{await transmitOutboxItemP(item)}
+  catch(error){
+   item.error=error.message;item.uncertain=error.state==='uncertain'||!error.status;
+   volatileOutboxForP(account).set(item.id,item);
+   try{
+    await editOutboxP(account,items=>{
+     const index=items.findIndex(row=>row.id===item.id);
+     if(index>=0)items[index]={...items[index],error:item.error,uncertain:item.uncertain};
+    });
+   }catch(storageError){console.warn('[Aharane] Could not update local outbox status:',String(storageError?.message||storageError))}
+   if(S.cacc===account){outboxP=pendingOutboxItemsP(account);outboxAccountP=account}
    return false;
   }
-  await editOutboxP(account,items=>{const index=items.findIndex(row=>row.id===item.id);if(index>=0)items.splice(index,1)});
+  volatileOutboxForP(account).delete(item.id);
+  try{
+   await editOutboxP(account,items=>{const index=items.findIndex(row=>row.id===item.id);if(index>=0)items.splice(index,1)});
+  }catch(error){
+   // Delivery has succeeded. A stale persisted item is safe to retry because
+   // the server uses the same clientMessageId as an idempotency key.
+   console.warn('[Aharane] Sent message remains in local outbox until cleanup recovers:',String(error?.message||error));
+  }
+  if(S.cacc===account){outboxP=pendingOutboxItemsP(account);outboxAccountP=account}
   scheduleLiveP();return true;
  }finally{sendingItemsP.delete(item.id)}
 }
 async function openOutboxP(){
- await loadOutboxP(S.cacc==='public'?'public':'private');
- sheet('<h3>Outbox · '+(outboxAccountP==='private'?'Private':'Public')+'</h3><p class="sub">Unsent messages are stored encrypted on this device. Retry keeps the same send identifier to prevent duplicates.</p>'+ (outboxP.length?outboxP.map(item=>'<div class="outbox-item"><p>'+escP(item.text||item.filename||'Attachment')+'</p><div class="outbox-state">'+escP(item.error||'Waiting to send')+'</div><div class="btns"><button class="btn sm p" data-outbox-retry="'+escP(item.id)+'">'+(item.uncertain?'Check delivery':'Retry')+'</button><button class="btn sm d" data-outbox-remove="'+escP(item.id)+'">Remove</button></div></div>').join(''):'<div class="empty">Everything has been sent.</div>')+'<button class="btn" onclick="closeSheet()">Close</button>');
- document.querySelectorAll('[data-outbox-retry]').forEach(button=>button.onclick=async()=>{button.disabled=true;try{await retryOutboxP(outboxP.find(item=>item.id===button.dataset.outboxRetry));await openOutboxP()}catch(error){button.disabled=false;notifyP(error.message)}});
- document.querySelectorAll('[data-outbox-remove]').forEach(button=>button.onclick=async()=>{try{await editOutboxP(outboxAccountP,items=>{const index=items.findIndex(item=>item.id===button.dataset.outboxRemove);if(index>=0)items.splice(index,1)});await openOutboxP()}catch(error){notifyP(error.message)}});
+ const account=S.cacc==='public'?'public':'private';
+ await loadOutboxP(account);
+ const items=pendingOutboxItemsP(account);outboxP=items;outboxAccountP=account;
+ sheet('<h3>Outbox · '+(account==='private'?'Private':'Public')+'</h3><p class="sub">Unsent messages are stored encrypted on this device. Retry keeps the same send identifier to prevent duplicates. Items that could not be saved locally remain only while this page stays open.</p>'+ (items.length?items.map(item=>'<div class="outbox-item"><p>'+escP(item.text||item.filename||'Attachment')+'</p><div class="outbox-state">'+escP(item.error||'Waiting to send')+'</div><div class="btns"><button class="btn sm p" data-outbox-retry="'+escP(item.id)+'">'+(item.uncertain?'Check delivery':'Retry')+'</button><button class="btn sm d" data-outbox-remove="'+escP(item.id)+'">Remove</button></div></div>').join(''):'<div class="empty">Everything has been sent.</div>')+'<button class="btn" onclick="closeSheet()">Close</button>');
+ document.querySelectorAll('[data-outbox-retry]').forEach(button=>button.onclick=async()=>{button.disabled=true;try{await retryOutboxP(items.find(item=>item.id===button.dataset.outboxRetry));await openOutboxP()}catch(error){button.disabled=false;notifyP(error.message)}});
+ document.querySelectorAll('[data-outbox-remove]').forEach(button=>button.onclick=async()=>{const id=button.dataset.outboxRemove;try{volatileOutboxForP(account).delete(id);await editOutboxP(account,rows=>{const index=rows.findIndex(item=>item.id===id);if(index>=0)rows.splice(index,1)});if(S.cacc===account){outboxP=pendingOutboxItemsP(account);outboxAccountP=account}await openOutboxP()}catch(error){notifyP(error.message)}});
 }
 async function sendChatP(msg){
  const c=CH[S.chat];if(!c?.jid)throw new Error('Open a conversation first.');
@@ -1256,16 +1332,62 @@ async function sendChatP(msg){
  const item={account,id:crypto.randomUUID(),jid:c.jid,text:msg.t||'',quotedMessageId:S.rp?.ref?.id||'',createdAt:Date.now(),error:''};
  if(msg.b instanceof Blob){if(msg.b.size>24*1024*1024)throw new Error('Attachments are limited to 24 MB.');item.filename=msg.f||'attachment';item.mime=msg.b.type||'application/octet-stream';item.ptt=msg.ptt===true;item.duration=msg.dur||0;item.dataUrl=await blobDataUrlP(msg.b)}
  if(!item.text&&!item.dataUrl)return;
- await editOutboxP(account,items=>{
-  if(items.length>=50)throw new Error('The outbox is full. Review pending messages before sending another.');
-  items.push(item);
- });
+ if(pendingOutboxItemsP(account).length>=50)throw new Error('The outbox is full. Review pending messages before sending another.');
+ volatileOutboxForP(account).set(item.id,item);
  S.rp=null;rpDraw();
  if(S.chat!==null&&CH[S.chat]?.jid===item.jid){CH[S.chat].m=mapThreadP(CH[S.chat].rawMessages||[]);drawMsgs()}
- const sent=await retryOutboxP(item);
- if(!sent&&S.chat!==null&&CH[S.chat]?.jid===item.jid){CH[S.chat].m=mapThreadP(CH[S.chat].rawMessages||[]);drawMsgs()}
- if(!sent){notifyP('Message kept in Outbox. Open conversation tools to retry.');return}
- const index=CH.findIndex(chat=>chat.jid===item.jid);if(S.cacc===account&&S.chat===index&&index>=0){P.messageFingerprints.delete(account+'|'+item.jid+'|latest');await loadMessagesP(index)}
+
+ // Persist a retry copy concurrently, never as a prerequisite for the live send.
+ const durableSavePromise=editOutboxP(account,items=>{
+  if(!items.some(row=>row.id===item.id)){if(items.length>=50)throw new Error('The outbox is full.');items.push({...item})}
+ }).then(()=>true).catch(error=>{
+  console.warn('[Aharane] Could not persist outgoing message to local outbox:',String(error?.message||error));
+  return false;
+ });
+ if(!navigator.onLine){
+  const saved=await durableSavePromise;
+  if(saved){volatileOutboxForP(account).delete(item.id);notifyP('Offline. Message saved in the encrypted Outbox and will need to be retried.')}
+  else{item.error='Offline; browser storage is unavailable.';notifyP('Message is not sent and could not be saved. It remains only in this open page; keep the page open and retry.')}
+  if(S.cacc===account){outboxP=pendingOutboxItemsP(account);outboxAccountP=account}
+  if(S.chat!==null&&CH[S.chat]?.jid===item.jid){CH[S.chat].m=mapThreadP(CH[S.chat].rawMessages||[]);drawMsgs()}
+  return;
+ }
+ try{
+  // Online sending does not wait for browser storage. The server idempotency
+  // key makes a later retry safe if the response was lost in transit.
+  await transmitOutboxItemP(item);
+  volatileOutboxForP(account).delete(item.id);
+  if(S.cacc===account){outboxP=pendingOutboxItemsP(account);outboxAccountP=account}
+  void durableSavePromise.then(saved=>{
+   if(!saved)return;
+   return editOutboxP(account,items=>{const index=items.findIndex(row=>row.id===item.id);if(index>=0)items.splice(index,1)});
+  }).catch(error=>console.warn('[Aharane] Sent item outbox cleanup will retry later:',String(error?.message||error)));
+  scheduleLiveP();
+  const index=CH.findIndex(chat=>chat.jid===item.jid);
+  if(S.cacc===account&&S.chat===index&&index>=0){P.messageFingerprints.delete(account+'|'+item.jid+'|latest');void loadMessagesP(index)}
+  return;
+ }catch(sendError){
+  item.error=sendError.message;item.uncertain=sendError.state==='uncertain'||!sendError.status;
+  const saved=await durableSavePromise;
+  if(saved){
+   try{
+    await editOutboxP(account,items=>{
+     const index=items.findIndex(row=>row.id===item.id);
+     if(index>=0)items[index]={...items[index],error:item.error,uncertain:item.uncertain};
+    });
+    volatileOutboxForP(account).delete(item.id);
+    notifyP('Message was not confirmed as sent. It is in the encrypted Outbox; retry uses the same send identifier.');
+   }catch(storageError){
+    item.error=sendError.message+' · Outbox status update failed: '+storageError.message;
+    notifyP('Message was not confirmed as sent. A retry copy was saved, but its status could not be updated.');
+   }
+  }else{
+   item.error=sendError.message+' · Browser storage could not save a retry copy.';
+   notifyP('Message was not confirmed as sent and browser storage is unavailable. It remains only in this open page; keep the page open and retry.');
+  }
+  if(S.cacc===account){outboxP=pendingOutboxItemsP(account);outboxAccountP=account}
+  if(S.chat!==null&&CH[S.chat]?.jid===item.jid){CH[S.chat].m=mapThreadP(CH[S.chat].rawMessages||[]);drawMsgs()}
+ }
 }
 function blobDataUrlP(blob){return new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(reader.result);reader.onerror=()=>reject(new Error('Attachment could not be read.'));reader.readAsDataURL(blob)})}
 const hydrationTasksP=new Set();

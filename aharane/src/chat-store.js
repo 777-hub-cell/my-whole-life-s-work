@@ -2,7 +2,7 @@ import { saveTransfer } from './media-transfer.js'
 import { createChatIndex } from './chat-index.js'
 import { resourceProfile } from './resource-profile.js'
 import { finishReport, reportWindow } from './message-analytics.js'
-import { appendFile, chmod, mkdir, readFile, rename, stat, unlink, writeFile } from 'node:fs/promises'
+import { appendFile, chmod, mkdir, open, readFile, rename, stat, unlink, writeFile } from 'node:fs/promises'
 import { createHash, randomUUID } from 'node:crypto'
 import { basename, extname, join } from 'node:path'
 
@@ -1204,6 +1204,64 @@ export function createChatStore({ dataDir, logger = console, onChange = () => {}
     return { jid, unreadCount: rows.filter(row => row.jid === jid && !row.fromMe && row.timestamp > markers[jid]).length }
   }
 
+  async function recentMessageKeys(id, limit = 50_000, maxBytes = 32 * 1024 * 1024) {
+    const account = accountId(id)
+    const maximum = Math.max(1, Math.min(50_000, Number(limit) || 50_000))
+    const byteLimit = Math.max(64 * 1024, Math.min(32 * 1024 * 1024, Number(maxBytes) || 32 * 1024 * 1024))
+    await ensureReady(account)
+    let handle
+    try {
+      handle = await open(files[account], 'r')
+    } catch (error) {
+      if (error?.code === 'ENOENT') return []
+      throw error
+    }
+
+    const latest = []
+    const seen = new Set()
+    const collect = lineBuffer => {
+      const line = lineBuffer.toString('utf8').trim()
+      if (!line) return
+      try {
+        const row = JSON.parse(line)
+        if (!row?.jid || !row?.id) return
+        const key = JSON.stringify([row.jid, row.id])
+        if (seen.has(key)) return
+        seen.add(key)
+        latest.push({ jid: row.jid, id: row.id })
+      } catch {}
+    }
+
+    try {
+      let position = (await handle.stat()).size
+      let scanned = 0
+      let remainder = Buffer.alloc(0)
+      // Read only a bounded tail of the JSONL file. Chat history can grow
+      // indefinitely; startup migration must not load the entire archive.
+      while (position > 0 && scanned < byteLimit && latest.length < maximum) {
+        const size = Math.min(64 * 1024, position, byteLimit - scanned)
+        position -= size
+        const buffer = Buffer.allocUnsafe(size)
+        const { bytesRead } = await handle.read(buffer, 0, size, position)
+        if (!bytesRead) break
+        scanned += bytesRead
+        const combined = Buffer.concat([buffer.subarray(0, bytesRead), remainder])
+        let end = combined.length
+        let newline = combined.lastIndexOf(0x0a, end - 1)
+        while (newline >= 0 && latest.length < maximum) {
+          collect(combined.subarray(newline + 1, end))
+          end = newline
+          newline = combined.lastIndexOf(0x0a, end - 1)
+        }
+        remainder = combined.subarray(0, end)
+      }
+      if (position === 0 && latest.length < maximum && remainder.length) collect(remainder)
+      return latest.reverse()
+    } finally {
+      await handle.close()
+    }
+  }
+
   async function hasConversation(id, jidValue) {
     const account = accountId(id), jid = safeJid(jidValue)
     if (!jid) return false
@@ -1413,5 +1471,5 @@ export function createChatStore({ dataDir, logger = console, onChange = () => {}
     return { bytes: total, files: count }
   }
 
-  return { resources, init, recordHistoryMessages, analytics, setCommandOutcome, updateGroupMetadata, recordMessage, recordOutgoingMedia, listChats, resolveNames, recordContacts, getMessages, searchMessages, getMessage, downloadMessageMedia, applyReaction, applyPollVote, updateMessageStatus, markMessageDeletedRemotely, markMessageDeletedByOther, markConversationIncomingMessagesDeletedRemotely, listRemoteDeletedMessages, setStarred, listStarredMessages, getMediaGallery, exportConversation, markUnread, deleteMessage, deleteConversationMessages, listDeletedMessageIds, beginIdempotentSend, beginIdempotentMediaSend, completeIdempotentSend, getIdempotentSend, hasConversation, getMedia, getViewOnceInfo, consumeViewOnceMedia, markRead, mediaUsage, metrics }
+  return { resources, init, recordHistoryMessages, analytics, setCommandOutcome, updateGroupMetadata, recordMessage, recordOutgoingMedia, listChats, resolveNames, recordContacts, getMessages, searchMessages, getMessage, downloadMessageMedia, applyReaction, applyPollVote, updateMessageStatus, markMessageDeletedRemotely, markMessageDeletedByOther, markConversationIncomingMessagesDeletedRemotely, listRemoteDeletedMessages, setStarred, listStarredMessages, getMediaGallery, exportConversation, markUnread, deleteMessage, deleteConversationMessages, listDeletedMessageIds, beginIdempotentSend, beginIdempotentMediaSend, completeIdempotentSend, getIdempotentSend, hasConversation, recentMessageKeys, getMedia, getViewOnceInfo, consumeViewOnceMedia, markRead, mediaUsage, metrics }
 }

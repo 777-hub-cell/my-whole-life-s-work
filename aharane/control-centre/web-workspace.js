@@ -15,7 +15,7 @@ const W={
  validation:null,testResult:null,search:'',category:'All',selectedNodeId:null,
  pendingSocket:null,selectedEdgeId:null,ghost:null,justDragged:false,configNodeId:null,configDraft:null,zoom:.72,drag:null,
  engines:[],enginesReady:false,engine:null,caps:null,engineMode:'list',
- engineMessage:'',engineBusy:false,engineSearch:'',editingId:null,
+ engineMessage:'',engineBusy:false,engineSearch:'',editingId:null,nodePackReport:null,
  editorName:'',editorId:'',editorVersion:'1',editorInputs:'query:string',
  editorOutputs:'results:list',editorHosts:'',
  editorCode:'export async function run(inputs) {\n  return { results: [inputs.query] }\n}',
@@ -701,11 +701,14 @@ async function testWorkflow(){
  finally{W.busy=false;renderWorkspace()}
 }
 function renderEngineHeader(){
- return '<header class="wb-topbar"><button type="button" class="wb-back" data-engine-back><span>‹</span> '+(W.engineReturn==='builder'?'Command Builder':'Files')+'</button><div class="wb-brand"><small>REUSABLE CAPABILITIES</small><h1>Engine library</h1></div><div class="wb-top-actions"><button type="button" class="wb-action secondary" data-engine-refresh>Refresh</button><button type="button" class="wb-action primary" data-engine-new>＋ Create Engine</button></div></header>';
+ return '<header class="wb-topbar"><button type="button" class="wb-back" data-engine-back><span>‹</span> '+(W.engineReturn==='builder'?'Command Builder':'Files')+'</button><div class="wb-brand"><small>REUSABLE CAPABILITIES</small><h1>Engine library</h1></div><div class="wb-top-actions"><button type="button" class="wb-action secondary" data-engine-refresh '+(W.engineBusy?'disabled':'')+'>Reload server nodes</button><button type="button" class="wb-action primary" data-engine-new>＋ Create Engine</button></div></header>';
 }
 function renderEngineList(){
  const rows=W.engines.filter(item=>!W.engineSearch||String(item.name+' '+item.id).toLowerCase().includes(W.engineSearch.toLowerCase()));
- return renderEngineHeader()+'<div class="wb-engine-intro"><h2>Engines</h2><p>Reusable JavaScript capabilities for your commands. Engines run in Aharane’s restricted server-side runtime; the browser never evaluates Engine source.</p></div>'+(W.engineMessage?'<div class="wb-inline-message error">'+esc(W.engineMessage)+'</div>':'')+
+ const packReport=W.nodePackReport||{};
+ const packErrors=Array.isArray(packReport.errors)?packReport.errors:[];
+ const packSummary=(Number(packReport.packs?.length)||0)+' packs · '+(Number(packReport.loadedEngines)||0)+' installed · '+(Number(packReport.updatedEngines)||0)+' updated · '+(Number(packReport.unchangedEngines)||0)+' unchanged';
+ return renderEngineHeader()+'<div class="wb-engine-intro"><h2>Engines</h2><p>Reusable JavaScript capabilities for your commands. Engines run in Aharane’s restricted server-side runtime; the browser never evaluates Engine source. Server-managed node packs are JSON files in <code>DATA_DIR/node-packs</code>. Edit them on your server, then reload the library here. Node code stays inside the Engine sandbox and can use only explicitly approved capabilities.</p><p class="wb-muted">'+esc(packSummary)+'</p>'+(packErrors.length?'<div class="wb-inline-message error">'+packErrors.map(item=>esc((item.file?item.file+': ':'')+item.error)).join('<br>')+'</div>':'')+'</div>'+(W.engineMessage?'<div class="wb-inline-message error">'+esc(W.engineMessage)+'</div>':'')+
  '<div class="wb-engine-list-toolbar"><label class="wb-search-wrap"><span>⌕</span><input id="wb-engine-search" value="'+esc(W.engineSearch)+'" placeholder="Search Engines"></label><span>'+W.engines.length+' saved</span></div>'+
  (rows.length?'<div class="wb-engine-list">'+rows.map(engine=>'<button type="button" class="wb-engine-row" data-engine-open="'+esc(engine.id)+'"><span class="wb-engine-icon">E</span><span class="wb-engine-name"><b>'+esc(engine.name)+'</b><small>'+esc(engine.id)+' · v'+esc(engine.version)+' · '+(engine.inputs||[]).length+' inputs / '+(engine.outputs||[]).length+' outputs</small><small>'+esc(engine.description||'')+'</small></span><span>›</span></button>').join('')+'</div>':'<div class="wb-empty-state"><span>⌘</span><b>No Engines yet</b><p>Create a reusable Engine, define its inputs and outputs, then use it from the Command Builder.</p><button class="wb-action primary" data-engine-new>Create your first Engine</button></div>');
 }
@@ -727,8 +730,27 @@ function renderEngineDetail(){
 function renderEnginePage(){if(W.engineMode==='list')return renderEngineList();if(W.engineMode==='editor')return renderEngineHeader()+renderEngineEditor();return renderEngineHeader()+(W.engine?renderEngineDetail():'<div class="wb-loading">'+esc(W.engineMessage||'Loading Engine details…')+'</div>')}
 async function loadEngines(){
  if(W.engineBusy)return;W.engineBusy=true;renderWorkspace();
- try{const result=await api('engines');W.engines=Array.isArray(result.engines)?result.engines:[];W.enginesReady=true;W.engineMessage=''}
- catch(error){W.enginesReady=true;W.engineMessage=error.message}
+ try{
+  const [result,packs]=await Promise.all([api('engines'),api('node-packs')]);
+  W.engines=Array.isArray(result.engines)?result.engines:[];W.nodePackReport=packs;W.enginesReady=true;W.engineMessage='';
+ }catch(error){W.enginesReady=true;W.engineMessage=error.message}
+ finally{W.engineBusy=false;renderWorkspace()}
+}
+async function reloadServerNodes(){
+ if(W.engineBusy)return;W.engineBusy=true;W.engineMessage='Reloading server-managed nodes…';renderWorkspace();
+ try{
+  const report=await api('node-packs/reload',{method:'POST',body:{}});
+  W.nodePackReport=report;
+  const engines=await api('engines');W.engines=Array.isArray(engines.engines)?engines.engines:[];W.enginesReady=true;
+  if(W.engineReturn==='builder'){
+   const builder=await api('visual-commands?account='+encodeURIComponent(W.account));
+   W.groups=Array.isArray(builder.library)?builder.library:W.groups;
+   W.customNodes=Array.isArray(builder.customNodes)?builder.customNodes:W.customNodes;
+  }
+  const errors=Array.isArray(report.errors)?report.errors:[];
+  W.engineMessage=errors.length?'Reload completed with '+errors.length+' pack error(s).':
+   'Server nodes reloaded: '+report.loadedEngines+' installed, '+report.updatedEngines+' updated, '+report.unchangedEngines+' unchanged.';
+ }catch(error){W.engineMessage=error.message}
  finally{W.engineBusy=false;renderWorkspace()}
 }
 async function openEngine(id){
@@ -792,7 +814,7 @@ function bindEnginePage(){
   if(!button)return;
   if(button.hasAttribute('data-engine-back')){if(W.engineReturn==='builder'){S.sub='web-builder';renderWorkspace()}else backFromWorkspace();return}
   if(button.hasAttribute('data-engine-list')){W.engineMode='list';W.engine=null;W.caps=null;W.engineResult=null;renderWorkspace();return}
-  if(button.hasAttribute('data-engine-refresh')){W.enginesReady=false;await loadEngines();return}
+  if(button.hasAttribute('data-engine-refresh')){await reloadServerNodes();return}
   if(button.hasAttribute('data-engine-new')){newEngine();return}
   if(button.dataset.engineOpen){await openEngine(button.dataset.engineOpen);return}
   if(button.hasAttribute('data-engine-edit')){editEngine();return}

@@ -1157,23 +1157,29 @@ async function writeChatCacheP(account,type,identity,value){
 }
 async function readChatCacheP(account,type,identity,strict=false){
  try{
-  const scope=await chatScopeP(account);if(!scope)return null;
+  const scope=await chatScopeP(account);
+  if(!scope){
+   if(strict&&type==='outbox'){
+    const error=new Error('Encrypted Outbox storage is unavailable in this browser context. Open Studio over HTTPS in a browser with IndexedDB and Web Crypto enabled.');
+    error.code='OUTBOX_STORAGE_UNAVAILABLE';throw error;
+   }
+   return null;
+  }
   const id=scope+':'+await chatHashP(type+'|'+String(identity||''));
   const record=await chatIdbGetP('records',id);
   if(!record||record.scope!==scope||record.type!==type)return null;
 
-  let key;
-  if(type==='outbox'){
-   // Never create a replacement key for an existing encrypted outbox record:
-   // doing so would make the old ciphertext permanently unreadable and could
-   // overwrite an unsent message. A missing key is reported without mutation.
-   const storedKey=await chatIdbGetP('keys',scope);
-   if(!storedKey?.key){
-    const error=new Error('The encryption key for this saved Outbox is missing.');
-    error.code='OUTBOX_KEY_MISSING';throw error;
-   }
-   key=storedKey.key;
-  }else key=await chatKeyP(scope);
+  // Reads must never create a key: an existing ciphertext can only be opened
+  // with its original persisted key. New keys are created only by write paths
+  // when there is no saved record to read.
+  const storedKey=await chatIdbGetP('keys',scope);
+  if(!storedKey?.key){
+   const error=new Error(type==='outbox'
+    ?'The encryption key for this saved Outbox is missing.'
+    :'The encryption key for this saved chat cache is missing.');
+   error.code=type==='outbox'?'OUTBOX_KEY_MISSING':'CACHE_KEY_MISSING';throw error;
+  }
+  const key=storedKey.key;
 
   let clear;
   try{

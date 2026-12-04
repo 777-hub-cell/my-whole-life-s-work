@@ -1,0 +1,120 @@
+name: Export Aharane Web + Backend Source
+
+on:
+  push:
+    branches:
+      - mscc-azure
+    paths:
+      - ".github/workflows/aharane-source-export.yml"
+      - "aharane/**"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: aharane-source-export-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  export-source:
+    name: Package Aharane web and backend source
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+
+      - name: Build clean web + backend source ZIP
+        env:
+          SOURCE_COMMIT: ${{ github.sha }}
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          python3 - <<'PY'
+          import os
+          import shutil
+          import zipfile
+          from pathlib import Path
+
+          source = Path("aharane")
+          package_root = Path("source-package")
+          packaged_project = package_root / "aharane"
+          output = Path("aharane-web-backend-source.zip")
+
+          if not source.is_dir():
+              raise SystemExit("Aharane source directory was not found.")
+
+          shutil.rmtree(package_root, ignore_errors=True)
+          packaged_project.mkdir(parents=True, exist_ok=True)
+
+          excluded_dirs = {
+              "android", ".git", "node_modules", "coverage", ".cache",
+              "playwright-report", "test-results", "__pycache__",
+          }
+          excluded_suffixes = {
+              ".apk", ".aab", ".jks", ".keystore", ".pem", ".key",
+              ".p12", ".pfx", ".sqlite", ".sqlite3", ".db", ".log",
+          }
+
+          copied = []
+          for current, dirs, files in os.walk(source):
+              current_path = Path(current)
+              dirs[:] = sorted(
+                  name for name in dirs
+                  if name not in excluded_dirs and not name.startswith(".git")
+              )
+
+              for filename in sorted(files):
+                  original = current_path / filename
+                  relative = original.relative_to(source)
+                  lower_name = filename.lower()
+
+                  if lower_name == ".env":
+                      continue
+                  if lower_name.startswith(".env.") and relative.as_posix() != ".env.example":
+                      continue
+                  if original.suffix.lower() in excluded_suffixes:
+                      continue
+                  if filename.endswith("~") or filename.endswith(".swp"):
+                      continue
+
+                  destination = packaged_project / relative
+                  destination.parent.mkdir(parents=True, exist_ok=True)
+                  shutil.copy2(original, destination)
+                  copied.append(relative.as_posix())
+
+          readme = package_root / "SOURCE-PACKAGE-README.md"
+          readme.write_text(
+              "# Aharane Web + Backend Source Package\n\n"
+              f"- Repository: {os.environ['REPOSITORY']}\n"
+              f"- Source commit: {os.environ['SOURCE_COMMIT']}\n"
+              "- Scope: Aharane web frontend, backend, WhatsApp command source, "
+              "static assets, documentation, examples, scripts, and tests.\n"
+              "- Android project and APK/AAB binaries are intentionally excluded.\n"
+              "- Real environment files, credentials, private keys, runtime data, "
+              "and dependency/build caches are not included. Only .env.example "
+              "is provided as a configuration template.\n\n"
+              "## Start locally\n\n"
+              "Use Node.js 24. Run npm ci from the aharane/ directory. The full "
+              "project validation command is npm run check. Some voice-note "
+              "checks require FFmpeg.\n",
+              encoding="utf-8",
+          )
+
+          with zipfile.ZipFile(output, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=6) as archive:
+              for path in sorted(package_root.rglob("*")):
+                  if path.is_file():
+                      archive.write(path, path.relative_to(package_root).as_posix())
+
+          print(f"Packaged {len(copied)} Aharane source files.")
+          print(f"Created {output} ({output.stat().st_size} bytes).")
+          PY
+
+      - name: Upload source ZIP
+        uses: actions/upload-artifact@v4
+        with:
+          name: aharane-web-backend-source
+          path: aharane-web-backend-source.zip
+          if-no-files-found: error
+          retention-days: 30

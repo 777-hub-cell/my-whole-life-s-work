@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "Aharane \u2014 an independently deployed WhatsApp bot runtime",
+  "description": "Aharane — an independently deployed WhatsApp bot runtime",
   "engines": {
     "node": ">=24"
   },
@@ -17,8 +17,8 @@
   },
   "dependencies": {
     "@itsliaaa/baileys": "0.5.6",
-    "adm-zip": "0.5.16",
-    "compression": "1.8.1",
+    "adm-zip": "0.6.1",
+    "compression": "1.8.2",
     "express": "^4.21.2",
     "pino": "^9.5.0",
     "quickjs-emscripten": "0.32.0",

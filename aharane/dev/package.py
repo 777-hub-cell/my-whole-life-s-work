@@ -26,7 +26,9 @@ def selected():
         # executed before packaging, while the web suite remains self-contained.
         if str(relative) in {'test/android-client-contract.test.js', 'scripts/deploy-azure-ssh.sh'}:
             continue
-        if any(part in BLOCKED for part in relative.parts) or path.suffix.lower() in BAD_EXTENSION:
+        # Keep this one explicitly named Ed25519 verification key: it is public demo data, not a private signing key.
+        demo_public_key = str(relative) == 'examples/update-index/DEMO-PUBLIC-KEY.pem'
+        if any(part in BLOCKED for part in relative.parts) or (path.suffix.lower() in BAD_EXTENSION and not demo_public_key):
             continue
         if path.name.startswith('.env') and str(relative) != '.env.example':
             continue

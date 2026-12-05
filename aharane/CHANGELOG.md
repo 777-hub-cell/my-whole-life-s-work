@@ -1,5 +1,8 @@
 # Changelog
 
+## Production promotion — 2026-12-05
+The validated Aharane automation-platform ZIP has been promoted to `mscc-azure`. The production workflow deploys Aharane as a separate Azure service; the existing Android project and NIGHT/MSCC are preserved.
+
 ## Automation platform release
 Built on and ported to the newer `Tilly_aharane_full_source_groq_search_tidy` base. Platform routes live in `src/routes/node-platform.js`; engine/visual-command routes in `src/routes/automation.js` and workflow wiring in `src/index.js` / `src/inbound-messages.js` were extended.
 ### Added

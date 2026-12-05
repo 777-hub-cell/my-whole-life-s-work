@@ -3,6 +3,11 @@ import { dirname } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { validateCustomNodeDefinition, runCustomNode } from './custom-node-engine.js'
 import { validateEngineManifest } from './engine-contract.js'
+import { createCapabilityBroker, describeRawMessage } from './whatsapp-capabilities.js'
+import {
+  EXTENSION_GROUPS, EVENT_TRIGGER_TYPES, EXTENSION_TRIGGER_TYPES, CAPABILITY_NODES, PURE_NODE_TYPES, CONDITION_NODE_TYPES,
+  typesCompatible, classifyEvent, eventMatchesTrigger, triggerOutputsFor, evaluatePureNode, evaluateCondition,
+} from './builder-extensions.js'
 
 const MAX_NODES = 100
 const MAX_EDGES = 300
@@ -29,7 +34,7 @@ const execIn = { id: 'in', label: 'In', type: 'exec' }
 const execOut = { id: 'next', label: 'Next', type: 'exec' }
 const ports = (inputs, outputs) => ({ inputs, outputs })
 
-export const VISUAL_NODE_LIBRARY = Object.freeze([
+const BUILTIN_NODE_GROUPS = [
   { category: 'Triggers and events', nodes: [
     { type: 'trigger.command', name: 'Command trigger', description: 'Start on an allowed WhatsApp command; Private always stays in the owner self-chat.', ports: ports([], [
       { id: 'next', label: 'Next', type: 'exec' }, { id: 'messageText', label: 'Message text', type: 'string' },
@@ -126,7 +131,20 @@ export const VISUAL_NODE_LIBRARY = Object.freeze([
     { type: 'newsletter.unfollow', name: 'Unfollow newsletter', description: 'Unfollow a specified newsletter (Owner only).', ports: ports([execIn, { id: 'newsletterJid', label: 'Newsletter JID', type: 'string' }], [execOut]) },
     { type: 'newsletter.publishText', name: 'Publish newsletter text', description: 'Publish text to a specified newsletter (Owner only).', ports: ports([execIn, { id: 'newsletterJid', label: 'Newsletter JID', type: 'string' }, { id: 'text', label: 'Post text', type: 'string' }], [execOut, { id: 'sent', label: 'Published message', type: 'message' }]) },
   ] },
-])
+]
+
+// Extension groups (event triggers, capability nodes, data nodes) join the palette; a group that shares a
+// built-in category name is merged so related nodes stay together.
+function mergeNodeGroups(base, extra) {
+  const groups = base.map(group => ({ category: group.category, nodes: [...group.nodes] }))
+  for (const group of extra) {
+    const target = groups.find(item => item.category === group.category)
+    if (target) target.nodes.push(...group.nodes)
+    else groups.push({ category: group.category, nodes: [...group.nodes] })
+  }
+  return groups
+}
+export const VISUAL_NODE_LIBRARY = Object.freeze(mergeNodeGroups(BUILTIN_NODE_GROUPS, EXTENSION_GROUPS))
 
 const definitions = new Map(VISUAL_NODE_LIBRARY.flatMap(group => group.nodes.map(node => [node.type, node])))
 const customDefinitions = new Map()
@@ -136,17 +154,36 @@ const enginePortType = type => type === 'text' ? 'string' : type
 export function registerEngineNode(input) {
   const manifest = validateEngineManifest(input)
   const type = 'engine.' + manifest.id
+  const dataOutputIds = new Set(manifest.outputs.map(port => port.id))
   const definition = {
-    type, name: manifest.name, description: 'Run the custom ' + manifest.name + ' Engine.',
-    category: 'Engine', version: manifest.version, engineId: manifest.id,
+    type, name: manifest.name, description: manifest.description || 'Run the custom ' + manifest.name + ' node.',
+    category: manifest.category || 'Engine', version: manifest.version, engineId: manifest.id,
+    kind: manifest.kind, configSchema: manifest.configSchema, disabled: disabledEngines.has(manifest.id),
     ports: ports(
       [execIn, ...manifest.inputs.map(port => ({ id: port.id, label: port.id, type: enginePortType(port.type), required: port.required }))],
-      [execOut, ...manifest.outputs.map(port => ({ id: port.id, label: port.id, type: enginePortType(port.type) }))]
+      [execOut,
+        // Every Engine node can branch to an error path instead of stopping the workflow.
+        ...(dataOutputIds.has('failed') ? [] : [{ id: 'failed', label: 'On error', type: 'exec' }]),
+        ...manifest.outputs.map(port => ({ id: port.id, label: port.id, type: enginePortType(port.type) })),
+        ...(dataOutputIds.has('error') ? [] : [{ id: 'error', label: 'Error text', type: 'string' }])]
     ),
   }
   engineDefinitions.set(type, manifest)
   definitions.set(type, definition)
   return structuredClone(definition)
+}
+
+const disabledEngines = new Set()
+/** Mark an Engine node enabled or disabled. Disabled nodes stay in saved workflows but will not execute. */
+export function setEngineNodeEnabled(id, enabled) {
+  if (enabled) disabledEngines.delete(String(id)); else disabledEngines.add(String(id))
+  const type = 'engine.' + id
+  if (definitions.has(type)) definitions.set(type, { ...definitions.get(type), disabled: !enabled })
+}
+export function isEngineNodeDisabled(id) { return disabledEngines.has(String(id)) }
+/** Workflows that contain an Engine node. Used for removal checks, impact reports and migration. */
+export function workflowsUsingEngine(workflows, engineId) {
+  return workflows.filter(workflow => workflow.nodes.some(node => node.type === 'engine.' + engineId))
 }
 
 export function unregisterEngineNode(id) {
@@ -175,9 +212,13 @@ export function currentVisualNodeLibrary() {
   const categories = VISUAL_NODE_LIBRARY.map(group => ({
     category: group.category, nodes: group.nodes.map(node => ({ ...node, category: group.category })),
   }))
-  const engineGroup = { category: 'Engine', nodes: [] }
-  for (const [type, manifest] of engineDefinitions) engineGroup.nodes.push({ ...definitions.get(type), version: manifest.version })
-  categories.push(engineGroup)
+  // Engine nodes join the category they declare, so authors can create new categories simply by naming one.
+  for (const [type, manifest] of engineDefinitions) {
+    const category = manifest.category || 'Engine'
+    let group = categories.find(item => item.category === category)
+    if (!group) { group = { category, nodes: [] }; categories.push(group) }
+    group.nodes.push({ ...definitions.get(type), category, version: manifest.version })
+  }
   for (const [type, definition] of customDefinitions) {
     let group = categories.find(item => item.category === 'Custom nodes')
     if (!group) { group = { category: 'Custom nodes', nodes: [] }; categories.push(group) }
@@ -185,7 +226,7 @@ export function currentVisualNodeLibrary() {
   }
   return categories
 }
-const triggerTypes = new Set(['trigger.command', 'trigger.message'])
+const triggerTypes = new Set(['trigger.command', 'trigger.message', ...EXTENSION_TRIGGER_TYPES])
 const OWNER_ONLY_NODES = new Set([
   'message.pinOriginal', 'message.keepOriginal', 'chat.setDisappearing',
   'group.updateSubject', 'group.updateDescription', 'group.participantsUpdate', 'group.settingUpdate',
@@ -361,12 +402,18 @@ export function validateWorkflow(input) {
       if (!['direct', 'groups', 'both'].includes(chatScope)) issue(node.id, 'error', 'The chat scope is invalid.', 'Choose direct chats, groups, or both.')
       if (workflow.account === 'private' && chatScope !== 'direct') issue(node.id, 'error', 'Private commands cannot run in groups.', 'Keep the Private account scope set to direct chats.')
     }
-    if (node.type === 'trigger.message') {
+    if (EVENT_TRIGGER_TYPES.includes(node.type)) {
       const messageLimit = Number(config.maxMessagesPerRun == null ? 10 : config.maxMessagesPerRun)
       if (!Number.isInteger(messageLimit) || messageLimit < 1 || messageLimit > SYSTEM_MAX_MESSAGES_PER_RUN) issue(node.id, 'error', 'The per-run message limit must be a whole number from 1 to ' + SYSTEM_MAX_MESSAGES_PER_RUN + '.', 'Choose how many WhatsApp messages this workflow may send in one execution.')
       const chatScope = textValue(config.chatScope, 16) || 'direct'
       if (!['direct', 'groups', 'both'].includes(chatScope)) issue(node.id, 'error', 'The message-event chat scope is invalid.', 'Choose direct chats, groups, or both.')
     }
+    if (node.type === 'trigger.workflowCall') {
+      const messageLimit = Number(config.maxMessagesPerRun == null ? 10 : config.maxMessagesPerRun)
+      if (!Number.isInteger(messageLimit) || messageLimit < 1 || messageLimit > SYSTEM_MAX_MESSAGES_PER_RUN) issue(node.id, 'error', 'The per-run message limit must be a whole number from 1 to ' + SYSTEM_MAX_MESSAGES_PER_RUN + '.', 'Choose a valid limit.')
+    }
+    if (node.type === 'flow.callWorkflow' && !textValue(config.workflowId, 80).trim()) issue(node.id, 'error', 'Choose the workflow to call.', 'Enter the ID of a workflow that starts with "Called by workflow".')
+    if (node.type.startsWith('engine.') && disabledEngines.has(node.type.slice(7))) issue(node.id, 'warning', 'This node is disabled in Node Studio and will fail when the workflow runs.', 'Enable the node or replace it.')
     if (['message.sendText', 'message.replyText', 'message.sendViewOnceText', 'message.editOriginal'].includes(node.type) && !textValue(config.text).trim() && !inputEdge(workflow, node.id, 'text')) {
       issue(node.id, 'error', 'Message text is required.', 'Enter text or connect a text output.')
     }
@@ -524,7 +571,7 @@ export function validateWorkflow(input) {
   }
 
   const triggers = workflow.nodes.filter(node => triggerTypes.has(node.type))
-  if (triggers.length !== 1) issue(null, 'error', 'A workflow needs exactly one trigger.', 'Keep one Command trigger or Message received node.')
+  if (triggers.length !== 1) issue(null, 'error', 'A workflow needs exactly one trigger.', 'Keep one trigger node (command, message, reply, reaction, media or called-by-workflow).')
 
   const inputCounts = new Map()
   for (const edge of workflow.edges) {
@@ -550,7 +597,7 @@ export function validateWorkflow(input) {
     const source = findPort(from, 'outputs', edge.fromSocket)
     const target = findPort(to, 'inputs', edge.toSocket)
     if (!source || !target) issue(to.id, 'error', 'A connection uses a socket that does not exist.', 'Reconnect using the visible sockets.', edge.id)
-    else if (source.type !== target.type) issue(to.id, 'error', 'Cannot connect ' + source.type + ' to ' + target.type + '.', 'Connect sockets with matching types.', edge.id)
+    else if (!typesCompatible(source.type, target.type)) issue(to.id, 'error', 'Cannot connect ' + source.type + ' to ' + target.type + '.', 'Connect sockets with matching types.', edge.id)
     if (source?.type === 'exec' && outputEdges(workflow, from.id, edge.fromSocket).length > 1) issue(from.id, 'error', 'An execution output has more than one connection.', 'Use a condition or repeat node for branches.', edge.id)
   }
 
@@ -571,7 +618,7 @@ export function validateWorkflow(input) {
   if (groupNodes.length && trigger && !triggerAllowsGroups(trigger)) {
     for (const node of groupNodes) issue(node.id, 'error', 'This group node is not reachable under the trigger chat scope.', 'Set the Public trigger chat scope to Groups or Both.')
   }
-  if (workflow.account === 'private' && trigger?.type === 'trigger.message') {
+  if (workflow.account === 'private' && trigger && EVENT_TRIGGER_TYPES.includes(trigger.type)) {
     issue(trigger.id, 'error', 'Private message-event triggers are not supported.', 'Use Command trigger. The Private account only accepts owner self-chat commands.')
   }
   if (trigger && !outputEdges(workflow, trigger.id, 'next').length) issue(trigger.id, 'error', 'The trigger has no next action.', 'Connect its Next output to an action.')
@@ -658,6 +705,11 @@ function resolveSource(workflow, edge, context) {
   if (sourceNode.type === 'message.arguments') return context.event.rawArgs || ''
   if (sourceNode.type === 'message.quotedText') return quotedMessageText(context.event.message)
   if (sourceNode.type === 'message.isViewOnce') return isViewOnceMessage(context.event.message)
+  if (PURE_NODE_TYPES.has(sourceNode.type)) {
+    const result = evaluatePureNode(sourceNode.type, socket => readInput(workflow, sourceNode, socket, socket, context), sourceNode.config)
+    context.outputs.set(sourceNode.id, result)
+    return result[edge.fromSocket]
+  }
   if (sourceNode.type === 'variable.get') return context.variables[textValue(sourceNode.config.key, 48)] ?? ''
   if (sourceNode.type === 'value.toText' || sourceNode.type === 'value.toNumber' ||
       sourceNode.type === 'value.toBoolean' || sourceNode.type === 'value.toList') {
@@ -732,7 +784,8 @@ async function executeWorkflowCore(input, options = {}) {
     ? Math.min(configuredMessageLimit, SYSTEM_MAX_MESSAGES_PER_RUN)
     : 1
   let sentMessageCount = 0
-  const sendWhatsAppMessage = async (...args) => {
+  // A called sub-workflow shares its caller's send budget so nesting can never multiply the message limit.
+  const sendWhatsAppMessage = options.sharedSend || (async (...args) => {
     if (sentMessageCount >= perRunMessageLimit) {
       throw new Error('This command reached its ' + perRunMessageLimit + ' message-per-run limit.')
     }
@@ -740,8 +793,13 @@ async function executeWorkflowCore(input, options = {}) {
     const sent = await event.socket.sendMessage(...args)
     if (sent?.key?.id) sentMessageCount += 1
     return sent
-  }
-  if (!safeChat(event, trigger)) return { ok: false, dryRun, validation, trace, error: 'This workflow is not enabled for the current chat type.' }
+  })
+  const ownJids = [event.ownJid, event.ownLid].filter(Boolean)
+  event.eventKind ||= 'message'
+  const eventFlags = classifyEvent(event.message, ownJids)
+  const triggerMatch = eventMatchesTrigger(trigger, event, eventFlags)
+  if (!triggerMatch.match) return { ok: true, dryRun, validation, trace, skipped: true, reason: triggerMatch.reason }
+  if (trigger.type !== 'trigger.workflowCall' && !safeChat(event, trigger)) return { ok: false, dryRun, validation, trace, error: 'This workflow is not enabled for the current chat type.' }
   if (trigger.type === 'trigger.command' && event.scheduledExecution !== true) {
     const prefix = workflow.account === 'private' ? '.' : '!'
     const raw = textValue(event.messageText).trim()
@@ -777,6 +835,33 @@ async function executeWorkflowCore(input, options = {}) {
   const state = { nodes, outputs, variables, counters, event, startedAt: now() }
   let budget = MAX_STEPS
   let terminated = false
+  let returned
+  const callStack = [...(options.callStack || []), workflow.id]
+
+  // Per-run capability broker: the only way nodes (built-in or sandboxed) reach WhatsApp or saved content.
+  const broker = createCapabilityBroker({
+    event, dryRun, sendMessage: sendWhatsAppMessage, downloadMedia: options.downloadMedia || event.downloadMedia, saved: options.saved,
+    isOwner: workflow.account === 'private' ? event.privateControl === true : event.isPublicOwner === true,
+    socket: event.socket, resolveNames: options.resolveNames || event.resolveNames,
+    callWorkflow: (workflowId, value) => runSubWorkflow(workflowId, value),
+  })
+  async function runSubWorkflow(workflowId, value) {
+    if (callStack.length >= 4) throw new Error('Workflow calls are limited to three levels.')
+    if (callStack.includes(workflowId)) throw new Error('A workflow cannot call itself, directly or through another workflow.')
+    const target = store.get(workflowId)
+    if (!target || target.account !== workflow.account) throw new Error('That workflow does not exist for this WhatsApp account.')
+    const sub = await executeWorkflowCore(target, {
+      ...options, context: { ...event, eventKind: 'call', triggerData: value }, sharedSend: sendWhatsAppMessage,
+      callStack, deduplicate: false, runId: options.runId,
+    })
+    if (sub.skipped) throw new Error('That workflow does not start with "Called by workflow".')
+    if (!sub.ok) throw new Error('Called workflow failed: ' + textValue(sub.error, 200))
+    trace.push({ nodeId: null, type: 'flow.callWorkflow', status: dryRun ? 'simulated' : 'success', message: 'Called workflow "' + textValue(target.name, 60) + '".', children: sub.trace.slice(0, 40) })
+    return { returned: sub.returned === undefined ? null : sub.returned }
+  }
+  const messageRef = value => (value && typeof value === 'object' && value.key?.id ? broker.registerMessage(value) : undefined)
+  const rawOf = description => (description?.ref ? broker.resolveMessage(description.ref) : null)
+  const usesCapabilities = manifest => manifest.permissions.some(permission => permission !== 'network.fetch')
 
   const firstEdge = (node, socket) => outputEdges(workflow, node.id, socket)[0]?.to || null
   const chain = async (startId, repeatBody = false, depth = 0) => {
@@ -1214,6 +1299,36 @@ async function executeWorkflowCore(input, options = {}) {
             outputs.set(node.id, node.type === 'media.sendImage' ? { sent: sent[0] } : { sent })
             trace.push({ nodeId: node.id, type: node.type, status: 'success', message: 'WhatsApp accepted ' + sent.length + ' image message(s).' })
           }
+        } else if (CAPABILITY_NODES.has(node.type)) {
+          const spec = CAPABILITY_NODES.get(node.type)
+          const portType = socket => definitions.get(node.type).ports.inputs.find(port => port.id === socket)?.type
+          const input = socket => {
+            const value = readInput(workflow, node, socket, socket, state)
+            if (portType(socket) === 'message') return messageRef(value && typeof value === 'object' ? value : event.message)
+            if (['mediaRef', 'savedRef'].includes(portType(socket))) return value && typeof value === 'object' ? value : undefined
+            return value
+          }
+          const result = await broker.call({ builtin: true }, spec.capability, spec.args({ input, config: node.config }))
+          outputs.set(node.id, { ...spec.outputs(result, { raw: rawOf }), error: '' })
+          trace.push({ nodeId: node.id, type: node.type, status: result?.simulated ? 'simulated' : 'success', message: (definitions.get(node.type).name) + (result?.simulated ? ' (simulated).' : ' completed.') })
+        } else if (CONDITION_NODE_TYPES.has(node.type)) {
+          const input = socket => {
+            const value = readInput(workflow, node, socket, socket, state)
+            return socket === 'message' ? (value && typeof value === 'object' ? value : event.message) : value
+          }
+          const matched = evaluateCondition(node.type, input, node.config, event, now)
+          next = firstEdge(node, matched ? 'yes' : 'no')
+          trace.push({ nodeId: node.id, type: node.type, status: 'success', message: matched ? 'YES branch selected.' : 'NO branch selected.' })
+        } else if (node.type === 'flow.callWorkflow') {
+          const workflowId = textValue(node.config.workflowId, 80).trim()
+          const value = readInput(workflow, node, 'input', 'input', state)
+          const result = await broker.call({ builtin: true }, 'workflow.call', { workflowId, input: value === '' ? null : value })
+          outputs.set(node.id, { result: result.returned, error: '' })
+        } else if (node.type === 'flow.return') {
+          returned = readInput(workflow, node, 'value', 'value', state)
+          terminated = true
+          trace.push({ nodeId: node.id, type: node.type, status: 'success', message: 'Returned data to the caller.' })
+          return {}
         } else if (node.type.startsWith('engine.')) {
           const manifest = engineDefinitions.get(node.type)
           if (!manifest) throw new Error('Engine definition is not registered.')
@@ -1225,7 +1340,15 @@ async function executeWorkflowCore(input, options = {}) {
             for (const port of manifest.inputs) {
               const value = readInput(workflow, node, port.id, port.id, state)
               if (value == null && !port.required) continue
-              if (port.type === 'number') values[port.id] = Number(value)
+              if (port.type === 'message') {
+                const ref = messageRef(value && typeof value === 'object' ? value : (port.id === 'message' ? event.message : null))
+                if (!ref) { if (port.required) throw new Error('Input "' + port.id + '" needs a message.'); continue }
+                values[port.id] = broker.describe(broker.resolveMessage(ref))
+              } else if (port.type === 'mediaRef' || port.type === 'savedRef') {
+                if (!value || typeof value !== 'object') { if (port.required) throw new Error('Input "' + port.id + '" needs a reference.'); continue }
+                values[port.id] = value
+              } else if (port.type === 'any') values[port.id] = value
+              else if (port.type === 'number') values[port.id] = Number(value)
               else if (port.type === 'boolean') values[port.id] = value === true || value === 'true'
               else if (port.type === 'json') values[port.id] = typeof value === 'string' ? JSON.parse(value) : value
               else if (port.type === 'list') values[port.id] = Array.isArray(value) ? value : String(value ?? '').split(/[,\n]+/).filter(Boolean)
@@ -1236,11 +1359,20 @@ async function executeWorkflowCore(input, options = {}) {
             const result = await options.runEngine(manifest.id, values, {
               signal: options.signal,
               revision: node.config.engineRevision,
+              ...(usesCapabilities(manifest) || manifest.configSchema.length ? {
+                capabilityHost: usesCapabilities(manifest) ? broker : undefined,
+                sandboxContext: { account: event?.sessionId, config: engineConfigFor(manifest, node.config), event: usesCapabilities(manifest) ? await broker.describeEvent() : null },
+              } : {}),
               source: event?.scheduledExecution === true ? 'scheduler' : 'workflow',
               account: event?.sessionId,
               correlationId: options.runId ? String(options.runId + ':' + node.id).replace(/[^A-Za-z0-9._:-]/g, '-').slice(0, 120) : undefined,
             })
-            outputs.set(node.id, result.outputs || result)
+            const produced = { ...(result.outputs || result), error: '' }
+            for (const port of manifest.outputs) {
+              if (port.type === 'message' && produced[port.id]) produced[port.id] = rawOf(produced[port.id])
+            }
+            outputs.set(node.id, produced)
+            if (Array.isArray(result.logs) && result.logs.length) trace.push({ nodeId: node.id, type: node.type, status: 'info', message: 'Node log: ' + result.logs.join(' | ').slice(0, 240) })
             trace.push({
               nodeId: node.id, type: node.type, status: 'success',
               message: 'Engine ' + manifest.name + ' completed in ' + Number(result.durationMs || 0) + ' ms.' +
@@ -1283,6 +1415,15 @@ async function executeWorkflowCore(input, options = {}) {
           throw new Error('This node cannot execute in the current position.')
         }
       } catch (error) {
+        const failedTarget = !error?.cancelled && definitions.get(node.type)?.ports.outputs.some(port => port.id === 'failed') ? firstEdge(node, 'failed') : null
+        if (failedTarget) {
+          // The node has an "On error" path: record the error as data and continue down that path.
+          const message = textValue(error?.message || error, 240)
+          outputs.set(node.id, { error: message })
+          trace.push({ nodeId: node.id, type: node.type, status: 'handled', message: 'Error handled by the On error path: ' + message, ...(error?.outcome ? { outcome: String(error.outcome) } : {}) })
+          id = failedTarget
+          continue
+        }
         trace.push({ nodeId: node.id, type: node.type, status: 'error', message: textValue(error?.message || error, 240), ...(error?.outcome ? { outcome: String(error.outcome) } : {}) })
         return { error: textValue(error?.message || error, 240) }
       }
@@ -1291,17 +1432,26 @@ async function executeWorkflowCore(input, options = {}) {
     return {}
   }
 
-  outputs.set(trigger.id, {
-    messageText: textValue(event.messageText, 4000),
-    message: event.message,
-    sender: event.sender,
-    chat: event.remoteJid,
-    arguments: event.rawArgs || '',
-  })
+  outputs.set(trigger.id, triggerOutputsFor(trigger, event, eventFlags))
   trace.push({ nodeId: trigger.id, type: trigger.type, status: dryRun ? 'simulated' : 'success', message: 'Trigger accepted.' })
   const result = await chain(firstEdge(trigger, 'next'))
   const error = result?.error || trace.find(item => item.status === 'error')?.message
-  return { ok: !error, dryRun, validation, trace, error, ended: terminated }
+  return { ok: !error, dryRun, validation, trace, error, ended: terminated, ...(returned !== undefined ? { returned } : {}) }
+}
+
+/** Node-level configuration for a sandboxed node: schema defaults overlaid with the workflow node's values. */
+function engineConfigFor(manifest, config = {}) {
+  const result = {}
+  for (const field of manifest.configSchema || []) {
+    let value = config[field.id] !== undefined && config[field.id] !== '' ? config[field.id] : field.default
+    if (value === undefined) continue
+    if (field.type === 'number') value = Number(value)
+    else if (field.type === 'boolean') value = value === true || value === 'true'
+    else if (field.type === 'select') value = field.options.includes(String(value)) ? String(value) : String(field.default ?? field.options[0])
+    else value = String(value).slice(0, 2000)
+    result[field.id] = value
+  }
+  return result
 }
 
 function cancelledError() {
@@ -1580,7 +1730,7 @@ export function createVisualCommandStore(filePath) {
     },
     findMessageTriggers(account) {
       if (account !== 'public') return []
-      return data.workflows.filter(item => item.enabled && item.account === account && item.nodes.some(node => node.type === 'trigger.message')).map(item => structuredClone(item))
+      return data.workflows.filter(item => item.enabled && item.account === account && item.nodes.some(node => EVENT_TRIGGER_TYPES.includes(node.type))).map(item => structuredClone(item))
     },
   }
 }

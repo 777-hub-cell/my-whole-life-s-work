@@ -1,4 +1,5 @@
 import { readFile } from 'node:fs/promises'
+import { readRuntimeSource } from '../dev/runtime-source.mjs'
 
 const files = [
   'src/index.js',
@@ -6,7 +7,7 @@ const files = [
   'src/update-manager.js',
   'src/account-runtime.js',
   'src/command-registry.js',
-  'src/command-parser.js',
+  'lib/command/command-parser.js',
   'src/authorization.js',
   'src/owner-config.js',
   '.env.example',
@@ -32,7 +33,7 @@ if (packageJson.name !== 'aharane-whatsapp-bot') throw new Error('Unexpected Aha
 if (packageJson.scripts?.start !== 'node src/index.js') throw new Error('Aharane must start its own entry point')
 if (packageJson.dependencies?.['@itsliaaa/baileys'] !== '0.5.6') throw new Error('Aharane must pin the required @itsliaaa/baileys 0.5.6 release')
 if (packageJson.dependencies?.['@whiskeysockets/baileys']) throw new Error('Aharane must not substitute upstream WhiskeySockets Baileys')
-const baileysRuntime = await readFile(new URL('../src/index.js', import.meta.url), 'utf8')
+const baileysRuntime = await readRuntimeSource()
 if (!baileysRuntime.includes("from '@itsliaaa/baileys'")) throw new Error('Aharane must import the required Baileys fork')
 const socketOptions = baileysRuntime.slice(baileysRuntime.indexOf('makeSocket: ({ auth })'), baileysRuntime.indexOf('loggedOutCode:'))
 if (socketOptions.includes('shouldSyncHistoryMessage: () => false')) throw new Error('Aharane must not disable Baileys initial LID/history sync')
@@ -41,7 +42,7 @@ if (!socketOptions.includes('globalThis.WebSocket = undefined') || !socketOption
 if (packageJson.dependencies?.yauzl !== '3.4.0') throw new Error('Aharane ZIP validation must use the reviewed yauzl 3.4.0 release')
 if (packageJson.dependencies?.ws !== '8.23.0') throw new Error('Aharane studio WebSocket support must use ws 8.23.0')
 
-const runtime = await readFile(new URL('../src/index.js', import.meta.url), 'utf8')
+const runtime = await readRuntimeSource()
 for (const marker of [
   "join(DATA_DIR, 'whatsapp-auth')",
   "join(DATA_DIR, 'whatsapp-auth-private')",

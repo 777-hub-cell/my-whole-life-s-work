@@ -13,7 +13,7 @@ ROOT_FILES = ('README.md', 'UPDATE-PACKAGE.md', 'package.json', 'package-lock.js
 BLOCKED = {'node_modules', '.git', '.cache', '__pycache__', 'android', 'data', 'logs', 'chat-media', 'whatsapp-auth', 'whatsapp-auth-private', 'whatsapp-auth-backups', 'test-results', 'playwright-report'}
 BAD_EXTENSION = {'.zip', '.apk', '.aab', '.db', '.sqlite', '.sqlite3', '.pem', '.key', '.p12', '.pfx', '.log', '.pyc'}
 PATTERNS = [re.compile(rb'-----BEGIN (?:RSA |EC |DSA |OPENSSH )?PRIVATE KEY-----'), re.compile(rb'gh[pousr]_[A-Za-z0-9]{30,}'), re.compile(rb'xox[baprs]-[A-Za-z0-9-]{20,}'), re.compile(rb'sk-(?:proj-)?[A-Za-z0-9_-]{40,}')]
-REQUIRED = ('control-centre/index.html', 'control-centre/production-bridge.js', 'control-centre/product-core.js', 'control-centre/product-ui.js', 'control-centre/design.css', 'control-centre/sw.js', 'control-centre/recover.html', 'control-centre/vendor/jszip.min.js', 'control-centre/vendor/qrcode.min.js', 'public/index.html', 'public/pairing.js', 'src/index.js', 'src/chat-store.js', 'src/message-analytics.js', 'src/voice-note.js', 'package-lock.json', 'docs/DECISIONS.md', 'docs/FEATURE-AUDIT.md', 'docs/API-CHANGES.md', 'docs/PERFORMANCE.md', 'docs/VERIFICATION.md')
+REQUIRED = ('control-centre/index.html', 'control-centre/production-bridge.js', 'control-centre/product-core.js', 'control-centre/product-ui.js', 'control-centre/design.css', 'control-centre/sw.js', 'control-centre/recover.html', 'control-centre/vendor/jszip.min.js', 'control-centre/vendor/qrcode.min.js', 'public/index.html', 'public/pairing.js', 'src/index.js', 'src/chat-store.js', 'src/message-analytics.js', 'lib/media/voice-note.js', 'package-lock.json', 'docs/DECISIONS.md', 'docs/FEATURE-AUDIT.md', 'docs/API-CHANGES.md', 'docs/PERFORMANCE.md', 'docs/VERIFICATION.md')
 
 def selected():
     candidates = [ROOT / name for name in ROOT_FILES if (ROOT / name).is_file()]
@@ -26,7 +26,9 @@ def selected():
         # executed before packaging, while the web suite remains self-contained.
         if str(relative) in {'test/android-client-contract.test.js', 'scripts/deploy-azure-ssh.sh'}:
             continue
-        if any(part in BLOCKED for part in relative.parts) or path.suffix.lower() in BAD_EXTENSION:
+        # Keep this one explicitly named Ed25519 verification key: it is public demo data, not a private signing key.
+        demo_public_key = str(relative) == 'examples/update-index/DEMO-PUBLIC-KEY.pem'
+        if any(part in BLOCKED for part in relative.parts) or (path.suffix.lower() in BAD_EXTENSION and not demo_public_key):
             continue
         if path.name.startswith('.env') and str(relative) != '.env.example':
             continue

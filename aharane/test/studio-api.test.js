@@ -1,19 +1,20 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
+import { readChatStoreSource, readRuntimeSource } from '../dev/runtime-source.mjs'
 const read = path => readFile(new URL(path, import.meta.url), 'utf8')
 
 test('Aharane serves the Local Studio PWA from its private listener', async () => {
- const s=await read('../src/index.js')
+ const s=await readRuntimeSource()
  for(const marker of ["app.use('/studio',","new URL('../control-centre/',import.meta.url)","app.use('/studio/api'","app.get('/api/status', requireAdmin","app.get('/api/auth/status'","app.post('/api/auth/setup'","app.post('/api/auth/login'","app.post('/api/auth/logout'","HOST !== '127.0.0.1'"])assert.ok(s.includes(marker),marker)
 })
 
 test('AI Reply shares Aharane Groq ENV, requires authentication and never accepts chat history', async () => {
- const runtime = await read('../src/index.js')
+ const runtime = await readRuntimeSource()
  const service = await read('../src/ai-reply.js')
  assert.ok(runtime.includes("import { createAiReplyService } from './ai-reply.js'"))
  assert.ok(runtime.includes("createAiReplyService({ env: process.env })"))
- assert.ok(runtime.includes("import { discoverEnvironmentRows } from './environment-discovery.js'"))
+ assert.ok(runtime.includes("import { discoverEnvironmentRows } from '../lib/env/environment-discovery.js'"))
  assert.ok(runtime.includes("discoverEnvironmentRows(SOURCE_ROOT, process.env)"))
  assert.ok(runtime.includes("env: await currentEnvironmentRows()"))
  assert.ok(runtime.includes("const SOURCE_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')"))
@@ -36,13 +37,13 @@ test('AI Reply shares Aharane Groq ENV, requires authentication and never accept
 })
 
 test('owner password is salted and sessions are long-lived HttpOnly cookies', async () => {
- const s=await read('../src/index.js')
+ const s=await readRuntimeSource()
  for(const marker of ["scryptAsync","randomBytes(16)","ADMIN_SESSION_COOKIE = 'aharane_admin_session'","30 * 24 * 60 * 60","HttpOnly; Secure; SameSite=Strict","Path=/aharane/","ADMIN_AUTH_FILE","ADMIN_SETUP_CODE_FILE","timingSafeEqual(actual, expected)"])assert.ok(s.includes(marker),marker)
  assert.ok(!s.includes("ADMIN_SESSION_SECONDS=12*60*60"))
 })
 
 test('password change rotates the session key and logout clears the scoped cookie', async () => {
- const s=await read('../src/index.js')
+ const s=await readRuntimeSource()
  assert.ok(s.includes("app.post('/api/auth/change-password'"))
  assert.ok(s.includes('sessionKey: randomBytes(32)'))
  assert.ok(s.includes("Max-Age=0"))
@@ -50,7 +51,7 @@ test('password change rotates the session key and logout clears the scoped cooki
 })
 
 test('HttpOnly session cookies authenticate same-origin GETs and WebSocket upgrades', async () => {
- const s=await read('../src/index.js')
+ const s=await readRuntimeSource()
  assert.ok(s.includes("adminSessionMatches(requestCookie(req, ADMIN_SESSION_COOKIE), auth)"))
  assert.ok(s.includes("sameOriginRequest(req) && adminSessionMatches(cookie, auth)"))
  assert.ok(s.includes("async (req, transport, head)"))
@@ -58,11 +59,11 @@ test('HttpOnly session cookies authenticate same-origin GETs and WebSocket upgra
 
 
 test('both accounts pair from their saved configuration number without a duplicate phone input', async () => {
- const s=await read('../src/index.js')
+ const s=await readRuntimeSource()
  const start=s.indexOf("app.post('/api/accounts/:accountId/pair-code'")
  const end=s.indexOf("app.get('/api/accounts/:accountId/qr'",start)
  const route=s.slice(start,end)
- assert.ok(route.includes("accountId === 'private' ? ownerConfig.privateOwnerNumber : ownerConfig.publicBotNumber"))
+ assert.ok(route.includes("accountId === 'private' ? ctx.ownerConfig.privateOwnerNumber : ctx.ownerConfig.publicBotNumber"))
  assert.ok(!route.includes("session.registered || session.state === 'connected'"), 'A previously linked account remains eligible for safe replacement pairing.')
  assert.ok(route.includes('accountRuntime.requestPairingCode(accountId, phoneNumber)'))
  assert.ok(!route.includes('req.body?.phoneNumber'))
@@ -70,7 +71,7 @@ test('both accounts pair from their saved configuration number without a duplica
 })
 
 test('QR reads are passive and a QR socket starts only after an explicit POST request', async () => {
- const s=await read('../src/index.js')
+ const s=await readRuntimeSource()
  const start=s.indexOf("app.get('/api/accounts/:accountId/qr'")
  const end=s.indexOf("app.post('/api/accounts/:accountId/reconnect'",start)
  const routes=s.slice(start,end)
@@ -78,7 +79,7 @@ test('QR reads are passive and a QR socket starts only after an explicit POST re
  const postRoute=routes.slice(routes.indexOf("app.post('/api/accounts/:accountId/qr'"))
  assert.ok(!getRoute.includes('accountRuntime.start('), 'GET must never start a pairing socket.')
  assert.ok(!getRoute.includes('accountRuntime.startPairing('), 'GET must remain a passive read.')
- assert.ok(postRoute.includes('await accountRuntime.startPairing(accountId)'), 'Only explicit POST starts an isolated QR candidate.')
+ assert.ok(postRoute.includes('await ctx.accountRuntime.startPairing(accountId)'), 'Only explicit POST starts an isolated QR candidate.')
  assert.ok(getRoute.includes('accountRuntime.pairingChallenge(accountId)'))
  assert.ok(getRoute.includes('pairingCode: challenge.pairingCode'))
  assert.ok(getRoute.includes('pairingMode: challenge.mode'))
@@ -87,7 +88,7 @@ test('QR reads are passive and a QR socket starts only after an explicit POST re
 })
 
 test('the backend exposes protected full-history chat search and browser file downloads', async () => {
- const s=await read('../src/index.js')
+ const s=await readRuntimeSource()
  assert.ok(s.includes("app.get('/api/chats/:accountId/search'"))
  assert.ok(s.includes('chatStore.searchMessages(accountId'))
  assert.ok(s.includes("app.get('/api/files/download'"))
@@ -96,7 +97,7 @@ test('the backend exposes protected full-history chat search and browser file do
 })
 
 test('Files root enumerates the deployed release and exposes only allowlisted source entries', async () => {
- const s=await read('../src/index.js')
+ const s=await readRuntimeSource()
  const start=s.indexOf("async function listSourceFiles(relativePath = '')")
  const end=s.indexOf("\nasync function ensureManualEditBackup()",start)
  const fn=s.slice(start,end)
@@ -108,7 +109,7 @@ test('Files root enumerates the deployed release and exposes only allowlisted so
 })
 
 test('source ZIP export is protected and only includes allowlisted source files', async () => {
- const s=await read('../src/index.js')
+ const s=await readRuntimeSource()
  const module=await read('../src/source-export.js')
  const route=s.slice(s.indexOf("app.get('/api/files/export'"),s.indexOf("app.get('/api/files/tree'"))
  assert.ok(route.includes('requireAdmin'))
@@ -135,10 +136,10 @@ test('the supplied Studio preview uses protected same-origin APIs', async () => 
 
 test('the production home, accounts, files, ENV and chats use real server data', async () => {
  const bridge=await read('../control-centre/production-bridge.js')
- const runtime=await read('../src/index.js')
+ const runtime=await readRuntimeSource()
  for(const marker of ["apiP('studio/snapshot'","apiP('metrics'","apiP('accounts/'+id+'/qr'","apiP('chats/'+account","apiP('files/preview?item='","apiP('env'","apiP('storage'","apiP('activity?limit="])assert.ok(bridge.includes(marker),marker)
  for(const marker of ["app.get('/api/chats/:accountId'","app.get('/api/chats/:accountId/:jid/messages'","app.post('/api/chats/:accountId/:jid/send'","app.post('/api/chats/:accountId/:jid/media'","app.get('/api/storage'","app.get('/api/activity'"])assert.ok(runtime.includes(marker),marker)
- assert.ok(runtime.includes("!authorizedChat(accountId, media.jid) || !isChatVisible(studioSettings[accountId], media.jid)"), 'Media URLs enforce the same account visibility filter as messages')
+ assert.ok(runtime.includes("!authorizedChat(accountId, media.jid) || !isChatVisible(ctx.studioSettings[accountId], media.jid)"), 'Media URLs enforce the same account visibility filter as messages')
 })
 
 test('the preview keeps its original mobile file-manager and editor interactions', async () => {
@@ -193,7 +194,7 @@ test('browser navigation remains driven by the supplied five-tab preview', async
 })
 
 test('WebSocket stays protected and exposes only status and ping actions', async () => {
- const s=await read('../src/index.js')
+ const s=await readRuntimeSource()
  for(const marker of ["server.on('upgrade'","pathname !== '/ws'","adminSessionMatches(cookie, auth)","message?.type === 'ping'","message?.type === 'status.get'","Unsupported message type"])assert.ok(s.includes(marker),marker)
 })
 
@@ -206,22 +207,22 @@ test('the source editor view and account identity settings are reachable', async
 
 
 test('source path validation imports the shared ZIP path normalizer', async () => {
- const runtime = await read('../src/index.js')
+ const runtime = await readRuntimeSource()
  const updates = await read('../src/update-manager.js')
- assert.ok(runtime.includes("MAX_ARCHIVE_BYTES, normalizeUpdatePath } from './update-manager.js'"), 'The source path helper must be imported from update-manager.js.')
+ assert.ok(runtime.includes("normalizeUpdatePath } from './update-manager.js'"), 'The source path helper must be imported from update-manager.js.')
  assert.ok(updates.includes('export function normalizeUpdatePath'))
  assert.ok(runtime.includes('const normalized = normalizeUpdatePath(relativePath)'))
 })
 
 
 test('phone-number pairing uses a canonical browser identity for WhatsApp companion linking', async () => {
- const s = await read('../src/index.js')
+ const s = await readRuntimeSource()
  assert.ok(s.includes("browser: Browsers.macOS('Chrome')"), 'Pairing code companion display must use a recognized Chrome/Mac OS identity, not the custom Aharane label.')
 })
 
 
 test('Files Manager exposes the real Control Centre website source as editable files', async () => {
- const s=await read('../src/index.js')
+ const s=await readRuntimeSource()
  assert.ok(s.includes("'control-centre'"), 'The deployed website source directory must be in the source workspace allowlist.')
  assert.ok(s.includes("'.webmanifest'"), 'The PWA manifest must be editable.')
  assert.ok(s.includes("'.svg'"), 'The website icon source must be editable.')
@@ -229,7 +230,7 @@ test('Files Manager exposes the real Control Centre website source as editable f
 })
 
 test('new and existing file writes are checked against their on-disk contents before success', async () => {
- const s=await read('../src/index.js')
+ const s=await readRuntimeSource()
  const create=s.slice(s.indexOf("app.post('/api/files'"),s.indexOf("app.put('/api/files/content'"))
  const update=s.slice(s.indexOf("app.put('/api/files/content'"),s.indexOf("app.post('/api/files/rename'"))
  assert.ok(create.includes("const savedContent = await readFile(target.full, 'utf8')"))
@@ -239,8 +240,8 @@ test('new and existing file writes are checked against their on-disk contents be
 })
 
 test('media uploads use stable idempotency keys and preserve uncertain-send feedback', async () => {
- const runtime=await read('../src/index.js')
- const store=await read('../src/chat-store.js')
+ const runtime=await readRuntimeSource()
+ const store=await readChatStoreSource()
  assert.ok(runtime.includes("req.get('x-client-message-id')"))
  assert.ok(runtime.includes('chatStore.beginIdempotentMediaSend'))
  assert.ok(runtime.includes('chatStore.completeIdempotentSend(accountId, clientMessageId, messageId)'))
@@ -249,8 +250,8 @@ test('media uploads use stable idempotency keys and preserve uncertain-send feed
 })
 
 test('poll voting uses the pinned Baileys encrypted poll-vote helper and server routes', async () => {
- const runtime=await read('../src/index.js')
- const store=await read('../src/chat-store.js')
+ const runtime=await readRuntimeSource()
+ const store=await readChatStoreSource()
  const polls=await read('../src/chat-polls.js')
  assert.ok(runtime.includes("'/api/chats/:accountId/:jid/polls'"))
  assert.ok(runtime.includes("'/api/chats/:accountId/:jid/:messageId/poll-vote'"))
@@ -263,8 +264,8 @@ test('poll voting uses the pinned Baileys encrypted poll-vote helper and server 
 })
 
 test('Web Chat supports persistent chat preferences, per-conversation search, quoted replies and message actions', async () => {
- const runtime=await read('../src/index.js')
- const store=await read('../src/chat-store.js')
+ const runtime=await readRuntimeSource()
+ const store=await readChatStoreSource()
  const bridge=await read('../control-centre/production-bridge.js')
  const app=await read('../control-centre/app.js')
  assert.ok(!runtime.includes('downloadMedia: (msg, socket) => downloadMediaMessage'), 'Incoming message handlers must not download media on receipt.')
@@ -285,7 +286,7 @@ test('Web Chat supports persistent chat preferences, per-conversation search, qu
 
 
 test('rate limits use only the trusted loopback reverse proxy and command cooldown is command-only', async () => {
- const source=await read('../src/index.js')
+ const source=await readRuntimeSource()
  assert.ok(source.includes("app.set('trust proxy', 'loopback')"))
  const handler=source.slice(source.indexOf('async function handleMessages'),source.indexOf("publicCommandRegistry = await loadCommandRegistry"))
  assert.ok(handler.indexOf('parseCommand(text, prefix)')<handler.indexOf('allowCommand(sessionId +'))
@@ -293,16 +294,16 @@ test('rate limits use only the trusted loopback reverse proxy and command cooldo
 })
 
 test('legacy public pairing cannot override the configured Public bot number', async () => {
- const source=await read('../src/index.js')
+ const source=await readRuntimeSource()
  const start=source.indexOf("app.post('/api/pair-code'")
  const end=source.indexOf("app.get('/api/update/status'",start)
  const route=source.slice(start,end)
- assert.ok(route.includes('phoneNumber !== ownerConfig.publicBotNumber'))
- assert.ok(route.includes("requestPairingCode('public', ownerConfig.publicBotNumber)"))
+ assert.ok(route.includes('phoneNumber !== ctx.ownerConfig.publicBotNumber'))
+ assert.ok(route.includes("requestPairingCode('public', ctx.ownerConfig.publicBotNumber)"))
 })
 
 test('deployment locks are shared by source mutations, manual Apply, ZIP and Git installer', async () => {
- const runtime=await read('../src/index.js')
+ const runtime=await readRuntimeSource()
  const installer=await read('../install-azure.sh')
  assert.ok(runtime.includes("const DEPLOY_LOCK_DIR = join(DATA_DIR, 'deploy-lock')"))
  assert.ok(runtime.includes("acquireDeployLock('source-mutation')"))
@@ -319,7 +320,7 @@ test('deployment locks are shared by source mutations, manual Apply, ZIP and Git
 })
 
 test('bulk delete stages every item and commits one journal operation before cleanup', async () => {
- const source=await read('../src/index.js')
+ const source=await readRuntimeSource()
  const start=source.indexOf("app.post('/api/files/delete'")
  const end=source.indexOf("app.post('/api/files/apply'",start)
  const route=source.slice(start,end)
@@ -330,14 +331,14 @@ test('bulk delete stages every item and commits one journal operation before cle
 })
 
 test('manual dependency manifest changes are directed to the ZIP update installer', async () => {
- const source=await read('../src/index.js')
+ const source=await readRuntimeSource()
  assert.ok(source.includes("normalized === 'package.json' || normalized === 'package-lock.json'"))
  assert.ok(source.includes('must be deployed as a validated ZIP update'))
 })
 
 
 test('permanent installer bearer token is revoked after the owner creates a Studio password', async () => {
- const source=await read('../src/index.js')
+ const source=await readRuntimeSource()
  assert.ok(source.includes('const adminBearer = !auth?.passwordHash && tokenMatches(bearer)'))
  assert.ok(source.includes('const ok = (!auth?.passwordHash && tokenMatches(bearer)) || adminSessionMatches(bearer, auth)'))
  assert.ok(source.includes('sessionKey: randomBytes(32)'))
@@ -345,9 +346,9 @@ test('permanent installer bearer token is revoked after the owner creates a Stud
 
 
 test('WhatsApp transport exposes a versioned capability contract and no Status API', async () => {
- const runtime=await read('../src/index.js')
- const contract=await read('../src/whatsapp-contract.js')
- const discovery=await read('../src/whatsapp-discovery.js')
+ const runtime=await readRuntimeSource()
+ const contract=await read('../lib/whatsapp/whatsapp-contract.js')
+ const discovery=await read('../lib/whatsapp/whatsapp-discovery.js')
  assert.ok(runtime.includes("app.get('/api/whatsapp/:accountId/capabilities'"))
  assert.ok(runtime.includes('WHATSAPP_TRANSPORT_CONTRACT_VERSION'))
  assert.ok(runtime.includes('inspectWhatsAppCapabilities'))

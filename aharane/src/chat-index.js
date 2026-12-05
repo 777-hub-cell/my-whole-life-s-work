@@ -6,19 +6,29 @@ import { createInterface } from 'node:readline'
 // Disposable, disk-backed projection. JSONL remains the durable format. Each
 // process owns its projection. Atomic replacements from other processes are
 // detected by inode and ordinary appends by size/mtime.
-export function createChatIndex(path, deletedPath, validJid, warn) {
+export function createChatIndex(path, deletedPath, validJid, warn, statsPath = '') {
   const db = new DatabaseSync('')
   db.exec(`PRAGMA cache_size = -1024;
     CREATE TABLE messages(jid TEXT, id TEXT, timestamp INTEGER, fromMe INTEGER, origin TEXT,
       commandInvocation INTEGER, commandOutcome TEXT, system INTEGER, PRIMARY KEY(jid,id)) WITHOUT ROWID;
     CREATE INDEX messages_time ON messages(timestamp);
-    CREATE TABLE tombstones(jid TEXT, id TEXT, PRIMARY KEY(jid,id)) WITHOUT ROWID;`)
+    CREATE TABLE tombstones(jid TEXT, id TEXT, PRIMARY KEY(jid,id)) WITHOUT ROWID;
+    CREATE TABLE stats(jid TEXT, id TEXT, timestamp INTEGER, fromMe INTEGER, origin TEXT,
+      commandInvocation INTEGER, commandOutcome TEXT, system INTEGER, PRIMARY KEY(jid,id)) WITHOUT ROWID;
+    CREATE VIEW all_messages AS SELECT * FROM messages
+      UNION ALL SELECT s.* FROM stats s WHERE NOT EXISTS (SELECT 1 FROM messages m WHERE m.jid=s.jid AND m.id=s.id);`)
   const insert = db.prepare('INSERT OR REPLACE INTO messages VALUES (?,?,?,?,?,?,?,?)')
+  const insertStat = db.prepare('INSERT OR REPLACE INTO stats VALUES (?,?,?,?,?,?,?,?)')
   const has = db.prepare('SELECT 1 FROM messages WHERE jid=? AND id=?')
   const chat = db.prepare('SELECT 1 FROM messages WHERE jid=? LIMIT 1')
   const deleted = db.prepare('SELECT 1 FROM tombstones WHERE jid=? AND id=?')
   const tombstone = db.prepare('INSERT OR IGNORE INTO tombstones VALUES (?,?)')
-  let signature, deletedSignature, pending
+  let signature, deletedSignature, statsSignature, pending
+
+  function addStat(row) {
+    insertStat.run(row.jid, row.id, Number(row.timestamp) || 0, Number(row.fromMe === true),
+      row.origin || '', Number(row.commandInvocation === true), row.commandOutcome || '', Number(row.system === true))
+  }
 
   function add(row) {
     insert.run(row.jid, row.id, Number(row.timestamp) || 0, Number(row.fromMe === true),
@@ -51,7 +61,7 @@ export function createChatIndex(path, deletedPath, validJid, warn) {
   }
 
   async function refresh() {
-    const [next, deletedNext] = await Promise.all([version(path), version(deletedPath)])
+    const [next, deletedNext, statsNext] = await Promise.all([version(path), version(deletedPath), statsPath ? version(statsPath) : 'absent'])
     if (signature !== next) {
       signature = undefined
       await rebuild(path, 'messages', add, next)
@@ -61,6 +71,11 @@ export function createChatIndex(path, deletedPath, validJid, warn) {
       deletedSignature = undefined
       await rebuild(deletedPath, 'tombstones', row => tombstone.run(row.jid, row.id), deletedNext)
       deletedSignature = deletedNext
+    }
+    if (statsPath && statsSignature !== statsNext) {
+      statsSignature = undefined
+      await rebuild(statsPath, 'stats', addStat, statsNext)
+      statsSignature = statsNext
     }
   }
 
@@ -72,7 +87,7 @@ export function createChatIndex(path, deletedPath, validJid, warn) {
     const months = new Set()
     let since = null
     for (const row of db.prepare(`SELECT min(timestamp) AS first, max(timestamp) AS last
-      FROM messages WHERE timestamp > 0 AND timestamp <= ? AND system=0 GROUP BY timestamp / 86400000`).iterate(window.now)) {
+      FROM all_messages WHERE timestamp > 0 AND timestamp <= ? AND system=0 GROUP BY timestamp / 86400000`).iterate(window.now)) {
       since = since === null ? row.first : Math.min(since, row.first)
       months.add(window.dateAt(row.first).slice(0, 7))
       months.add(window.dateAt(row.last).slice(0, 7))
@@ -86,7 +101,7 @@ export function createChatIndex(path, deletedPath, validJid, warn) {
       sum(commandInvocation OR commandOutcome!='') AS commands,
       sum(commandOutcome='succeeded') AS succeeded, sum(commandOutcome='failed') AS failed,
       sum(fromMe AND origin NOT IN ('owner','bot')) AS unknownOutbound, sum(NOT fromMe) AS received
-      FROM messages WHERE timestamp >= ? AND timestamp < ? AND timestamp <= ? AND system=0 GROUP BY date`).all(window.start, window.end, window.now)
+      FROM all_messages WHERE timestamp >= ? AND timestamp < ? AND timestamp <= ? AND system=0 GROUP BY date`).all(window.start, window.end, window.now)
     return { days, since, months }
   }
 
@@ -95,6 +110,20 @@ export function createChatIndex(path, deletedPath, validJid, warn) {
     async ready() {
       if (!pending) pending = refresh().finally(() => { pending = null })
       await pending
+    },
+    // Replace the projection with rows the caller already holds after an atomic
+    // rewrite, instead of re-streaming and re-parsing the whole file.
+    async adopt(rows) {
+      if (pending) await pending.catch(() => {})
+      signature = undefined
+      const next = await version(path)
+      db.exec('BEGIN')
+      try {
+        db.exec('DELETE FROM messages')
+        for (const row of rows) if (validJid(row?.jid) && typeof row.id === 'string') add(row)
+        db.exec('COMMIT')
+      } catch (error) { db.exec('ROLLBACK'); throw error }
+      signature = next
     },
     has: (jid, id) => Boolean(has.get(jid, id)),
     hasChat: jid => Boolean(chat.get(jid)),

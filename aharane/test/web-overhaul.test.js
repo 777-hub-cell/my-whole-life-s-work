@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import vm from 'node:vm'
 import { createChatStore } from '../src/chat-store.js'
 import { aggregateMessageActivity } from '../src/message-analytics.js'
+import { readRuntimeSource } from '../dev/runtime-source.mjs'
 const jid='120363000000000001@g.us'
 const message=(id,name='Amara',extra={})=>({key:{id,remoteJid:jid,participant:'2348000000003@s.whatsapp.net',fromMe:false},pushName:name,messageTimestamp:1700000000,message:{conversation:'Review'},...extra})
 async function withStore(fn){const dir=await mkdtemp(join(tmpdir(),'aharane-web-'));try{await fn(createChatStore({dataDir:dir}),dir)}finally{await rm(dir,{recursive:true,force:true})}}
@@ -122,9 +123,9 @@ test('history backfill deduplicates overlapping pages and cannot downgrade live 
 
 test('incoming commands are not blocked by read receipts, conversation lookups or message workflows', async () => {
   const { readFile } = await import('node:fs/promises')
-  const src = await readFile(new URL('../src/index.js', import.meta.url), 'utf8')
+  const src = await readRuntimeSource()
   assert.ok(src.includes('void currentSocket.readMessages([message.key])'), 'Read receipts must not be awaited.')
-  assert.ok(src.includes('Boolean(studioSettings.public.welcomeMessage) &&'), 'Conversation lookup only runs when a welcome message exists.')
+  assert.ok(src.includes('Boolean(ctx.studioSettings.public.welcomeMessage) &&'), 'Conversation lookup only runs when a welcome message exists.')
   assert.ok(src.includes('runMessageWorkflowsInBackground(sessionId, workflowContext)'))
   assert.ok(!/for \(const workflow of visualCommandStore\.findMessageTriggers\(sessionId\)\) \{\s*try \{\s*const result = await executeVisualWorkflow/.test(src.split('async function handleMessages')[1]), 'Message Received workflows must not run inline in the handler.')
   assert.ok(src.includes('withHardTimeout('))

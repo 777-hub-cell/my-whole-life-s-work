@@ -1,0 +1,23 @@
+# Changelog
+
+## Automation platform release
+Built on and ported to the newer `Tilly_aharane_full_source_groq_search_tidy` base. Platform routes live in `src/routes/node-platform.js`; engine/visual-command routes in `src/routes/automation.js` and workflow wiring in `src/index.js` / `src/inbound-messages.js` were extended.
+### Added
+- Triggers: Reply (quoted message as distinct context), Reaction, Media, Called by workflow.
+- Capability nodes (quoted message, react-to, media download/send, saved content, call workflow/return), data/logic/processing nodes, typed ports (`message`, `mediaRef`, `savedRef`, `any`), per-node On error path.
+- Aharane provider/capability broker and Node SDK v1.0.0 (`execute(input, context)`), recipe (no-code) nodes, per-account saved-content store.
+- Node Studio UI (browse, create, recipe/JS editor with highlighting, manifest/ports/config/permissions, sample tests, publish, version history, rollback, enable/disable, packs, updates, provider health, SDK reference).
+- Server-managed node packs: integrity hashes, version archive, rollback, pinning, enable/disable, validation report, legacy-folder compatibility.
+- Trusted node updates: HTTPS index, ed25519 signature, sha256 per pack, update report, breaking-change confirmation, optional automatic compatible updates (6-hourly).
+- Compatibility checks per component (node, provider, Baileys, backend).
+- Docs (`docs/NODE-PLATFORM.md`, `docs/NODE-SDK.md`), examples (`examples/`), tests.
+
+### Changed
+- Engine contract accepts new permissions, entry point `execute`, optional manifest fields; config field IDs may not equal input port IDs.
+- Sandbox capability calls are non-suspending host promises (fixes a WebAssembly crash on a second awaited call).
+- Client: `any` socket compatibility, config fields for the new nodes and for custom-node config schemas, service-worker cache v25.
+- `npm run check` also syntax-checks the new files.
+- One legacy test (`production-studio`) now asserts the pack-store wiring by pattern instead of an exact call string.
+
+### Not changed
+Android app, Night (MSCC), deployment, GitHub. No new dependencies.

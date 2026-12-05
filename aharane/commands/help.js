@@ -9,6 +9,6 @@ export default {
     const rows = commands.map(command =>
       prefix + command.name + (command.description ? ' — ' + command.description : '')
     )
-    await reply(['Aharane commands:', ...rows].join('\n'))
+    await reply(['Tilly commands:', ...rows].join('\n'))
   },
 }

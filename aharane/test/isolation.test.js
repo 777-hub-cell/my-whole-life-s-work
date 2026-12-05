@@ -1,11 +1,12 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
+import { readRuntimeSource } from '../dev/runtime-source.mjs'
 
 const read = path => readFile(new URL(path, import.meta.url), 'utf8')
 
 test('the runtime uses Aharane-owned paths and has no MSCC state path', async () => {
-  const source = await read('../src/index.js')
+  const source = await readRuntimeSource()
   assert.match(source, /\/var\/lib\/aharane/)
   assert.doesNotMatch(source, /\/var\/lib\/mscc|\/opt\/mscc|\/etc\/mscc\.env/)
 })
@@ -33,7 +34,7 @@ test('Aharane has its own start command, dependencies and private environment', 
 
 
 test('ZIP deployment stays within the Aharane release and data roots', async () => {
-  const runtime = await read('../src/index.js')
+  const runtime = await readRuntimeSource()
   const updater = await read('../src/update-manager.js')
   const installer = await read('../install-azure.sh')
   assert.match(runtime, /\/opt\/aharane/)
@@ -49,7 +50,7 @@ test('ZIP deployment stays within the Aharane release and data roots', async () 
 
 
 test('manual source editor is separate, scoped and protected by backup/apply/rollback', async () => {
-  const runtime = await read('../src/index.js')
+  const runtime = await readRuntimeSource()
   const proxy = await read('../control-centre/api/aharane/[...path].js')
   const installer = await read('../install-azure.sh')
   for (const route of [
@@ -76,7 +77,7 @@ test('manual source editor is separate, scoped and protected by backup/apply/rol
 
 
 test('manual file changes are staged in a separate release until explicitly applied', async () => {
-  const runtime = await read('../src/index.js')
+  const runtime = await readRuntimeSource()
   assert.match(runtime, /async function sourceWorkspaceDirectory\(\)/)
   assert.match(runtime, /workspaceRelease/)
   assert.match(runtime, /manual-edit-workspace-/)

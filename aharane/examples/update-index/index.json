@@ -1,0 +1,13 @@
+{
+  "format": "aharane.node-index",
+  "packs": [
+    {
+      "id": "starter",
+      "version": 2,
+      "url": "starter-pack-v2.json",
+      "integrity": "sha256-e983a310cd1eb3e248c54201770822e73aed6f65edfe904ae42148fe0e4e0eac",
+      "changelog": "Quoted text length now ignores surrounding whitespace."
+    }
+  ],
+  "signature": "vXEOuEKzZv9P7ShKZJjw/f57Z23Oaq2sodsBVKp7ZVpne1eovtOl//ggQy3dUEo9FQbhYSFokZiSJ1xMD6egAA=="
+}

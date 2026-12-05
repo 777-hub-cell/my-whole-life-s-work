@@ -29,3 +29,13 @@ test('a late event or duplicate close from an old Studio socket cannot affect th
  assert.equal(syncs,2);assert.equal(events,0);assert.equal(retries,1)
  live.stop();sockets[1].onmessage({data:'{"type":"chat.changed"}'});assert.equal(events,0)
 })
+
+test('client connection rules accept the any wildcard for data but never for execution flow', () => {
+  const check = (a, b) => connectionProblem(a, b, [], () => true)
+  const out = type => ({ nodeId: 'a', socketId: 'o', direction: 'out', type })
+  const inn = type => ({ nodeId: 'b', socketId: 'i', direction: 'in', type })
+  assert.equal(check(out('any'), inn('string')), '')
+  assert.equal(check(out('message'), inn('any')), '')
+  assert.match(check(out('exec'), inn('any')), /different types/)
+  assert.match(check(out('string'), inn('number')), /different types/)
+})

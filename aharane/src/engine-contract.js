@@ -5,10 +5,24 @@
  */
 const ID = /^[a-z][a-z0-9_-]{0,47}$/
 const PORT = /^[a-z][a-zA-Z0-9_]{0,31}$/
-const TYPES = new Set(['string', 'number', 'boolean', 'json', 'text', 'image', 'media', 'list'])
-const PERMISSIONS = new Set(['network.fetch'])
+const TYPES = new Set(['string', 'number', 'boolean', 'json', 'text', 'image', 'media', 'list', 'message', 'mediaRef', 'savedRef', 'any'])
+// Permissions are explicit capability grants. network.fetch predates the capability broker; every other
+// permission maps to a group of broker capabilities (see whatsapp-capabilities.js).
+export const ENGINE_PERMISSIONS = Object.freeze([
+  'network.fetch', 'message.read', 'media.read', 'content.read', 'content.write',
+  'message.send', 'message.react', 'message.edit', 'group.read', 'group.manage', 'contact.read', 'workflow.call',
+])
+const PERMISSIONS = new Set(ENGINE_PERMISSIONS)
+const ENTRY_POINTS = new Set(['run', 'execute'])
+const KINDS = new Set(['code', 'recipe'])
+const CONFIG_TYPES = new Set(['string', 'text', 'number', 'boolean', 'select'])
+const CONFIG_KEY = /^[a-z][a-zA-Z0-9_]{0,31}$/
+const CATEGORY = /^[\p{L}\p{N}][\p{L}\p{N} &/_-]{0,47}$/u
+/** Matches the declaration both entry-point names accept; shared by the store, pack loader and runtime. */
+export const ENGINE_SOURCE_PATTERN = /^(?:\s|\/\/[^\n]*\n|\/\*[\s\S]*?\*\/)*export\s+(?:async\s+)?function\s+(?:run|execute)\s*\(/
 const MAX_PORTS = 16
 const MAX_MESSAGE_OUTPUT = 20
+const isPlain = value => value !== null && typeof value === 'object' && !Array.isArray(value)
 const own = (object, key) => Object.prototype.hasOwnProperty.call(object, key)
 
 export function validateEngineManifest(value) {
@@ -20,7 +34,7 @@ export function validateEngineManifest(value) {
   if (!ID.test(id)) throw new Error('Invalid Engine ID.')
   if (!name || name.length > 80) throw new Error('Engine name must be 1–80 characters.')
   if (!Number.isSafeInteger(version) || version < 1) throw new Error('Engine version must be a positive integer.')
-  if (entryPoint !== 'run') throw new Error('Engine entry point must be run; arbitrary module paths are forbidden.')
+  if (!ENTRY_POINTS.has(entryPoint)) throw new Error('Engine entry point must be run or execute; arbitrary module paths are forbidden.')
   const parsePorts = (ports, direction) => {
     if (!Array.isArray(ports) || ports.length > MAX_PORTS) throw new Error('Invalid Engine ' + direction + ' ports.')
     const seen = new Set()
@@ -49,7 +63,52 @@ export function validateEngineManifest(value) {
   const maxResults = value.maxResults ?? 10
   if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 100 || timeoutMs > 30000) throw new Error('Engine timeout must be 100–30000 ms.')
   if (!Number.isSafeInteger(maxResults) || maxResults < 1 || maxResults > MAX_MESSAGE_OUTPUT) throw new Error('Engine result limit must be 1–20.')
-  return Object.freeze({ id, name, version, entryPoint, inputs, outputs, permissions, allowedHosts, timeoutMs, maxResults })
+  // Optional descriptive metadata. Absent fields normalise to stable defaults so older manifests keep their meaning.
+  const description = String(value.description ?? '').slice(0, 220)
+  const category = String(value.category ?? 'Engine').trim() || 'Engine'
+  if (!CATEGORY.test(category)) throw new Error('Engine category must be 1–48 letters, numbers, spaces, & / _ or -.')
+  const kind = String(value.kind ?? 'code')
+  if (!KINDS.has(kind)) throw new Error('Engine kind must be code or recipe.')
+  const minProvider = value.minProvider ?? 1
+  if (!Number.isSafeInteger(minProvider) || minProvider < 1 || minProvider > 1000) throw new Error('Engine minProvider must be a positive integer.')
+  const configSchema = parseConfigSchema(value.configSchema)
+  for (const field of configSchema) {
+    if (inputs.some(port => port.id === field.id)) throw new Error('Config field "' + field.id + '" has the same ID as an input port. Use a different ID.')
+  }
+  let recipe = null
+  if (kind === 'recipe') {
+    if (!value.recipe || typeof value.recipe !== 'object' || Array.isArray(value.recipe)) throw new Error('A recipe Engine requires a recipe object.')
+    if (JSON.stringify(value.recipe).length > 32768) throw new Error('Engine recipe is too large.')
+    recipe = structuredClone(value.recipe)
+  }
+  const result = { id, name, version, entryPoint, inputs, outputs, permissions, allowedHosts, timeoutMs, maxResults, description, category, kind, minProvider, configSchema }
+  // Only present when set, so manifests saved before these fields existed hash identically.
+  if (recipe) result.recipe = recipe
+  return Object.freeze(result)
+}
+
+function parseConfigSchema(value) {
+  if (value == null) return []
+  if (!Array.isArray(value) || value.length > 12) throw new Error('Engine configSchema must be a list of at most 12 fields.')
+  const seen = new Set()
+  return value.map(field => {
+    if (!field || typeof field !== 'object' || Array.isArray(field)) throw new Error('Invalid Engine configuration field.')
+    const id = String(field.id ?? '')
+    const type = String(field.type ?? 'string')
+    if (!CONFIG_KEY.test(id) || seen.has(id) || !CONFIG_TYPES.has(type)) throw new Error('Duplicate or invalid Engine configuration field.')
+    seen.add(id)
+    const result = { id, label: String(field.label ?? id).slice(0, 80), type }
+    if (field.default !== undefined) {
+      const d = field.default
+      if (!['string', 'number', 'boolean'].includes(typeof d) || (typeof d === 'string' && d.length > 500)) throw new Error('Invalid Engine configuration default.')
+      result.default = d
+    }
+    if (type === 'select') {
+      if (!Array.isArray(field.options) || !field.options.length || field.options.length > 20) throw new Error('A select configuration field needs 1–20 options.')
+      result.options = field.options.map(option => String(option).slice(0, 60))
+    }
+    return result
+  })
 }
 
 export function validateEngineInputs(manifest, values) {
@@ -77,6 +136,13 @@ function validPublicHostname(host) {
 }
 
 function validValue(value, type) {
+  if (type === 'any') {
+    if (value === undefined) return false
+    try { return JSON.stringify(value).length <= 65536 } catch { return false }
+  }
+  if (type === 'message') return isPlain(value) && value.kind === 'message' && typeof value.ref === 'string' && value.ref.length <= 64
+  if (type === 'mediaRef') return isPlain(value) && value.kind === 'media' && typeof value.ref === 'string' && value.ref.length <= 64
+  if (type === 'savedRef') return isPlain(value) && value.kind === 'saved' && typeof value.id === 'string' && value.id.length <= 80
   if (type === 'number') return typeof value === 'number' && Number.isFinite(value)
   if (type === 'boolean') return typeof value === 'boolean'
   if (type === 'list') return Array.isArray(value) && value.length <= 100
@@ -123,6 +189,10 @@ export function compareEngineInterfaces(previous, next) {
   for (const old of before.outputs) {
     const replacement = after.outputs.find(port => port.id === old.id)
     if (!replacement || replacement.type !== old.type) breaking.push('Output removed or retyped: ' + old.id)
+  }
+  for (const field of before.configSchema) {
+    const replacement = after.configSchema.find(item => item.id === field.id)
+    if (!replacement || replacement.type !== field.type) breaking.push('Configuration field removed or retyped: ' + field.id)
   }
   if (after.version < before.version) breaking.push('Engine version decreased.')
   if (breaking.length && after.version <= before.version) breaking.push('Breaking changes require a new version.')

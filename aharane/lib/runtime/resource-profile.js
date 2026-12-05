@@ -2,9 +2,9 @@ import { availableParallelism, totalmem } from 'node:os'
 
 const MIB = 1024 * 1024
 const profiles = {
-  constrained: { concurrency: 1, backlog: 8, writes: 256, mediaMiB: 24 },
-  standard: { concurrency: 2, backlog: 24, writes: 1024, mediaMiB: 24 },
-  performance: { concurrency: 4, backlog: 64, writes: 2048, mediaMiB: 48 },
+  constrained: { concurrency: 1, backlog: 8, writes: 256, mediaMiB: 24, rowCacheMiB: 24 },
+  standard: { concurrency: 2, backlog: 24, writes: 1024, mediaMiB: 24, rowCacheMiB: 96 },
+  performance: { concurrency: 4, backlog: 64, writes: 2048, mediaMiB: 48, rowCacheMiB: 256 },
 }
 
 function integer(env, key, fallback, max) {
@@ -28,5 +28,6 @@ export function resourceProfile({ env = process.env, memory = Math.min(totalmem(
     mediaBacklog: integer(env, 'AHARANE_MEDIA_QUEUE', defaults.backlog, 512),
     writeBacklog: integer(env, 'AHARANE_WRITE_QUEUE', defaults.writes, 16384),
     maxMediaBytes: integer(env, 'AHARANE_MEDIA_MAX_MIB', defaults.mediaMiB, 128) * MIB,
+    rowCacheBytes: integer(env, 'AHARANE_ROW_CACHE_MIB', defaults.rowCacheMiB, 2048) * MIB,
   }
 }

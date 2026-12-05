@@ -4,6 +4,7 @@ import https from 'node:https'
 import { isIP } from 'node:net'
 import { Worker } from 'node:worker_threads'
 import { validateEngineInputs, validateEngineManifest, validateEngineOutputs } from './engine-contract.js'
+import { PROVIDER_VERSION, SDK_VERSION } from './whatsapp-capabilities.js'
 
 // QuickJS is loaded lazily so the policy, limiter and error-contract code in this module can be
 // imported (and unit tested) without the WebAssembly package; running an Engine still requires it.
@@ -193,11 +194,12 @@ async function approvedFetch(manifest, urlValue, options = {}, transport = {}) {
   })
 }
 
-function transformSource(source) {
+function transformSource(source, entry = 'run') {
   const code = String(source || '')
-  const body = code.replace(/^(\s*)export\s+(?=(?:async\s+)?function\s+run\s*\()/m, '$1')
-  if (!/^\s*(?:async\s+)?function\s+run\s*\(/m.test(body)) {
-    throw new EngineExecutionError('invalid_source', 'Engine code must declare export function run(inputs, context).')
+  const name = entry === 'execute' ? 'execute' : 'run'
+  const body = code.replace(new RegExp('^(\\s*)export\\s+(?=(?:async\\s+)?function\\s+' + name + '\\s*\\()', 'm'), '$1')
+  if (!new RegExp('^\\s*(?:async\\s+)?function\\s+' + name + '\\s*\\(', 'm').test(body)) {
+    throw new EngineExecutionError('invalid_source', 'Engine code must declare export function ' + name + '(inputs, context).')
   }
   if (/^\s*(?:import|export)\s/m.test(body)) {
     throw new EngineExecutionError('invalid_source', 'Engine code cannot import modules or export additional values.')
@@ -215,8 +217,58 @@ function jsonSafe(value) {
 
 export { approvedFetch as brokerFetch }
 
+
+// Guest-side SDK. It is plain JavaScript evaluated inside the sandbox: every method is a thin wrapper over
+// the single brokered host function, so the host (not this code) decides what is permitted.
+const SDK_SHIM = `
+(function () {
+  var base = globalThis.__aharaneContext;
+  var host = base.__call, meta = JSON.parse(base.__metaJson);
+  var logs = [];
+  function cap(id, args) { return host(id, JSON.stringify(args === undefined ? {} : args)).then(function (text) { return JSON.parse(text); }); }
+  function ref(value) { return value && typeof value === 'object' && value.ref ? value.ref : value; }
+  function fmt(value) { if (typeof value === 'string') return value; try { return JSON.stringify(value); } catch (e) { return String(value); } }
+  var sdk = {
+    sdkVersion: meta.sdkVersion, providerVersion: meta.providerVersion, account: meta.account,
+    event: meta.event, config: meta.config, permissions: meta.permissions, engine: meta.engine,
+    network: base.network,
+    has: function (permission) { return meta.permissions.indexOf(permission) >= 0; },
+    log: function () { if (logs.length < 50) logs.push(Array.prototype.map.call(arguments, fmt).join(' ').slice(0, 500)); },
+    call: cap,
+    getLogs: function () { return logs.slice(); },
+    message: {
+      current: function () { return cap('event.get').then(function (e) { return e.message; }); },
+      describe: function (message) { return cap('message.describe', { message: ref(message) }); },
+      quoted: function (message) { return cap('message.getQuoted', { message: ref(message) }); },
+      send: function (text, options) { return cap('message.send', { text: text, quote: !!(options && options.quote) }); },
+      reply: function (text) { return cap('message.send', { text: text, quote: true }); },
+      react: function (emoji, message) { return cap('message.react', { emoji: emoji, message: ref(message) }); },
+      edit: function (message, text) { return cap('message.edit', { message: ref(message), text: text }); },
+      remove: function (message) { return cap('message.delete', { message: ref(message) }); }
+    },
+    media: {
+      download: function (message, options) { return cap('media.download', { message: ref(message), includeBase64: !!(options && options.includeBase64) }); },
+      send: function (media, options) { options = options || {}; return cap('media.send', { media: media && media.ref ? { kind: 'media', ref: media.ref } : media, caption: options.caption, kind: options.kind, fileName: options.fileName, voiceNote: options.voiceNote, quote: !!options.quote }); }
+    },
+    content: {
+      save: function (item) { item = item || {}; return cap('content.save', { collection: item.collection, key: item.key, value: item.value, media: item.media ? { kind: 'media', ref: ref(item.media) } : undefined, message: item.message ? ref(item.message) : undefined, tags: item.tags }); },
+      get: function (query, options) { query = query || {}; return cap('content.get', { id: query.id, collection: query.collection, key: query.key, loadMedia: !!(options && options.loadMedia) }); },
+      list: function (query) { return cap('content.list', query || {}); },
+      remove: function (query) { return cap('content.delete', query || {}); }
+    },
+    group: {
+      info: function () { return cap('group.info'); },
+      update: function (changes) { return cap('group.update', changes || {}); }
+    },
+    contacts: { get: function (jid) { return cap('contact.get', { jid: jid }); } },
+    workflow: { call: function (workflowId, input) { return cap('workflow.call', { workflowId: workflowId, input: input }); } }
+  };
+  globalThis.__aharaneContext = sdk;
+})();
+`
+
 /** Source check without running anything (used for diagnostics); throws EngineExecutionError('invalid_source'). */
-export function assertEngineSource(code) { return transformSource(code) }
+export function assertEngineSource(code, entry = 'run') { return transformSource(code, entry) }
 
 function sourceHash(manifest, code) {
   return createHash('sha256').update(JSON.stringify({ manifest, code: String(code || '') })).digest('hex')
@@ -261,7 +313,7 @@ export async function executeCustomEngineInline(engine, inputValues, options = {
   } catch (error) {
     throw new EngineExecutionError('input_invalid', String(error?.message || error).slice(0, 300))
   }
-  source = transformSource(engine?.code)
+  source = transformSource(engine?.code, manifest.entryPoint)
   const sourceSha256 = sourceHash(manifest, engine?.code)
 
   const release = await (options.limiter || defaultLimiter).acquire(signal)
@@ -269,6 +321,7 @@ export async function executeCustomEngineInline(engine, inputValues, options = {
   const deadline = started + manifest.timeoutMs
   const denials = []
   let networkCalls = 0
+  let capabilityCalls = 0
   let totalResponseBytes = 0
   const guard = createGuard(deadline, signal)
   let context = null
@@ -323,8 +376,62 @@ export async function executeCustomEngineInline(engine, inputValues, options = {
     }
     try { context.setProp(api, 'network', network) }
     finally { network.dispose() }
+    // The SDK (capability bridge, config, log) is installed only for nodes that need it: those that request a
+    // capability permission or declare configuration. All other nodes keep the original minimal context.
+    const usesSdk = manifest.permissions.some(permission => permission !== 'network.fetch') || manifest.configSchema.length > 0
+    if (usesSdk) {
+      // Brokered capability bridge. The guest only ever receives JSON strings; raw WhatsApp objects, sockets and
+      // credentials never exist inside the sandbox. Every call is permission-checked again on the host.
+      const host = options.capabilityHost
+      // This is NOT an asyncified function: guest continuations after the first await run as plain QuickJS jobs,
+      // where a suspended (asyncified) call would corrupt the WebAssembly stack. The host returns a guest promise
+      // and settles it when the brokered capability finishes, then drains the guest job queue.
+      const callHandle = context.newFunction('call', (idHandle, argsHandle) => {
+        const capabilityId = context.getString(idHandle)
+        const argsJson = context.getString(argsHandle)
+        const deferred = context.newPromise()
+        const settle = (action) => {
+          if (!context.alive) return
+          try { action() } catch { /* context disposed meanwhile */ }
+          try { if (context.alive) context.runtime.executePendingJobs() } catch { /* guest job failed; surfaced through the main promise */ }
+        }
+        ;(async () => {
+          try {
+            if (!host || typeof host.call !== 'function') throw new EngineExecutionError('policy_denied', 'Capabilities are unavailable in this execution context.')
+            let args = {}
+            try { args = JSON.parse(argsJson) } catch { throw new EngineExecutionError('runtime_error', 'Invalid capability arguments.') }
+            if (Date.now() > deadline) throw new EngineExecutionError('timeout', 'Engine execution time limit reached.')
+            const result = await host.call({ permissions: manifest.permissions, engineId: manifest.id }, capabilityId, args)
+            capabilityCalls += 1
+            settle(() => { const value = context.newString(JSON.stringify(result === undefined ? null : result)); deferred.resolve(value); value.dispose() })
+          } catch (error) {
+            const code = error?.code || error?.outcome
+            if (code === 'policy_denied' || code === 'resource_exhausted') {
+              denials.push({ outcome: code, message: String(error.message).slice(0, 200), capability: capabilityId.slice(0, 40) })
+            }
+            settle(() => {
+              const failure = context.newError({ name: 'CapabilityError', message: String(error?.message || error).slice(0, 300) })
+              deferred.reject(failure); failure.dispose()
+            })
+          }
+        })()
+        return deferred.handle
+      })
+      try { context.setProp(api, '__call', callHandle) }
+      finally { callHandle.dispose() }
+      const sandboxMeta = {
+        sdkVersion: SDK_VERSION, providerVersion: PROVIDER_VERSION, account: String(options.sandboxContext?.account || ''),
+        event: options.sandboxContext?.event ?? null, config: options.sandboxContext?.config ?? {},
+        permissions: manifest.permissions, engine: { id: manifest.id, version: manifest.version },
+      }
+      const metaHandle = context.newString(JSON.stringify(sandboxMeta))
+      try { context.setProp(api, '__metaJson', metaHandle) }
+      finally { metaHandle.dispose() }
+    }
     try { context.setProp(context.global, '__aharaneContext', api) }
     finally { api.dispose() }
+    if (usesSdk) context.unwrapResult(await guard.race(context.evalCodeAsync(SDK_SHIM, 'aharane-sdk.js'))).dispose()
+
 
     const bootstrap = await guard.race(context.evalCodeAsync(
       'globalThis.__aharaneInputs = JSON.parse(__aharaneInputsJson); delete globalThis.__aharaneInputsJson;'
@@ -334,7 +441,7 @@ export async function executeCustomEngineInline(engine, inputValues, options = {
     // Asyncified host functions suspend the WebAssembly execution until the
     // restricted host capability has completed.
     const evaluated = await guard.race(context.evalCodeAsync(
-      source + '\n;run(__aharaneInputs, __aharaneContext)',
+      source + '\n;' + manifest.entryPoint + '(__aharaneInputs, __aharaneContext)',
       'aharane-engine.js'
     ))
     const promiseHandle = context.unwrapResult(evaluated)
@@ -351,7 +458,14 @@ export async function executeCustomEngineInline(engine, inputValues, options = {
       const finalHandle = context.unwrapResult(settled)
       try {
         const outputs = validateEngineOutputs(manifest, jsonSafe(context.dump(finalHandle)))
+        let logs = []
+        try {
+          const logHandle = context.unwrapResult(context.evalCode('typeof __aharaneContext.getLogs === "function" ? JSON.stringify(__aharaneContext.getLogs()) : "[]"'))
+          try { logs = JSON.parse(context.getString(logHandle)) } finally { logHandle.dispose() }
+        } catch { logs = [] }
         return {
+          logs,
+          capabilityCalls,
           outputs,
           durationMs: Date.now() - started,
           engineId: manifest.id,
@@ -449,6 +563,8 @@ export async function executeCustomEngine(engine, inputValues, options = {}) {
           workerData: {
             engine: { manifest: engine?.manifest || engine, code: engine?.code },
             inputValues,
+            sandboxContext: options.sandboxContext || null,
+            hasCapabilityHost: Boolean(options.capabilityHost),
           },
           resourceLimits: WORKER_RESOURCE_LIMITS,
           env: {},
@@ -462,7 +578,15 @@ export async function executeCustomEngine(engine, inputValues, options = {}) {
         ))
       }
 
-      worker.once('message', message => {
+      worker.on('message', message => {
+        if (message?.t === 'cap') {
+          // The worker asks the main thread (which owns the broker and the WhatsApp connection) to run a capability.
+          const reply = payload => { try { worker.postMessage({ t: 'cap-result', n: message.n, ...payload }) } catch { /* worker already gone */ } }
+          Promise.resolve()
+            .then(() => options.capabilityHost.call({ permissions: manifest.permissions, engineId: manifest.id }, String(message.id), message.args))
+            .then(value => reply({ ok: true, value }), error => reply({ ok: false, error: { code: String(error?.code || error?.outcome || 'runtime_error'), message: String(error?.message || error).slice(0, 300) } }))
+          return
+        }
         if (message?.ok) return finish(resolve, message.result)
         const error = message?.error || {}
         finish(reject, new EngineExecutionError(

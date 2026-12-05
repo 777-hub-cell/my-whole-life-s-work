@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { discoverEnvironmentRows } from '../src/environment-discovery.js'
+import { discoverEnvironmentRows } from '../lib/env/environment-discovery.js'
 
 test('environment keys are discovered from current executable source and sorted', async () => {
   const root = await mkdtemp(join(tmpdir(), 'aharane-env-discovery-'))

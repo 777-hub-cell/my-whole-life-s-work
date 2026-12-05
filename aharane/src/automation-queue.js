@@ -1,4 +1,3 @@
-import { availableParallelism } from 'node:os'
 import { performance } from 'node:perf_hooks'
 
 function positiveInteger(value, fallback, max) {
@@ -15,7 +14,7 @@ export function createAutomationQueue({
   capacity = process.env.AHARANE_AUTOMATION_QUEUE,
   onError = () => {},
 } = {}) {
-  const workers = positiveInteger(concurrency, Math.max(1, Math.min(4, availableParallelism())), 32)
+  const workers = positiveInteger(concurrency, 4, 32)
   const limit = positiveInteger(capacity, workers * 32, 4096)
   const accounts = new Map(['private', 'public'].map(id => [id, {
     lanes: new Map(), ready: new Set(), active: 0, queued: 0, saturated: 0,

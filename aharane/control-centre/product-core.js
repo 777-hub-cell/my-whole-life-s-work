@@ -62,7 +62,9 @@
   function connectionProblem(first, other, edges, isExecutionEdge) {
     if (first.direction === other.direction) return 'Connect an output to an input.';
     const [out, input] = first.direction === 'out' ? [first, other] : [other, first];
-    if (out.type !== input.type) return 'Those sockets carry different types.';
+    // 'any' accepts any data type (never execution flow), matching the server rule in builder-extensions.js.
+    const compatible = out.type === input.type || (out.type !== 'exec' && input.type !== 'exec' && (out.type === 'any' || input.type === 'any'));
+    if (!compatible) return 'Those sockets carry different types.';
     if (out.nodeId === input.nodeId) return 'A node cannot connect to itself.';
     if (edges.some(edge => edge.to === input.nodeId && edge.toSocket === input.socketId))
       return 'This input already has a connection. Remove it before choosing another source.';

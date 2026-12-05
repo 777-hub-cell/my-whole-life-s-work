@@ -230,12 +230,16 @@ const direct = (over = {}) => ({
   senderJid: '2348077777777@s.whatsapp.net', ...over,
 })
 
-test('public-command: direct non-self messages only; groups, broadcasts, self and wrong account deny', () => {
+test('public-command: direct chats and groups with a valid participant; broadcasts, self and wrong account deny', () => {
+  const group = '120363000000000001@g.us'
   const ev = over => evaluateAuthorization({ ...direct(over), privilege: 'public-command' })
   assert.equal(ev().allow, true)
   assert.equal(ev({ remoteJid: '123456789012345@lid', message: pubMsg('123456789012345@lid') }).allow, true)
-  assert.equal(ev({ remoteJid: '120363000000000001@g.us', message: pubMsg('120363000000000001@g.us') }).reason, 'not-direct-chat')
-  assert.equal(ev({ remoteJid: 'status@broadcast', message: pubMsg('status@broadcast') }).reason, 'not-direct-chat')
+  const inGroup = over => ev({ remoteJid: group, message: pubMsg(group, false, { participant: '2348012345678@s.whatsapp.net' }), participantJid: '2348012345678@s.whatsapp.net', ...over })
+  assert.equal(inGroup().allow, true)
+  assert.equal(inGroup({ participantJid: '' }).reason, 'chat-not-eligible')
+  assert.equal(inGroup({ message: pubMsg(group, true, { participant: '2348012345678@s.whatsapp.net' }) }).reason, 'from-own-session')
+  assert.equal(ev({ remoteJid: 'status@broadcast', message: pubMsg('status@broadcast') }).reason, 'chat-not-eligible')
   assert.equal(ev({ message: pubMsg('2348077777777@s.whatsapp.net', true) }).reason, 'from-own-session')
   assert.equal(ev({ message: undefined }).reason, 'missing-message')
   assert.equal(ev({ sessionId: 'private' }).reason, 'wrong-account')

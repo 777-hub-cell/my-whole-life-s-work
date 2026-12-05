@@ -1,249 +1,39 @@
-import { saveTransfer } from './media-transfer.js'
+import { saveTransfer } from '../lib/media/media-transfer.js'
 import { createChatIndex } from './chat-index.js'
-import { resourceProfile } from './resource-profile.js'
+import { resourceProfile } from '../lib/runtime/resource-profile.js'
 import { finishReport, reportWindow } from './message-analytics.js'
 import { appendFile, chmod, mkdir, open, readFile, rename, stat, unlink, writeFile } from 'node:fs/promises'
 import { createHash, randomUUID } from 'node:crypto'
-import { basename, extname, join } from 'node:path'
+import { join } from 'node:path'
+import { ACCOUNTS, MAX_TEXT, MEDIA_TYPES, accountId, safeJid, bareId, buildNameIndex, unwrap, quotedMessageId, quotedMessageIdFromSource, quotedMessageText, quotedMessageTextFromSource, messageContent, timestamp, safeName, mediaExtension, mediaUrl } from './chat-message.js'
+import { createSendJournal } from './chat-store/send-journal.js'
+import { createRetention } from './chat-store/retention.js'
 
-const ACCOUNTS = new Set(['private', 'public'])
-const MAX_TEXT = 12000
-const MEDIA_TYPES = new Set(['image', 'video', 'audio', 'sticker', 'document'])
-const VIEW_ONCE_TYPES = new Set(['image', 'video'])
-const EXTENSIONS = new Map([
-  ['image/jpeg', '.jpg'], ['image/png', '.png'], ['image/webp', '.webp'], ['image/gif', '.gif'],
-  ['video/mp4', '.mp4'], ['video/3gpp', '.3gp'],
-  ['audio/ogg', '.ogg'], ['audio/mpeg', '.mp3'], ['audio/mp4', '.m4a'], ['audio/aac', '.aac'],
-  ['application/pdf', '.pdf'], ['text/plain', '.txt'],
-])
 
-function accountId(value) {
-  const id = String(value || '').trim().toLowerCase()
-  if (!ACCOUNTS.has(id)) throw Object.assign(new Error('Unknown WhatsApp account.'), { status: 404 })
-  return id
-}
-function safeJid(value) {
-  const jid = String(value || '').trim()
-  if (/^\d{7,15}@s\.whatsapp\.net$/.test(jid)) return jid
-  if (/^\d{5,25}(?:-\d{5,25})?@g\.us$/.test(jid)) return jid
-  if (/^\d{5,25}@lid$/.test(jid)) return jid
-  return ''
-}
-function bareId(value) {
-  const text = String(value || '').trim()
-  const at = text.lastIndexOf('@')
-  if (at < 1) return ''
-  return text.slice(0, at).replace(/:\d+$/, '') + text.slice(at)
-}
-// Builds a jid/lid -> display-name directory from stored rows. LID and
-// phone-number identities of the same person are linked through the
-// alternate ids Baileys supplies, so a name learned under one resolves
-// under the other.
-function buildNameIndex(rows, contacts = new Map()) {
-  const names = new Map(), alias = new Map(), saved = new Map()
-  const link = (a, b) => { a = bareId(a); b = bareId(b); if (a && b && a !== b) { alias.set(a, b); alias.set(b, a) } }
-  for (const row of rows) {
-    link(row.jid, row.remoteJidAlt); link(row.participant, row.participantAlt)
-    if (row.fromMe || row.system) continue
-    const name = String(row.pushName || '').trim()
-    const id = bareId(row.jid.endsWith('@g.us') ? row.participant : row.jid)
-    if (!id || !name) continue
-    const old = names.get(id)
-    if (!old || row.timestamp >= old.ts) names.set(id, { name, ts: row.timestamp })
-  }
-  for (const [id, entry] of contacts) {
-    link(id, entry.alt)
-    if (entry.name) saved.set(id, entry.name)
-  }
-  const lookup = value => {
-    const id = bareId(value), other = alias.get(id)
-    // Address-book / verified names win over push names.
-    return saved.get(id) || saved.get(other) || names.get(id)?.name || names.get(other)?.name || ''
-  }
-  // Last resort: show a phone number (from the paired identity) rather than a raw LID.
-  const label = value => {
-    const id = bareId(value)
-    const phone = id.endsWith('@s.whatsapp.net') ? id : (alias.get(id) || '')
-    const pick = phone.endsWith('@s.whatsapp.net') ? phone : id
-    return lookup(value) || pick.replace(/@.*$/, '')
-  }
-  return { lookup, label }
-}
-function unwrap(content) {
-  let current = content || {}
-  let viewOnce = false
-  for (let i = 0; i < 5; i += 1) {
-    const onceWrapper = current.viewOnceMessage
-      || current.viewOnceMessageV2
-      || current.viewOnceMessageV2Extension
-    if (onceWrapper) viewOnce = true
-    const next = current.ephemeralMessage?.message
-      || onceWrapper?.message
-      || current.documentWithCaptionMessage?.message
-      || current.editedMessage?.message
-      || current.associatedChildMessage?.message
-    if (!next) break
-    current = next
-  }
-  return { body: current, viewOnce }
-}
-function quotedMessageId(message) {
-  const { body } = unwrap(message?.message)
-  for (const value of Object.values(body || {})) {
-    const context = value?.contextInfo
-    const id = String(context?.stanzaId || context?.quotedMessage?.key?.id || '').trim()
-    if (id) return id.slice(0, 256)
-  }
-  return ''
-}
-function quotedMessageIdFromSource(serialized) {
-  if (!serialized) return ''
-  try { return quotedMessageId(JSON.parse(serialized)) } catch { return '' }
-}
-function quotedMessageText(message) {
-  const { body } = unwrap(message?.message)
-  for (const value of Object.values(body || {})) {
-    const quoted = value?.contextInfo?.quotedMessage
-    if (!quoted) continue
-    const content = messageContent({ message: quoted })
-    if (content.text) return content.text.slice(0, MAX_TEXT)
-  }
-  return ''
-}
-function quotedMessageTextFromSource(serialized) {
-  if (!serialized) return ''
-  try { return quotedMessageText(JSON.parse(serialized)) } catch { return '' }
-}
-function messageContent(message) {
-  const { body, viewOnce } = unwrap(message?.message)
-  const pairs = [
-    ['conversation', 'conversation'], ['extendedTextMessage', 'extendedTextMessage'],
-    ['imageMessage', 'image'], ['videoMessage', 'video'], ['audioMessage', 'audio'],
-    ['stickerMessage', 'sticker'], ['documentMessage', 'document'],
-    ['contactMessage', 'contact'], ['contactsArrayMessage', 'contact'],
-    ['locationMessage', 'location'], ['liveLocationMessage', 'location'],
-    ['pollCreationMessage', 'poll'], ['pollCreationMessageV2', 'poll'],
-    ['pollCreationMessageV3', 'poll'], ['pollCreationMessageV5', 'poll'],
-    ['pollCreationMessageV6', 'poll'],
-    ['reactionMessage', 'reaction'], ['buttonsResponseMessage', 'response'],
-    ['listResponseMessage', 'response'], ['templateButtonReplyMessage', 'response'],
-    ['interactiveMessage', 'interactive'], ['interactiveResponseMessage', 'interactive'],
-    ['buttonsMessage', 'buttons'], ['listMessage', 'list'],
-    ['templateMessage', 'template'], ['groupInviteMessage', 'invite'],
-  ]
-  for (const [key, type] of pairs) {
-    if (!body[key]) continue
-    const value = body[key]
-    let text = ''
-    if (typeof value === 'string') {
-      text = value
-    } else if (type === 'contact') {
-      const contacts = Array.isArray(value.contacts) ? value.contacts : [value]
-      text = contacts.map(contact => [
-        String(contact.displayName || contact.name || '').trim(),
-        String(contact.vcard || '').trim(),
-      ].filter(Boolean).join('\n')).filter(Boolean).join('\n\n')
-    } else if (type === 'location') {
-      const hasLatitude = value.degreesLatitude !== null &&
-        value.degreesLatitude !== undefined && String(value.degreesLatitude).trim() !== ''
-      const hasLongitude = value.degreesLongitude !== null &&
-        value.degreesLongitude !== undefined && String(value.degreesLongitude).trim() !== ''
-      const latitude = hasLatitude ? Number(value.degreesLatitude) : NaN
-      const longitude = hasLongitude ? Number(value.degreesLongitude) : NaN
-      const hasCoordinates = hasLatitude && hasLongitude &&
-        Number.isFinite(latitude) && Number.isFinite(longitude) &&
-        Math.abs(latitude) <= 90 && Math.abs(longitude) <= 180
-      text = [
-        String(value.name || '').trim(),
-        String(value.address || '').trim(),
-        hasCoordinates ? 'Coordinates: ' + latitude + ', ' + longitude : '',
-        String(value.comment || value.caption || '').trim(),
-      ].filter(Boolean).join('\n')
-    } else if (type === 'poll') {
-      const options = Array.isArray(value.options) ? value.options : []
-      text = [
-        String(value.name || value.question || value.title || value.text || '').trim(),
-        ...options.map(option => String(option?.optionName || option?.name || '').trim()).filter(Boolean).map(option => '• ' + option),
-      ].filter(Boolean).join('\n')
-      const pollOptions = options.map(option => String(option?.optionName || option?.name || '').trim()).filter(Boolean)
-      return {
-        type,
-        text: text.slice(0, MAX_TEXT),
-        mimeType: '',
-        fileName: '',
-        size: 0,
-        duration: 0,
-        ptt: false,
-        media: false,
-        viewOnce: false,
-        pollOptions: [...new Set(pollOptions)].slice(0, 20),
-        pollSelectableCount: Math.max(1, Math.min(pollOptions.length || 1, Number(value.selectableOptionsCount || value.selectableCount || 1) || 1)),
-      }
-    } else if (type === 'interactive') {
-      text = String(value.body?.text || value.header?.title || value.footer?.text || '').trim()
-    } else if (type === 'buttons') {
-      text = String(value.contentText || value.text || value.footerText || '').trim()
-    } else if (type === 'list') {
-      text = String(value.description || value.title || value.buttonText || '').trim()
-    } else if (type === 'template') {
-      const hydrated = value.hydratedTemplate || value.hydratedFourRowTemplate || {}
-      text = String(hydrated.hydratedContentText || hydrated.hydratedTitleText || value.contentText || '').trim()
-    } else if (type === 'invite') {
-      text = String(value.caption || value.groupName || 'Group invite').trim()
-    } else {
-      text = String(value.text || value.caption || value.name || value.selectedDisplayText || value.comment || '')
-    }
-    const mimeType = String(value.mimetype || (type === 'sticker' ? 'image/webp' : '')).trim().toLowerCase()
-    const fileName = String(value.fileName || '')
-    const size = Number(value.fileLength?.toString?.() || value.fileLength || 0) || 0
-    return {
-      type,
-      text: text.slice(0, MAX_TEXT),
-      mimeType,
-      fileName,
-      size,
-      duration: Math.max(0, Number(value.seconds || value.duration || 0) || 0),
-      ptt: type === 'audio' && value.ptt === true,
-      media: MEDIA_TYPES.has(type),
-      viewOnce: viewOnce && VIEW_ONCE_TYPES.has(type),
-    }
-  }
-  return { type: 'unsupported', text: '', mimeType: '', fileName: '', size: 0, duration: 0, ptt: false, media: false, viewOnce: false }
-}
-function timestamp(value) {
-  const n = Number(value?.toString?.() || value || 0)
-  if (!Number.isFinite(n) || n <= 0) return Date.now()
-  return n < 10_000_000_000 ? n * 1000 : n
-}
-function safeName(value) {
-  const base = basename(String(value || 'attachment')).replace(/[\u0000-\u001f<>:"\\/\\\\|?*]/g, '_').slice(0, 100)
-  return base || 'attachment'
-}
-function mediaExtension(mimeType, fileName) {
-  const known = EXTENSIONS.get(String(mimeType || '').split(';')[0].trim().toLowerCase())
-  if (known) return known
-  const extension = extname(safeName(fileName)).toLowerCase()
-  return /^\.[a-z0-9]{1,8}$/.test(extension) ? extension : '.bin'
-}
-function mediaUrl(account, id, jid) {
-  return '/aharane/api/chats/' + account + '/media/' + encodeURIComponent(id) + '?jid=' + encodeURIComponent(jid)
-}
-
-export function createChatStore({ dataDir, logger = console, onChange = () => {}, limits = resourceProfile() } = {}) {
+export function createChatStore({ dataDir, logger = console, onChange = () => {}, limits = resourceProfile(), retention = {} } = {}) {
   if (!dataDir) throw new TypeError('Chat store requires a persistent data directory.')
   const root = join(dataDir, 'chats')
   const mediaRoot = join(dataDir, 'chat-media')
   const files = Object.fromEntries(['private', 'public'].map(id => [id, join(root, id + '.jsonl')]))
   const readMarkers = Object.fromEntries(['private', 'public'].map(id => [id, join(root, id + '.read.json')]))
   const deletedFiles = Object.fromEntries(['private', 'public'].map(id => [id, join(root, id + '.deleted.jsonl')]))
+  const statsFiles = Object.fromEntries(['private', 'public'].map(id => [id, join(root, id + '.stats.jsonl')]))
+  const keepFile = join(root, 'keep-forever.json')
+  const backupRoot = join(dataDir, 'backups')
   const sendKeyFiles = Object.fromEntries(['private', 'public'].map(id => [id, join(root, id + '.send-keys.json')]))
   const queues = new Map()
+  // Parsed-row cache. Every API read used to re-read and JSON.parse the whole
+  // archive. The cache is keyed by inode: appends are read incrementally from
+  // the previous byte offset, an atomic rewrite swaps the inode and is adopted
+  // directly by rewriteRows, and anything unexpected falls back to a full read.
+  const rowCache = new Map()
+  const rowCacheBytes = Number(limits.rowCacheBytes) || 0
   const writeDepth = { private: 0, public: 0 }
   const lanes = Object.fromEntries([...ACCOUNTS].map(account => [account, { active: 0, waiting: [], completed: 0, failed: 0, saturated: 0 }]))
   let writeSaturation = 0
   const MAX_MEDIA_BYTES = limits.maxMediaBytes
   const indexes = Object.fromEntries([...ACCOUNTS].map(account => [account, createChatIndex(files[account], deletedFiles[account], safeJid,
-    () => logger.warn?.({ event: 'chat-store.invalid-row', accountId: account }))]))
+    () => logger.warn?.({ event: 'chat-store.invalid-row', accountId: account }), statsFiles[account])]))
   function resources() {
     return { ...limits, writeSaturation, accounts: Object.fromEntries([...ACCOUNTS].map(account => {
       const { waiting, ...stats } = lanes[account]
@@ -379,7 +169,11 @@ export function createChatStore({ dataDir, logger = console, onChange = () => {}
     }
     writeDepth[account]++
     const previous = queues.get(account) || Promise.resolve()
-    const next = previous.catch(() => {}).then(task)
+    const next = previous.catch(() => {}).then(async () => {
+      // Mutating tasks edit cached row objects in place before rewriting. If one
+      // fails part-way the cache may no longer match the disk, so drop it.
+      try { return await task() } catch (error) { rowCache.delete(account); throw error }
+    })
     // Keep the internal queue tail fulfilled even when an operation rejects.
     // The caller still receives the original rejected promise, but a handled
     // failure must not leave an unobserved rejected queue-tail promise.
@@ -391,146 +185,88 @@ export function createChatStore({ dataDir, logger = console, onChange = () => {}
     return next
   }
 
-  async function readRows(id) {
-    const account = accountId(id)
-    await ensureReady(account)
-    const text = await readFile(files[account], 'utf8').catch(error => {
-      if (error?.code === 'ENOENT') return ''
-      throw error
-    })
+  function parseRowLines(buffer) {
     const rows = []
-    for (const line of text.split('\n')) {
+    if (!buffer.length) return rows
+    for (const line of buffer.toString('utf8').split('\n')) {
       if (!line) continue
       try {
         const row = JSON.parse(line)
         if (row && safeJid(row.jid) && typeof row.id === 'string') rows.push(row)
       } catch {
-        logger.warn?.({ event: 'chat-store.invalid-row', accountId: account })
+        logger.warn?.({ event: 'chat-store.invalid-row', accountId: account_for_warning })
       }
     }
     return rows
   }
+  let account_for_warning = ''
 
-  async function readSendKeys(account) {
-    return readFile(sendKeyFiles[account], 'utf8')
-      .then(JSON.parse)
-      .catch(error => {
-        if (error?.code === 'ENOENT') return {}
-        throw error
-      })
-  }
-
-  async function writeSendKeys(account, value) {
-    const temporary = sendKeyFiles[account] + '.' + randomUUID() + '.tmp'
+  async function readRows(id) {
+    const account = accountId(id)
+    await ensureReady(account)
+    let handle
+    try { handle = await open(files[account], 'r') } catch (error) {
+      if (error?.code === 'ENOENT') { rowCache.delete(account); return [] }
+      throw error
+    }
     try {
-      await writeFile(temporary, JSON.stringify(value), { encoding: 'utf8', mode: 0o600, flag: 'wx' })
-      await rename(temporary, sendKeyFiles[account])
-      await chmod(sendKeyFiles[account], 0o600)
+      account_for_warning = account
+      const info = await handle.stat({ bigint: true })
+      const size = Number(info.size), inode = String(info.ino)
+      const cached = rowCache.get(account)
+      if (cached && cached.inode === inode && cached.size === size) return cached.rows
+      const incremental = Boolean(cached && cached.inode === inode && cached.size < size)
+      if (!incremental && size > rowCacheBytes) {
+        // Too large to keep parsed in memory on this host: previous behaviour.
+        rowCache.delete(account)
+        const whole = Buffer.allocUnsafe(size)
+        const { bytesRead } = size ? await handle.read(whole, 0, size, 0) : { bytesRead: 0 }
+        return parseRowLines(whole.subarray(0, bytesRead))
+      }
+      const from = incremental ? cached.size : 0
+      const buffer = Buffer.allocUnsafe(size - from)
+      const { bytesRead } = buffer.length ? await handle.read(buffer, 0, buffer.length, from) : { bytesRead: 0 }
+      const data = buffer.subarray(0, bytesRead)
+      // Only whole lines are cached; an unterminated tail (a write in flight, or
+      // a legacy file without a final newline) is parsed for this call only.
+      const cut = data.lastIndexOf(0x0a) + 1
+      const parsed = parseRowLines(data.subarray(0, cut))
+      const rows = incremental ? cached.rows.concat(parsed) : parsed
+      if (from + cut > rowCacheBytes) { rowCache.delete(account) }
+      else rowCache.set(account, { inode, size: from + cut, rows })
+      const tail = parseRowLines(data.subarray(cut))
+      return tail.length ? rows.concat(tail) : rows
     } finally {
-      await unlink(temporary).catch(() => {})
+      await handle.close().catch(() => {})
     }
   }
 
-  async function beginIdempotentSend(id, { clientMessageId, jid: jidValue, text, quotedMessageId = '' } = {}) {
-    const account = accountId(id)
-    const jid = safeJid(jidValue)
-    const key = String(clientMessageId || '')
-    if (!jid || !/^[A-Za-z0-9_-]{8,128}$/.test(key)) {
-      throw Object.assign(new Error('A valid client message id and conversation are required.'), { status: 400 })
-    }
-    const content = String(text || '')
-    const quote = String(quotedMessageId || '')
-    const payloadHash = createHash('sha256').update(JSON.stringify({ jid, text: content, quotedMessageId: quote })).digest('hex')
-    await ensureReady(account)
-    return enqueue(account, async () => {
-      const entries = await readSendKeys(account)
-      const existing = entries[key]
-      if (existing) {
-        if (existing.payloadHash !== payloadHash || existing.jid !== jid) {
-          throw Object.assign(new Error('This client message id was already used for different message content.'), { status: 409 })
-        }
-        if (existing.state === 'sent') return { state: 'sent', messageId: existing.messageId || '' }
-        return { state: 'uncertain', messageId: existing.messageId || '' }
-      }
-      entries[key] = {
-        clientMessageId: key,
-        jid,
-        payloadHash,
-        state: 'sending',
-        messageId: '',
-        createdAt: Date.now(),
-        updatedAt: Date.now(),
-      }
-      await writeSendKeys(account, entries)
-      return { state: 'sending', messageId: '' }
-    })
+  async function adoptRewrite(account, rows) {
+    const info = await stat(files[account], { bigint: true }).catch(() => null)
+    if (info && Number(info.size) <= rowCacheBytes) rowCache.set(account, { inode: String(info.ino), size: Number(info.size), rows })
+    else rowCache.delete(account)
+    // Hand the projection the rows already in memory so the next write does not
+    // wait for a full re-index of the new inode.
+    await indexes[account].adopt?.(rows).catch(() => {})
+  }
+  // Shared state handed to the modules below; getters keep reads live.
+  const ctx = {
+    get backupRoot() { return backupRoot },
+    get deletedFiles() { return deletedFiles },
+    get enqueue() { return enqueue },
+    get ensureReady() { return ensureReady },
+    get files() { return files },
+    get init() { return init },
+    get keepFile() { return keepFile },
+    get mediaRoot() { return mediaRoot },
+    get readRows() { return readRows },
+    get rewriteRows() { return rewriteRows },
+    get root() { return root },
+    get sendKeyFiles() { return sendKeyFiles },
+    get statsFiles() { return statsFiles },
   }
 
-  async function beginIdempotentMediaSend(id, {
-    clientMessageId, jid: jidValue, mimeType, fileName, caption = '',
-    sha256, sizeBytes, isVoiceNote = false, durationSeconds = 0,
-  } = {}) {
-    const account = accountId(id)
-    const jid = safeJid(jidValue)
-    const key = String(clientMessageId || '')
-    if (!jid || !/^[A-Za-z0-9_-]{8,128}$/.test(key)) {
-      throw Object.assign(new Error('A valid client message id and conversation are required.'), { status: 400 })
-    }
-    const digest = String(sha256 || '')
-    if (!/^[a-f0-9]{64}$/.test(digest) || !Number.isSafeInteger(Number(sizeBytes)) || Number(sizeBytes) <= 0) {
-      throw Object.assign(new Error('A valid attachment digest and size are required.'), { status: 400 })
-    }
-    const payloadHash = createHash('sha256').update(JSON.stringify({
-      jid, mimeType: String(mimeType || ''), fileName: String(fileName || ''),
-      caption: String(caption || ''), sha256: digest, sizeBytes: Number(sizeBytes),
-      isVoiceNote: isVoiceNote === true, durationSeconds: Math.max(0, Number(durationSeconds) || 0),
-    })).digest('hex')
-    await ensureReady(account)
-    return enqueue(account, async () => {
-      const entries = await readSendKeys(account)
-      const existing = entries[key]
-      if (existing) {
-        if (existing.payloadHash !== payloadHash || existing.jid !== jid) {
-          throw Object.assign(new Error('This client media id was already used for different attachment content.'), { status: 409 })
-        }
-        if (existing.state === 'sent') return { state: 'sent', messageId: existing.messageId || '' }
-        return { state: 'uncertain', messageId: existing.messageId || '' }
-      }
-      entries[key] = {
-        clientMessageId: key, jid, payloadHash, state: 'sending', messageId: '',
-        createdAt: Date.now(), updatedAt: Date.now(), kind: 'media',
-      }
-      await writeSendKeys(account, entries)
-      return { state: 'sending', messageId: '' }
-    })
-  }
-
-  async function completeIdempotentSend(id, clientMessageId, messageId) {
-    const account = accountId(id), key = String(clientMessageId || '')
-    if (!/^[A-Za-z0-9_-]{8,128}$/.test(key)) throw Object.assign(new Error('Invalid client message id.'), { status: 400 })
-    if (!String(messageId || '').trim()) throw Object.assign(new Error('WhatsApp did not return a message identifier. Delivery is uncertain.'), { status: 502 })
-    return enqueue(account, async () => {
-      const entries = await readSendKeys(account)
-      const existing = entries[key]
-      if (!existing) throw Object.assign(new Error('The send intent was not found.'), { status: 404 })
-      if (existing.state === 'sent' && existing.messageId && existing.messageId !== String(messageId || '')) {
-        throw Object.assign(new Error('The client message id resolved to a different WhatsApp message.'), { status: 409 })
-      }
-      existing.state = 'sent'
-      existing.messageId = String(messageId || '').slice(0, 256)
-      existing.updatedAt = Date.now()
-      await writeSendKeys(account, entries)
-      return { state: 'sent', messageId: existing.messageId }
-    })
-  }
-
-  async function getIdempotentSend(id, clientMessageId) {
-    const account = accountId(id), key = String(clientMessageId || '')
-    if (!/^[A-Za-z0-9_-]{8,128}$/.test(key)) return null
-    const entries = await readSendKeys(account)
-    const row = entries[key]
-    return row ? { state: row.state, messageId: row.messageId || '' } : null
-  }
+  const { beginIdempotentMediaSend, beginIdempotentSend, completeIdempotentSend, getIdempotentSend } = createSendJournal(ctx)
 
   async function recordDeleted(id, jid, messageId) {
     const account = accountId(id)
@@ -660,7 +396,7 @@ export function createChatStore({ dataDir, logger = console, onChange = () => {}
       await appendFile(files[account], line, { encoding: 'utf8', mode: 0o600 })
       await indexStore.appended(record, Buffer.byteLength(line))
       onInsert?.({ firstConversationMessage })
-      changed({ accountId: account, jid: record.jid, messageId: record.id, receivedAt: record.receivedAt, processingStartedAt: record.processingStartedAt, persistStartedAt, persistedAt: Date.now(), persistDurationMs: Date.now()-persistStartedAt })
+      if (!history) changed({ accountId: account, jid: record.jid, messageId: record.id, receivedAt: record.receivedAt, processingStartedAt: record.processingStartedAt, persistStartedAt, persistedAt: Date.now(), persistDurationMs: Date.now()-persistStartedAt })
       return record
     })
   }
@@ -731,9 +467,15 @@ export function createChatStore({ dataDir, logger = console, onChange = () => {}
   async function recordHistoryMessages({sessionId,messages,receivedAt=Date.now()}={}) {
     const account=accountId(sessionId)
     let added = 0
+    const historyFloor = Number(retention.historyMs) > 0 ? Date.now() - Number(retention.historyMs) : 0
     for (const message of Array.isArray(messages) ? messages : []) {
+      // Do not import history that the retention job would remove again.
+      if (historyFloor && message?.messageTimestamp && timestamp(message.messageTimestamp) < historyFloor) continue
       await recordMessage({ sessionId: account, message, receivedAt, history: true, onInsert() { added++ } })
     }
+    // One notification per import, not one per message: thousands of events would
+    // flood the studio socket and trigger a refetch storm in every open browser.
+    if (added) changed({ accountId: account, invalidated: true })
     return {added}
   }
 
@@ -1092,24 +834,61 @@ export function createChatStore({ dataDir, logger = console, onChange = () => {}
     })
   }
 
+  // Delivery/read receipts arrive in bursts (every bot reply produces several).
+  // Each one used to rewrite the whole archive on its own. They are now applied
+  // together: one read, one rewrite per burst, same ordering rules as before.
+  const statusBatches = new Map()
+  const STATUS_BATCH_MS = Math.max(0, Number(limits.statusBatchMs ?? 150))
+  const receiptOrder = { pending: 0, sent: 1, delivered: 2, read: 3 }
+  function applyStatus(row, value) {
+    if (!row || row.viewOnceViewed === true || row.status === value) return { row: row || null, changed: false }
+    // Receipt events can arrive out of order after reconnects. A stale
+    // delivered event must never turn actual blue read ticks grey.
+    if (row.status in receiptOrder && value in receiptOrder &&
+        receiptOrder[value] <= receiptOrder[row.status]) return { row, changed: false }
+    // A late failure cannot undo a confirmed delivery or read receipt.
+    if (value === 'failed' && ['delivered', 'read'].includes(row.status)) return { row, changed: false }
+    row.status = value
+    return { row: { id: row.id, jid: row.jid, status: row.status }, changed: true }
+  }
+  function flushStatuses(account) {
+    const batch = statusBatches.get(account)
+    statusBatches.delete(account)
+    if (!batch?.items.length) return
+    enqueue(account, async () => {
+      const rows = await readRows(account)
+      const wanted = new Set(batch.items.map(item => item.jid + '\n' + item.key))
+      const found = new Map()
+      for (const row of rows) {
+        const k = row.jid + '\n' + row.id
+        if (wanted.has(k) && !found.has(k)) found.set(k, row)
+      }
+      let dirty = false
+      const results = batch.items.map(item => {
+        const outcome = applyStatus(found.get(item.jid + '\n' + item.key), item.value)
+        dirty ||= outcome.changed
+        return outcome.row
+      })
+      if (dirty) await rewriteRows(account, rows)
+      return results
+    }).then(
+      results => batch.items.forEach((item, index) => item.resolve(results[index])),
+      error => batch.items.forEach(item => item.reject(error)),
+    )
+  }
   async function updateMessageStatus(id, jidValue, messageId, status) {
     const account = accountId(id), jid = safeJid(jidValue), key = String(messageId || '')
     if (!jid || !/^[A-Za-z0-9_-]{1,256}$/.test(key)) throw Object.assign(new Error('Invalid message reference.'), { status: 400 })
     const value = String(status || '').toLowerCase()
     if (!['pending', 'sent', 'delivered', 'read', 'failed'].includes(value)) return null
-    return enqueue(account, async () => {
-      const rows = await readRows(account), row = rows.find(item => item.jid === jid && item.id === key)
-      if (!row || row.viewOnceViewed === true || row.status === value) return row || null
-      // Receipt events can arrive out of order after reconnects. A stale
-      // delivered event must never turn actual blue read ticks grey.
-      const receiptOrder = { pending: 0, sent: 1, delivered: 2, read: 3 }
-      if (row.status in receiptOrder && value in receiptOrder &&
-          receiptOrder[value] <= receiptOrder[row.status]) return row
-      // A late failure cannot undo a confirmed delivery or read receipt.
-      if (value === 'failed' && ['delivered', 'read'].includes(row.status)) return row
-      row.status = value
-      await rewriteRows(account, rows)
-      return { id: row.id, jid: row.jid, status: row.status }
+    return new Promise((resolve, reject) => {
+      let batch = statusBatches.get(account)
+      if (!batch) { batch = { items: [], timer: null }; statusBatches.set(account, batch) }
+      batch.items.push({ jid, key, value, resolve, reject })
+      if (!batch.timer) {
+        // Not unref'd: a pending receipt batch must flush before the process exits.
+        batch.timer = setTimeout(() => flushStatuses(account), STATUS_BATCH_MS)
+      }
     })
   }
 
@@ -1310,6 +1089,7 @@ export function createChatStore({ dataDir, logger = console, onChange = () => {}
       await writeFile(temporary, content, { encoding: 'utf8', mode: 0o600, flag: 'wx' })
       await rename(temporary, files[account])
       await chmod(files[account], 0o600)
+      await adoptRewrite(account, rows)
       changed({ accountId: account, invalidated: true })
     } finally {
       await unlink(temporary).catch(() => {})
@@ -1399,14 +1179,14 @@ export function createChatStore({ dataDir, logger = console, onChange = () => {}
       await enqueue(account, async () => {
         const index = indexes[account]
         await index.ready()
-        const { total, since } = index.db.prepare('SELECT count(*) AS total, min(CASE WHEN timestamp > 0 AND timestamp <= ? THEN timestamp END) AS since FROM messages').get(now)
+        const { total, since } = index.db.prepare('SELECT count(*) AS total, min(CASE WHEN timestamp > 0 AND timestamp <= ? THEN timestamp END) AS since FROM all_messages').get(now)
         totalMessages += total
         if (since !== null) availableSince = availableSince === null ? since : Math.min(availableSince, since)
-        for (const row of index.db.prepare('SELECT CAST((? - timestamp) / 3600000 AS INTEGER) AS age, count(*) AS count FROM messages WHERE timestamp > ? AND timestamp <= ? GROUP BY age').iterate(now, now - 24 * hour, now)) {
+        for (const row of index.db.prepare('SELECT CAST((? - timestamp) / 3600000 AS INTEGER) AS age, count(*) AS count FROM all_messages WHERE timestamp > ? AND timestamp <= ? GROUP BY age').iterate(now, now - 24 * hour, now)) {
           messagesLast24h += row.count
           hourlyMessages[23 - row.age] += row.count
         }
-        for (const row of index.db.prepare('SELECT CAST((timestamp - ?) / 86400000 AS INTEGER) AS day, sum(fromMe) AS sent, sum(NOT fromMe) AS received FROM messages WHERE timestamp >= ? AND timestamp <= ? GROUP BY day').iterate(monthStart, monthStart, now)) {
+        for (const row of index.db.prepare('SELECT CAST((timestamp - ?) / 86400000 AS INTEGER) AS day, sum(fromMe) AS sent, sum(NOT fromMe) AS received FROM all_messages WHERE timestamp >= ? AND timestamp <= ? GROUP BY day').iterate(monthStart, monthStart, now)) {
           dailySent[row.day] += row.sent
           dailyReceived[row.day] += row.received
         }
@@ -1450,26 +1230,7 @@ export function createChatStore({ dataDir, logger = console, onChange = () => {}
       return true
     })
   }
+  const { listKeepForever, mediaUsage, pruneOlderThan, retentionInfo, setKeepForever } = createRetention(ctx)
 
-  async function mediaUsage() {
-    await init()
-    let total = 0, count = 0
-    async function visit(directory) {
-      const { readdir } = await import('node:fs/promises')
-      const entries = await readdir(directory, { withFileTypes: true }).catch(() => [])
-      for (const entry of entries) {
-        const full = join(directory, entry.name)
-        if (entry.isSymbolicLink()) continue
-        if (entry.isDirectory()) await visit(full)
-        else if (entry.isFile()) {
-          const info = await stat(full).catch(() => null)
-          if (info) { total += info.size; count += 1 }
-        }
-      }
-    }
-    await visit(mediaRoot)
-    return { bytes: total, files: count }
-  }
-
-  return { resources, init, recordHistoryMessages, analytics, setCommandOutcome, updateGroupMetadata, recordMessage, recordOutgoingMedia, listChats, resolveNames, recordContacts, getMessages, searchMessages, getMessage, downloadMessageMedia, applyReaction, applyPollVote, updateMessageStatus, markMessageDeletedRemotely, markMessageDeletedByOther, markConversationIncomingMessagesDeletedRemotely, listRemoteDeletedMessages, setStarred, listStarredMessages, getMediaGallery, exportConversation, markUnread, deleteMessage, deleteConversationMessages, listDeletedMessageIds, beginIdempotentSend, beginIdempotentMediaSend, completeIdempotentSend, getIdempotentSend, hasConversation, recentMessageKeys, getMedia, getViewOnceInfo, consumeViewOnceMedia, markRead, mediaUsage, metrics }
+  return { resources, init, recordHistoryMessages, analytics, setCommandOutcome, updateGroupMetadata, recordMessage, recordOutgoingMedia, listChats, resolveNames, recordContacts, getMessages, searchMessages, getMessage, downloadMessageMedia, applyReaction, applyPollVote, updateMessageStatus, markMessageDeletedRemotely, markMessageDeletedByOther, markConversationIncomingMessagesDeletedRemotely, listRemoteDeletedMessages, setStarred, listStarredMessages, getMediaGallery, exportConversation, markUnread, deleteMessage, deleteConversationMessages, listDeletedMessageIds, beginIdempotentSend, beginIdempotentMediaSend, completeIdempotentSend, getIdempotentSend, hasConversation, recentMessageKeys, getMedia, getViewOnceInfo, consumeViewOnceMedia, markRead, mediaUsage, pruneOlderThan, listKeepForever, setKeepForever, retentionInfo, metrics }
 }

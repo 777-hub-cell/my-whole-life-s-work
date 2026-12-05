@@ -7,7 +7,7 @@ import { pathToFileURL } from 'node:url'
 import { execFileSync } from 'node:child_process'
 import { normalizeStudioSettings } from '../src/studio-settings.js'
 
-const MODULE = pathToFileURL(join(import.meta.dirname, '..', 'src', 'env-overrides.js')).href
+const MODULE = pathToFileURL(join(import.meta.dirname, '..', 'lib', 'env', 'env-overrides.js')).href
 
 // env-overrides snapshots process.env at import, so each case runs in its own process.
 function run(dir, host, script) {

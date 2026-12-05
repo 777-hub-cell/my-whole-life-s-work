@@ -57,11 +57,11 @@ Use RESOLVED, ASSUMPTION, CONFLICT or BLOCKED. Resolve ordinary uncertainty inde
 
 ## Files changed
 
-- `src/command-parser.js` (new): `parseCommand`/`VALID_NAME` moved out so `authorization.js` and `command-registry.js` do not import each other. `command-registry.js` re-exports `parseCommand`.
+- `lib/command/command-parser.js` (new): `parseCommand`/`VALID_NAME` moved out so `authorization.js` and `command-registry.js` do not import each other. `command-registry.js` re-exports `parseCommand`.
 - `src/authorization.js`: policy v2; privileges `public-command`, `public-automation`; source `admin-preview`; new `resolveExecutionAuthorization`.
 - `src/command-registry.js`: `dispatchCommand` authorises via the evaluator from an `auth` proof, ignores caller flags, optional `onDenied` audit hook.
 - `src/index.js`: live message path, scheduler and admin preview use `resolveExecutionAuthorization`; dispatch passes `auth`; removed direct primitive calls and unused import.
-- `scripts/check.mjs`, `package.json`: register `src/command-parser.js`; foundation markers updated to the canonical resolver.
+- `scripts/check.mjs`, `package.json`: register `lib/command/command-parser.js`; foundation markers updated to the canonical resolver.
 - `test/command-registry.test.js`, `test/authorization.test.js`, `test/owner-config.test.js`, `test/dual-account-foundation.test.js`: tests listed under Verification evidence.
 - Not changed: `src/visual-command-builder.js` (Agent 05), `src/scheduler-*.js` (Agent 07), `src/owner-config.js` (behaviour already correct; tests added).
 

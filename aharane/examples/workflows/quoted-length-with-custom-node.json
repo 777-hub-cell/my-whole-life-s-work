@@ -1,0 +1,77 @@
+{
+  "format": "aharane.workflow",
+  "formatVersion": 1,
+  "schemaVersion": 2,
+  "exportedAt": "2026-12-05T20:22:30.779Z",
+  "workflow": {
+    "name": "Tell me how long the replied-to text is (uses the Starter pack)",
+    "account": "public",
+    "nodes": [
+      {
+        "id": "t",
+        "type": "trigger.reply",
+        "x": 40,
+        "y": 120,
+        "config": {
+          "chatScope": "both",
+          "maxMessagesPerRun": "10"
+        }
+      },
+      {
+        "id": "n",
+        "type": "engine.starter-quote-length",
+        "x": 320,
+        "y": 120,
+        "config": {
+          "bonus": "0"
+        }
+      },
+      {
+        "id": "f",
+        "type": "data.template",
+        "x": 600,
+        "y": 120,
+        "config": {
+          "template": "The message you replied to has {{a}} characters."
+        }
+      },
+      {
+        "id": "say",
+        "type": "message.sendText",
+        "x": 880,
+        "y": 120,
+        "config": {}
+      }
+    ],
+    "edges": [
+      {
+        "id": "t-n-next",
+        "from": "t",
+        "fromSocket": "next",
+        "to": "n",
+        "toSocket": "in"
+      },
+      {
+        "id": "n-say-next",
+        "from": "n",
+        "fromSocket": "next",
+        "to": "say",
+        "toSocket": "in"
+      },
+      {
+        "id": "n-length-f-a",
+        "from": "n",
+        "fromSocket": "length",
+        "to": "f",
+        "toSocket": "a"
+      },
+      {
+        "id": "f-text-say-text",
+        "from": "f",
+        "fromSocket": "text",
+        "to": "say",
+        "toSocket": "text"
+      }
+    ]
+  }
+}

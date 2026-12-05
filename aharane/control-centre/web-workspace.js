@@ -121,6 +121,11 @@ function openWebEngineLibrary(source){
  W.enginesReady=false;W.engines=[];W.engine=null;W.caps=null;W.engineResult=null;W.engineMode='list';W.engineMessage='';
  openWorkspace('web-engines',W.returnTab);void loadEngines();
 }
+function openNodeStudio(){
+ if(!window.AharaneNodeStudio){note('Node Studio could not be loaded.','error');return}
+ S.sub='web-node-studio';
+ window.AharaneNodeStudio.open({api,view:()=>document.getElementById('view'),back:()=>{S.sub='web-engines';renderWorkspace();void loadEngines()}});
+}
 function backFromWorkspace(){
  if(S.sub==='web-builder'&&W.dirty&&!confirm('Discard unsaved command changes?'))return;
  S.sub=null;S.tab=W.returnTab==='files'?'files':'home';
@@ -165,6 +170,9 @@ function addNode(type){
  const defaults={
   'trigger.command':{command:'hello',aliases:'',chatScope:'direct',maxMessagesPerRun:'10',requireQuoted:'false',requireReply:'false'},
   'trigger.message':{chatScope:'direct',maxMessagesPerRun:'10'},
+  'trigger.reply':{chatScope:'both',maxMessagesPerRun:'10'},'trigger.reaction':{chatScope:'both',maxMessagesPerRun:'10',reactionAction:'any'},'trigger.media':{chatScope:'both',maxMessagesPerRun:'10',mediaTypes:'any'},
+  'message.reactTo':{emoji:'👍'},'content.save':{collection:'default'},'content.get':{collection:'default'},'content.delete':{collection:'default'},
+  'data.math':{operation:'add'},'data.textTransform':{operation:'trim'},'data.filterList':{mode:'contains'},'condition.compare':{operation:'equals'},
   'message.sendText':{text:'Hello, {{sender}}!'},'message.replyText':{text:'Hello, {{sender}}!'},
   'message.react':{emoji:'👍'},'message.sendViewOnceText':{text:'This message can be opened once.'},
   'media.sendViewOnce':{kind:'image',caption:''},'media.sendMedia':{kind:'image',caption:''},
@@ -297,6 +305,7 @@ function libraryMarkup(){
  }).join('');
  return '<section class="wb-library-panel"><div class="wb-library-heading"><div><small>AVAILABLE NODES</small><h2>Node library</h2><p>'+W.groups.reduce((sum,group)=>sum+(group.nodes||[]).length,0)+' verified node types</p></div><button type="button" class="wb-text-button" data-wb-manage-engines>My Engines</button></div><label class="wb-search-wrap"><span>⌕</span><input id="wb-search" value="'+esc(W.search)+'" placeholder="Search nodes…" aria-label="Search nodes"></label><div class="wb-category-chips">'+categories.map(category=>'<button type="button" class="'+(W.category===category?'active':'')+'" data-wb-category="'+esc(category)+'">'+esc(category)+'</button>').join('')+'</div><div class="wb-lib-scroll">'+(visible||'<p class="wb-muted">No node types match this search.</p>')+'</div></section>';
 }
+const SCOPED_TRIGGERS=new Set(['trigger.command','trigger.message','trigger.reply','trigger.reaction','trigger.media']);
 const NODE_FIELDS={
  'group.updateSubject':[['subject','New group name','text']],
  'group.updateDescription':[['description','New group description','textarea']],
@@ -333,14 +342,34 @@ const NODE_FIELDS={
  'flow.repeat':[['count','Repeat count (1–10)','number']],
  'media.sendImage':[['caption','Image caption (optional)','textarea']],
  'media.sendImages':[['caption','Image caption (optional)','textarea'],['limit','Maximum messages (1–20)','number']],
- 'value.toList':[['separator','List separator (default comma)','text']]
+ 'value.toList':[['separator','List separator (default comma)','text']],
+ 'trigger.reply':[['onlyQuotedMedia','Only replies to media','boolean'],['onlyOnMyMessages','Only replies to my own messages','boolean'],['maxMessagesPerRun','Maximum messages per execution (1–500)','number']],
+ 'trigger.reaction':[['emojis','Only these emojis (comma-separated, blank = any)','text'],['reactionAction','React action','select:any|added|removed'],['onlyOnMyMessages','Only reactions to my own messages','boolean'],['maxMessagesPerRun','Maximum messages per execution (1–500)','number']],
+ 'trigger.media':[['mediaTypes','Media types (any, image, video, audio, document, sticker)','text'],['maxMessagesPerRun','Maximum messages per execution (1–500)','number']],
+ 'message.reactTo':[['emoji','Emoji','text']],
+ 'media.sendRef':[['kind','Send as (blank = keep type)','select:|image|video|audio|document|sticker'],['voiceNote','Send audio as voice note','boolean'],['quote','Reply to the triggering message','boolean']],
+ 'content.save':[['collection','Collection (lowercase, e.g. notes)','text'],['key','Key (blank = auto)','text'],['tags','Tags, comma-separated (max 8)','text']],
+ 'content.get':[['collection','Collection','text'],['key','Key','text']],
+ 'content.list':[['collection','Collection (blank = all)','text'],['tag','Tag filter','text'],['limit','How many (1–100)','number']],
+ 'content.delete':[['collection','Collection','text'],['key','Key','text']],
+ 'flow.callWorkflow':[['workflowId','Workflow ID to call','text'],['input','Input passed to it','textarea']],
+ 'data.getPath':[['path','Path, e.g. user.name or items.0','text']],
+ 'data.template':[['template','Template; use {{a}}, {{b}}, {{c}}','textarea'],['a','Value a','text'],['b','Value b','text'],['c','Value c','text']],
+ 'data.math':[['operation','Operation','select:add|subtract|multiply|divide|remainder|min|max|round'],['a','Value a','text'],['b','Value b','text']],
+ 'data.textTransform':[['operation','Operation','select:trim|uppercase|lowercase|reverse|firstLine|collapse'],['text','Text','textarea']],
+ 'data.listItem':[['index','Position (0 = first, -1 = last)','number']],
+ 'data.filterList':[['mode','Keep items that','select:contains|startsWith|endsWith|excludes|nonEmpty'],['text','Text to match','text']],
+ 'condition.compare':[['operation','Compare','select:equals|notEquals|contains|startsWith|endsWith|greater|less|greaterOrEqual|lessOrEqual'],['left','Left value','text'],['right','Right value','text']],
+ 'condition.messageType':[['types','Message types, comma-separated (text, image, video, audio, document, sticker…)','text']],
+ 'condition.senderIs':[['senders','Phone numbers, comma-separated','text']],
+ 'condition.timeWindow':[['startHour','Start hour (0–24)','number'],['endHour','End hour (0–24)','number'],['days','Days (mon,tue,… blank = every day)','text'],['utcOffsetMinutes','UTC offset in minutes (e.g. 60)','number']]
 };
 function configField(key,label,type,value){
  const id='wb-config-'+key,attributes='data-wb-config-field="'+esc(key)+'" data-type="'+type+'"',val=value??'';
  if(type==='boolean')return '<label class="wb-config-field toggle"><span>'+esc(label)+'</span><input type="checkbox" '+attributes+' '+(String(val)==='true'?'checked':'')+'></label>';
  if(type==='number')return '<label class="wb-config-field"><span>'+esc(label)+'</span><input type="number" id="'+id+'" '+attributes+' value="'+esc(val)+'"></label>';
  if(type.startsWith('select:')){
-  const options=type==='select:kind'?['image','video','audio','document','sticker']:[];
+  const options=type==='select:kind'?['image','video','audio','document','sticker']:type.slice(7).split('|');
   return '<label class="wb-config-field"><span>'+esc(label)+'</span><select id="'+id+'" '+attributes+'>'+options.map(option=>'<option value="'+option+'" '+(val===option?'selected':'')+'>'+option+'</option>').join('')+'</select></label>';
  }
  if(type==='textarea')return '<label class="wb-config-field"><span>'+esc(label)+'</span><textarea id="'+id+'" rows="3" '+attributes+'>'+esc(val)+'</textarea></label>';
@@ -355,10 +384,11 @@ function configDialogMarkup(){
  else if(node.type==='trigger.message')add('maxMessagesPerRun','Maximum messages per execution (1–500)','number');
  else{
   (NODE_FIELDS[node.type]||[]).forEach(([key,label,type])=>add(key,label,type));
+  if(node.type.startsWith('engine.'))(definition.configSchema||[]).forEach(field=>add(field.id,field.label+(field.type==='select'?'':''),field.type==='number'?'number':field.type==='boolean'?'boolean':field.type==='select'?'select:'+(field.options||[]).join('|'):'text'));
   if(node.type.startsWith('custom.')||node.type.startsWith('engine.'))(definition.ports?.inputs||[]).filter(port=>port.type!=='exec').forEach(port=>add(port.id,port.label+' ('+port.type+')',port.type==='number'?'number':port.type==='list'?'textarea':'text'));
  }
  let extra='';
- if(node.type==='trigger.command'||node.type==='trigger.message'){
+ if(SCOPED_TRIGGERS.has(node.type)){
   const options=['direct','groups','both'].filter(value=>W.account==='public'||value==='direct'),scope=config.chatScope||'direct';
   extra='<div class="wb-config-section"><h3>Chat scope</h3><div class="wb-scope-options">'+options.map(value=>'<button type="button" class="'+(scope===value?'active':'')+'" data-wb-scope="'+value+'">'+({direct:'Direct',groups:'Groups',both:'Both'}[value])+'</button>').join('')+'</div><p class="wb-config-note">'+(W.account==='private'?'Private commands stay in the owner self-chat.':'Public group execution remains subject to the existing group authorization rules.')+'</p></div>';
  }
@@ -481,6 +511,8 @@ function renderWorkspace(){
  }else if(S.sub==='web-engines'){
   view.innerHTML='<main class="wb-workspace wb-engine-screen">'+renderEnginePage()+'</main>';
   bindEnginePage();if(!W.enginesReady&&!W.engineBusy)void loadEngines();
+ }else if(S.sub==='web-node-studio'){
+  window.AharaneNodeStudio&&window.AharaneNodeStudio.redraw();
  }
 }
 function connectSockets(button){
@@ -516,7 +548,7 @@ function applyNodeConfig(){
   if(!config.command){note('Command name is required.','error');return}
   W.draft.name=config.command;
  }
- if(node.type==='trigger.command'||node.type==='trigger.message'){
+ if(SCOPED_TRIGGERS.has(node.type)){
   config.maxMessagesPerRun=Number(config.maxMessagesPerRun==null?10:config.maxMessagesPerRun);
   if(W.account==='private')config.chatScope='direct';
   else config.chatScope=config.chatScope||'direct';
@@ -701,7 +733,7 @@ async function testWorkflow(){
  finally{W.busy=false;renderWorkspace()}
 }
 function renderEngineHeader(){
- return '<header class="wb-topbar"><button type="button" class="wb-back" data-engine-back><span>‹</span> '+(W.engineReturn==='builder'?'Command Builder':'Files')+'</button><div class="wb-brand"><small>REUSABLE CAPABILITIES</small><h1>Engine library</h1></div><div class="wb-top-actions"><button type="button" class="wb-action secondary" data-engine-refresh '+(W.engineBusy?'disabled':'')+'>Reload server nodes</button><button type="button" class="wb-action primary" data-engine-new>＋ Create Engine</button></div></header>';
+ return '<header class="wb-topbar"><button type="button" class="wb-back" data-engine-back><span>‹</span> '+(W.engineReturn==='builder'?'Command Builder':'Files')+'</button><div class="wb-brand"><small>REUSABLE CAPABILITIES</small><h1>Engine library</h1></div><div class="wb-top-actions"><button type="button" class="wb-action secondary" data-engine-studio>Node Studio</button><button type="button" class="wb-action secondary" data-engine-refresh '+(W.engineBusy?'disabled':'')+'>Reload server nodes</button><button type="button" class="wb-action primary" data-engine-new>＋ Create Engine</button></div></header>';
 }
 function renderEngineList(){
  const rows=W.engines.filter(item=>!W.engineSearch||String(item.name+' '+item.id).toLowerCase().includes(W.engineSearch.toLowerCase()));
@@ -810,8 +842,9 @@ async function runEngine(){
 function bindEnginePage(){
  const view=document.getElementById('view');if(!view)return;
  view.onclick=async event=>{
-  const button=event.target.closest('[data-engine-back],[data-engine-list],[data-engine-refresh],[data-engine-new],[data-engine-open],[data-engine-edit],[data-engine-cancel],[data-engine-save],[data-engine-delete],[data-engine-run]');
+  const button=event.target.closest('[data-engine-back],[data-engine-studio],[data-engine-list],[data-engine-refresh],[data-engine-new],[data-engine-open],[data-engine-edit],[data-engine-cancel],[data-engine-save],[data-engine-delete],[data-engine-run]');
   if(!button)return;
+  if(button.hasAttribute('data-engine-studio')){openNodeStudio();return}
   if(button.hasAttribute('data-engine-back')){if(W.engineReturn==='builder'){S.sub='web-builder';renderWorkspace()}else backFromWorkspace();return}
   if(button.hasAttribute('data-engine-list')){W.engineMode='list';W.engine=null;W.caps=null;W.engineResult=null;renderWorkspace();return}
   if(button.hasAttribute('data-engine-refresh')){await reloadServerNodes();return}

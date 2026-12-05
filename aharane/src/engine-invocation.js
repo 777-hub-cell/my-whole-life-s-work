@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { EngineExecutionError, ENGINE_LIMITS, assertEngineSource, executeCustomEngine } from './engine-runtime.js'
 import { validateEngineManifest } from './engine-contract.js'
+import { CAPABILITY_CATALOG, PROVIDER_VERSION, SDK_VERSION, capabilitiesForPermissions } from './whatsapp-capabilities.js'
 
 /**
  * The single Engine invocation entry point. Workflows, the Scheduler and the Engine Library
@@ -21,7 +22,7 @@ export const INVOCATION_CONTRACT_VERSION = 1
 export const INVOCATION_SOURCES = Object.freeze(['workflow', 'scheduler', 'library-test'])
 export const OUTCOMES = Object.freeze([
   'success', 'invalid_request', 'not_found', 'revision_unavailable', 'input_invalid', 'invalid_source',
-  'policy_denied', 'timeout', 'cancelled', 'resource_exhausted', 'runtime_error', 'infrastructure',
+  'policy_denied', 'timeout', 'cancelled', 'resource_exhausted', 'runtime_error', 'infrastructure', 'disabled',
 ])
 
 const ENGINE_ID = /^[a-z][a-z0-9_-]{0,47}$/
@@ -59,7 +60,7 @@ function failure(outcome, message, base, extra = {}) {
   return { ok: false, outcome, contractVersion: INVOCATION_CONTRACT_VERSION, ...base, message: String(message).slice(0, 300), denials: [], ...extra }
 }
 
-export async function invokeEngine({ store, execute = executeCustomEngine, request, signal, executeOptions = {}, logger } = {}) {
+export async function invokeEngine({ store, execute = executeCustomEngine, request, signal, executeOptions = {}, logger, isEnabled } = {}) {
   let req
   try {
     req = normalizeInvocationRequest(request)
@@ -84,13 +85,18 @@ export async function invokeEngine({ store, execute = executeCustomEngine, reque
     return failure('infrastructure', 'The Engine could not be loaded.', { ...base, engine: { id: req.engineId, revision: req.revision, pinned } })
   }
   const ref = { id: engine.manifest.id, version: engine.manifest.version, revision: engine.revision, sourceSha256: engine.sha256, pinned }
+  // Administrators can disable a node without deleting it; existing workflows then fail clearly instead of running stale code.
+  if (typeof isEnabled === 'function' && req.source !== 'library-test' && !(await isEnabled(req.engineId))) {
+    return failure('disabled', 'This node is disabled. Enable it in Node Studio to run it.', { ...base, engine: ref })
+  }
 
   try {
     const result = await execute(engine, req.inputs, { signal, ...executeOptions })
     return {
       ok: true, outcome: 'success', contractVersion: INVOCATION_CONTRACT_VERSION, ...base, engine: ref,
       outputs: result.outputs, durationMs: Number(result.durationMs) || 0,
-      networkCalls: Number(result.networkCalls) || 0, denials: result.denials || [],
+      networkCalls: Number(result.networkCalls) || 0, capabilityCalls: Number(result.capabilityCalls) || 0,
+      logs: Array.isArray(result.logs) ? result.logs.slice(0, 50) : [], denials: result.denials || [],
     }
   } catch (error) {
     if (error instanceof EngineExecutionError) {
@@ -109,6 +115,7 @@ export function envelopeToResult(envelope) {
     engineVersion: envelope.engine.version, engineRevision: envelope.engine.revision, pinned: envelope.engine.pinned,
     sourceSha256: envelope.engine.sourceSha256, outcome: 'success', networkCalls: envelope.networkCalls,
     denials: envelope.denials, correlationId: envelope.correlationId, source: envelope.source,
+    capabilityCalls: envelope.capabilityCalls || 0, logs: envelope.logs || [],
   }
 }
 
@@ -150,7 +157,12 @@ export function describeEngineCapabilities(manifestInput) {
         totalResponseBytes: ENGINE_LIMITS.totalResponseBytes, fetchesPerRun: ENGINE_LIMITS.fetchesPerRun,
       },
     }],
-    neverGranted: ['filesystem', 'process', 'environment', 'shell', 'module-loader', 'timers', 'whatsapp', 'credentials', 'internal-objects'],
+    providerVersion: PROVIDER_VERSION, sdkVersion: SDK_VERSION,
+    granted: capabilitiesForPermissions(manifest.permissions),
+    capabilityPermissions: manifest.permissions.filter(id => id !== 'network.fetch').map(id => ({
+      id, granted: true, capabilities: CAPABILITY_CATALOG.filter(item => item.permission === id).map(item => item.id),
+    })),
+    neverGranted: ['filesystem', 'process', 'environment', 'shell', 'module-loader', 'timers', 'whatsapp', 'raw-connection-objects', 'credentials', 'internal-objects'],
     limits: {
       timeoutMs: manifest.timeoutMs, maxResults: manifest.maxResults, memoryBytes: ENGINE_LIMITS.memoryBytes,
       stackBytes: ENGINE_LIMITS.stackBytes, outputBytes: ENGINE_LIMITS.outputBytes,
@@ -181,7 +193,7 @@ export function diagnoseEngine(engine) {
   }
   const code = String(engine?.code || '')
   try {
-    assertEngineSource(code)
+    assertEngineSource(code, manifest?.entryPoint || 'run')
   } catch (error) {
     add('error', 'source_invalid', String(error?.message || error).slice(0, 200))
   }
@@ -196,6 +208,19 @@ export function diagnoseEngine(engine) {
     const unapproved = [...literalHosts].filter(host => !manifest.allowedHosts.includes(host)).slice(0, 5)
     if (unapproved.length) add('warning', 'host_not_approved', 'URLs in the code point at hosts that are not approved: ' + unapproved.join(', ') + '.')
     if (/http:\/\//i.test(code)) add('warning', 'non_https', 'Plain http:// URLs are always denied; use https://.')
+    const usage = [
+      [/\bcontext\s*\.\s*message\s*\.\s*(current|describe|quoted)\b/, 'message.read'], [/\bcontext\s*\.\s*media\s*\.\s*download\b/, 'media.read'],
+      [/\bcontext\s*\.\s*media\s*\.\s*send\b|\bcontext\s*\.\s*message\s*\.\s*(send|reply)\b/, 'message.send'], [/\bcontext\s*\.\s*message\s*\.\s*react\b/, 'message.react'],
+      [/\bcontext\s*\.\s*message\s*\.\s*(edit|remove)\b/, 'message.edit'], [/\bcontext\s*\.\s*content\s*\.\s*(get|list)\b/, 'content.read'],
+      [/\bcontext\s*\.\s*content\s*\.\s*(save|remove)\b/, 'content.write'], [/\bcontext\s*\.\s*group\s*\.\s*info\b/, 'group.read'],
+      [/\bcontext\s*\.\s*group\s*\.\s*update\b/, 'group.manage'], [/\bcontext\s*\.\s*contacts\s*\./, 'contact.read'], [/\bcontext\s*\.\s*workflow\s*\./, 'workflow.call'],
+    ]
+    for (const [pattern, permission] of usage) {
+      if (pattern.test(code) && !manifest.permissions.includes(permission)) add('warning', 'permission_missing', 'The code uses an SDK call that needs the ' + permission + ' permission, which the manifest does not request.')
+    }
+    for (const permission of manifest.permissions.filter(id => id !== 'network.fetch')) {
+      if (!usage.some(([pattern, id]) => id === permission && pattern.test(code)) && !/\bcontext\s*\.\s*call\b/.test(code)) add('info', 'permission_unused', 'The ' + permission + ' permission is requested but no matching SDK call was found; remove it to keep the grant minimal.')
+    }
   }
   for (const [pattern, name] of AMBIENT) {
     if (pattern.test(code)) add('warning', 'ambient_api', 'The code uses ' + name + ', which is not available inside the sandbox.')
@@ -207,10 +232,12 @@ export function diagnoseEngine(engine) {
  * The function workflows and the Scheduler receive as `runEngine`. Production wires exactly this;
  * tests may inject `execute`/`executeOptions` (for example a fake guest) but never bypass invokeEngine.
  */
-export function createEngineRunner({ store, logger, execute, executeOptions } = {}) {
+export function createEngineRunner({ store, logger, execute, executeOptions, isEnabled } = {}) {
   return async function runStoredEngine(engineId, inputs, runOptions = {}) {
     const envelope = await invokeEngine({
-      store, logger, execute, executeOptions,
+      store, logger, execute, isEnabled,
+      // Per-run capability access is supplied by the workflow executor (never by a client request body).
+      executeOptions: { ...executeOptions, ...(runOptions.capabilityHost ? { capabilityHost: runOptions.capabilityHost } : {}), ...(runOptions.sandboxContext ? { sandboxContext: runOptions.sandboxContext } : {}) },
       signal: runOptions.signal,
       request: {
         engineId, inputs,

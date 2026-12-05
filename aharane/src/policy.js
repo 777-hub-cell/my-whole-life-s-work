@@ -77,8 +77,8 @@ export function commandResponse(rawText) {
   const text = String(rawText ?? '').trim()
   if (!text.startsWith('!')) return null
   const [command] = text.slice(1).trim().toLowerCase().split(/\s+/, 1)
-  if (command === 'ping') return 'Aharane is online.'
-  if (command === 'help') return 'Aharane commands:\n!ping — check whether I am online\n!help — show this message'
+  if (command === 'ping') return 'Tilly is online.'
+  if (command === 'help') return 'Tilly commands:\n!ping — check whether I am online\n!help — show this message'
   return null
 }
 

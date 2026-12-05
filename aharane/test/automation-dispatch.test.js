@@ -81,7 +81,7 @@ test('local transport, real dispatch and HTTP outbox survive replay and an ambig
   await start()
   upsert('public', 'notify', msg(sender, 'shared'), msg(other, 'shared'), msg(sender, 'shared'))
   await until(() => sent.length === 4)
-  assert.deepEqual(sent.map(x => x.text).sort(), ['Aharane is online.', 'Aharane is online.', 'Fixture welcome', 'Fixture welcome'])
+  assert.deepEqual(sent.map(x => x.text).sort(), ['Fixture welcome', 'Fixture welcome', 'Tilly is online.', 'Tilly is online.'])
   const post = async (text, clientMessageId) => fetch('http://127.0.0.1:' + port + '/api/chats/public/' + encodeURIComponent(sender) + '/send', {
     method: 'POST', headers: { authorization: 'Bearer ' + token, 'content-type': 'application/json' },
     body: JSON.stringify({ text, clientMessageId }),
@@ -100,6 +100,6 @@ test('local transport, real dispatch and HTTP outbox survive replay and an ambig
   upsert('public', 'notify', msg(other, 'barrier'))
   await until(() => sent.length >= 7)
   assert.equal(sent.length, 7)
-  assert.equal(sent.at(-1).text, 'Aharane is online.')
+  assert.equal(sent.at(-1).text, 'Tilly is online.')
   assert.equal(sent.at(-1).jid, other)
 })

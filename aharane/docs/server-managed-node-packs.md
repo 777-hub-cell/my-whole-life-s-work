@@ -65,3 +65,7 @@ Pack files are data; the loader does not import or evaluate JavaScript in the Ah
 A dry-run of a workflow reports Engine nodes as simulated and does not execute them. Use the Engine Library's saved-revision test action to check a node with sample inputs before using it in an enabled workflow.
 
 The loader deliberately does not delete an Engine when its pack file is removed or renamed. Existing workflows may reference that node, so removal must be handled deliberately after checking and updating those workflows. Invalid packs are reported in the Engine Library; they do not stop Aharane from starting or WhatsApp from pairing.
+
+
+## Update: extension packs (platform release)
+Packs now live in `whatsapp-node-packs/` (the legacy `node-packs/` folder is still read), carry a sha256 `integrity`, are versioned (`_versions/`), and can be rolled back, pinned, disabled, removed and updated from a trusted index. Engine IDs must be `<packId>-…`. See [NODE-PLATFORM.md](NODE-PLATFORM.md) and [NODE-SDK.md](NODE-SDK.md).

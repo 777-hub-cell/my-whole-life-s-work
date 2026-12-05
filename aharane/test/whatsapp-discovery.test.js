@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { createWhatsAppDiscovery } from '../src/whatsapp-discovery.js'
+import { createWhatsAppDiscovery } from '../lib/whatsapp/whatsapp-discovery.js'
 
 test('Status has no discovery or storage API; Channel reads remain available', () => {
   const store = createWhatsAppDiscovery()

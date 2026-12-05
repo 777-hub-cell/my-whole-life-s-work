@@ -7,7 +7,7 @@ import {
   resolveWhatsAppConnectTimeoutMs,
   resolveWhatsAppReadyTimeoutMs,
   createWhatsAppHttpsAgent,
-} from '../src/whatsapp-connection-settings.js'
+} from '../lib/whatsapp/whatsapp-connection-settings.js'
 
 test('WhatsApp WebSocket HTTPS agent forces IPv4', () => {
   const agent = createWhatsAppHttpsAgent()

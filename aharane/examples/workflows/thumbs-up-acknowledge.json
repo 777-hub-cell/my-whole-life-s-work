@@ -1,0 +1,43 @@
+{
+  "format": "aharane.workflow",
+  "formatVersion": 1,
+  "schemaVersion": 2,
+  "exportedAt": "2026-12-05T20:22:30.779Z",
+  "workflow": {
+    "name": "Acknowledge a 👍 reaction",
+    "account": "public",
+    "nodes": [
+      {
+        "id": "t",
+        "type": "trigger.reaction",
+        "x": 40,
+        "y": 120,
+        "config": {
+          "chatScope": "both",
+          "maxMessagesPerRun": "10",
+          "emojis": "👍",
+          "reactionAction": "added",
+          "onlyOnMyMessages": true
+        }
+      },
+      {
+        "id": "say",
+        "type": "message.sendText",
+        "x": 320,
+        "y": 120,
+        "config": {
+          "text": "Thanks for the thumbs up!"
+        }
+      }
+    ],
+    "edges": [
+      {
+        "id": "t-say-next",
+        "from": "t",
+        "fromSocket": "next",
+        "to": "say",
+        "toSocket": "in"
+      }
+    ]
+  }
+}

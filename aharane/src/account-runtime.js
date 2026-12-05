@@ -1,8 +1,8 @@
 import { chmod, lstat, mkdir, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { dirname, join, resolve, sep } from 'node:path'
 import { randomUUID } from 'node:crypto'
-import { normalizeConnectionUpdate } from './whatsapp-contract.js'
-import { DEFAULT_WHATSAPP_CONNECT_TIMEOUT_MS, resolveWhatsAppReadyTimeoutMs } from './whatsapp-connection-settings.js'
+import { normalizeConnectionUpdate } from '../lib/whatsapp/whatsapp-contract.js'
+import { DEFAULT_WHATSAPP_CONNECT_TIMEOUT_MS, resolveWhatsAppReadyTimeoutMs } from '../lib/whatsapp/whatsapp-connection-settings.js'
 
 const SESSION_IDS = Object.freeze(['private', 'public'])
 

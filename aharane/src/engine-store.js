@@ -1,10 +1,10 @@
 import { mkdir, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { createHash, randomUUID } from 'node:crypto'
-import { validateEngineManifest, compareEngineInterfaces } from './engine-contract.js'
+import { validateEngineManifest, compareEngineInterfaces, ENGINE_SOURCE_PATTERN } from './engine-contract.js'
 
 const MAX_CODE_BYTES = 64 * 1024
-const EDITOR_SOURCE = /^(?:\s|\/\/[^\n]*\n|\/\*[\s\S]*?\*\/)*export\s+(?:async\s+)?function\s+run\s*\(/
+const EDITOR_SOURCE = ENGINE_SOURCE_PATTERN
 const LIMIT = 100
 const MAX_HISTORY = 20
 const ENGINE_FILE = /^[a-z][a-z0-9_-]{0,47}\.json$/
@@ -104,7 +104,7 @@ export function createEngineStore({ dataDir }) {
       const manifest = validateEngineManifest(manifestInput)
       if (typeof source !== 'string' || Buffer.byteLength(source, 'utf8') > MAX_CODE_BYTES ||
           !EDITOR_SOURCE.test(source)) {
-        throw new Error('Engine code must declare export function run or export async function run and fit within 64 KiB.')
+        throw new Error('Engine code must declare export function run (or execute), optionally async, and fit within 64 KiB.')
       }
       const existing = await readOne(manifest.id)
       if (existing) {

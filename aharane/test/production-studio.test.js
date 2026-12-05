@@ -2,6 +2,7 @@ import test from 'node:test'
 import { runInNewContext } from 'node:vm'
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
+import { readRuntimeSource } from '../dev/runtime-source.mjs'
 
 const read = path => readFile(new URL(path, import.meta.url), 'utf8')
 
@@ -101,7 +102,7 @@ test('Configuration and ENV remain separate production screens', async () => {
 
 test('individual and group chat visibility is configurable per account', async () => {
   const bridge = await read('../control-centre/production-bridge.js')
-  const runtime = await read('../src/index.js')
+  const runtime = await readRuntimeSource()
   const settings = await read('../src/studio-settings.js')
   for (const marker of [
     'function openChatVisibilityP',
@@ -116,7 +117,7 @@ test('individual and group chat visibility is configurable per account', async (
   for (const marker of [
     "app.get('/api/chats/:accountId/visibility'",
     "app.put('/api/chats/:accountId/visibility'",
-    'isChatVisible(studioSettings[accountId]',
+    'isChatVisible(ctx.studioSettings[accountId]',
   ]) assert.ok(runtime.includes(marker), 'Missing inbox visibility API: ' + marker)
   assert.ok(settings.includes('export function normalizeChatVisibility'))
   assert.ok(settings.includes('export function isChatVisible'))
@@ -286,7 +287,7 @@ test('the production Files screen renders the real editor before exposing server
 
 
 test('server file saves use valid exclusive-write options and nested folders remain browsable', async () => {
- const runtime=await read('../src/index.js')
+ const runtime=await readRuntimeSource()
  const start=runtime.indexOf("app.put('/api/files/content'")
  const end=runtime.indexOf("app.post('/api/files/rename'",start)
  const save=runtime.slice(start,end)
@@ -302,7 +303,7 @@ test('server file saves use valid exclusive-write options and nested folders rem
 
 
 test('stale empty Files drafts are safely cleared and stale non-empty drafts can be discarded', async () => {
- const runtime=await read('../src/index.js')
+ const runtime=await readRuntimeSource()
  const bridge=await read('../control-centre/production-bridge.js')
  assert.ok(runtime.includes('async function clearEmptyStaleManualEdits(currentRelease, manual)'))
  assert.ok(runtime.includes('if (await clearEmptyStaleManualEdits(current, manual)) return current'))
@@ -333,7 +334,7 @@ test('Files editor automatically saves after typing pauses and verifies the serv
 })
 
 test('autosave can store incomplete code drafts and Apply validates edited JS and JSON before activation', async () => {
- const runtime=await read('../src/index.js')
+ const runtime=await readRuntimeSource()
  const saveStart=runtime.indexOf("app.put('/api/files/content'")
  const saveEnd=runtime.indexOf("app.post('/api/files/rename'",saveStart)
  const save=runtime.slice(saveStart,saveEnd)
@@ -346,7 +347,7 @@ test('autosave can store incomplete code drafts and Apply validates edited JS an
 })
 
 test('stale Files drafts remain writable and can be rebased onto the current release', async () => {
- const runtime=await read('../src/index.js')
+ const runtime=await readRuntimeSource()
  const bridge=await read('../control-centre/production-bridge.js')
  const backup=runtime.slice(runtime.indexOf('async function ensureManualEditBackup()'),runtime.indexOf('async function recoverStaleManualEditWorkspace()'))
  assert.ok(backup.includes('The older source draft is missing or cannot be safely opened.'))
@@ -388,7 +389,7 @@ test('empty-file autosaves require explicit confirmation and failed responses ar
 })
 
 test('server file writes are version-checked, verified before replacement, and restore old bytes on failed read-back', async () => {
- const runtime=await read('../src/index.js')
+ const runtime=await readRuntimeSource()
  const start=runtime.indexOf("app.put('/api/files/content'")
  const end=runtime.indexOf("app.post('/api/files/rename'",start)
  const save=runtime.slice(start,end)
@@ -399,7 +400,7 @@ test('server file writes are version-checked, verified before replacement, and r
 })
 
 test('all server file mutations are serialized and Apply locks writes before validation', async () => {
- const runtime=await read('../src/index.js')
+ const runtime=await readRuntimeSource()
  assert.ok(runtime.includes("app.use('/api/files', serializeSourceMutations)"))
  const start=runtime.indexOf("app.post('/api/files/apply'")
  const end=runtime.indexOf("app.post('/api/files/discard'",start)
@@ -409,7 +410,7 @@ test('all server file mutations are serialized and Apply locks writes before val
 })
 
 test('bulk Delete and Move use server APIs instead of changing the preview-only file tree', async () => {
- const runtime=await read('../src/index.js')
+ const runtime=await readRuntimeSource()
  const bridge=await read('../control-centre/production-bridge.js')
  assert.ok(bridge.includes('bindSel=bindLiveSelectionP'))
  assert.ok(bridge.includes("apiP('files/delete'"))
@@ -420,7 +421,7 @@ test('bulk Delete and Move use server APIs instead of changing the preview-only 
 })
 
 test('stale-draft recovery treats folder moves as complete recursive operations', async () => {
- const runtime=await read('../src/index.js')
+ const runtime=await readRuntimeSource()
  const start=runtime.indexOf('async function recoverStaleManualEditWorkspace()')
  const end=runtime.indexOf('async function recordManualEdits',start)
  const recovery=runtime.slice(start,end)
@@ -431,10 +432,10 @@ test('stale-draft recovery treats folder moves as complete recursive operations'
 })
 
 test('ZIP activation shares the source-mutation lock so it cannot race an editor save', async () => {
- const runtime=await read('../src/index.js')
+ const runtime=await readRuntimeSource()
  assert.ok(runtime.includes("app.use('/api/update/deploy', serializeSourceMutations)"))
  const middleware=runtime.slice(runtime.indexOf('function serializeSourceMutations'),runtime.indexOf("app.get('/api/files/export'"))
- assert.ok(middleware.includes('if (updateInProgress)'))
+ assert.ok(middleware.includes('if (ctx.updateInProgress)'))
 })
 
 test('Files help explains autosave, Save now and separate staged activation', async () => {
@@ -593,11 +594,11 @@ test('Home account cards open pairing on tap, connected or not, without double-f
 
 
 test('server-managed node packs are admin-reloaded into the Builder Engine library', async () => {
-  const index = await read('../src/index.js')
+  const index = await readRuntimeSource()
   const workspace = await read('../control-centre/web-workspace.js')
   assert.ok(index.includes("app.get('/api/node-packs', requireAdmin"))
   assert.ok(index.includes("app.post('/api/node-packs/reload', requireAdmin"))
-  assert.ok(index.includes("createServerNodePackStore({ dataDir: DATA_DIR, engineStore, registerEngineNode, logger })"))
+  assert.match(index, /createServerNodePackStore\(\{\s*dataDir: DATA_DIR, engineStore, registerEngineNode, unregisterEngineNode, logger,/)
   assert.ok(workspace.includes('Reload server nodes'))
   assert.ok(workspace.includes("api('node-packs/reload'"))
   assert.ok(workspace.includes("api('visual-commands?account='+encodeURIComponent(W.account))"))

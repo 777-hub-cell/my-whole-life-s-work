@@ -80,11 +80,11 @@ test('Private inbox supports new messages from direct, group and LID chats only'
 })
 
 test('only the explicit local command set generates replies', () => {
-  assert.equal(commandResponse('!ping'), 'Aharane is online.')
+  assert.equal(commandResponse('!ping'), 'Tilly is online.')
   assert.match(commandResponse('!help'), /!ping/)
   assert.equal(commandResponse('hello'), null)
   assert.equal(commandResponse('!delete everything'), null)
-  assert.equal(commandResponse('!PING'), 'Aharane is online.')
+  assert.equal(commandResponse('!PING'), 'Tilly is online.')
 })
 
 test('rejects suspicious message-upsert events carrying a requestId', () => {

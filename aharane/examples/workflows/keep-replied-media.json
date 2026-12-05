@@ -1,0 +1,79 @@
+{
+  "format": "aharane.workflow",
+  "formatVersion": 1,
+  "schemaVersion": 2,
+  "exportedAt": "2026-12-05T20:22:30.779Z",
+  "workflow": {
+    "name": "Keep media from a replied-to message",
+    "account": "public",
+    "nodes": [
+      {
+        "id": "t",
+        "type": "trigger.reply",
+        "x": 40,
+        "y": 120,
+        "config": {
+          "chatScope": "both",
+          "maxMessagesPerRun": "10",
+          "onlyQuotedMedia": true
+        }
+      },
+      {
+        "id": "q",
+        "type": "message.getQuoted",
+        "x": 320,
+        "y": 120,
+        "config": {}
+      },
+      {
+        "id": "s",
+        "type": "content.save",
+        "x": 600,
+        "y": 120,
+        "config": {
+          "collection": "kept",
+          "tags": "reply"
+        }
+      },
+      {
+        "id": "say",
+        "type": "message.sendText",
+        "x": 880,
+        "y": 120,
+        "config": {
+          "text": "Saved."
+        }
+      }
+    ],
+    "edges": [
+      {
+        "id": "t-q-next",
+        "from": "t",
+        "fromSocket": "next",
+        "to": "q",
+        "toSocket": "in"
+      },
+      {
+        "id": "q-s-next",
+        "from": "q",
+        "fromSocket": "next",
+        "to": "s",
+        "toSocket": "in"
+      },
+      {
+        "id": "s-say-next",
+        "from": "s",
+        "fromSocket": "next",
+        "to": "say",
+        "toSocket": "in"
+      },
+      {
+        "id": "q-quoted-s-message",
+        "from": "q",
+        "fromSocket": "quoted",
+        "to": "s",
+        "toSocket": "message"
+      }
+    ]
+  }
+}

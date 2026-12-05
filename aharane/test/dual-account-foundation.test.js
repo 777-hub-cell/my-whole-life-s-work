@@ -1,11 +1,12 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
+import { readRuntimeSource } from '../dev/runtime-source.mjs'
 
 const read = path => readFile(new URL(path, import.meta.url), 'utf8')
 
 test('Aharane uses two scoped command registries and independent WhatsApp auth stores', async () => {
-  const runtime = await read('../src/index.js')
+  const runtime = await readRuntimeSource()
   const accounts = await read('../src/account-runtime.js')
   for (const marker of [
     "join(DATA_DIR, 'whatsapp-auth')",
@@ -25,7 +26,7 @@ test('Aharane uses two scoped command registries and independent WhatsApp auth s
 })
 
 test('Private and Public sessions persist distinct Owner identities', async () => {
-  const runtime = await read('../src/index.js')
+  const runtime = await readRuntimeSource()
   const config = await read('../src/owner-config.js')
   assert.ok(config.includes('publicBotNumber'))
   assert.ok(config.includes('ownerNumber'))
@@ -45,7 +46,7 @@ test('Private and Public sessions persist distinct Owner identities', async () =
 })
 
 test('every execution path derives privilege from the canonical evaluator, never directly', async () => {
-  const runtime = await read('../src/index.js')
+  const runtime = await readRuntimeSource()
   const registry = await read('../src/command-registry.js')
   // No entry path may call the identity primitives or invent flags from the account type.
   for (const forbidden of [
@@ -91,7 +92,7 @@ test('private and public account management is wired into the supplied Studio pr
 })
 
 test('source manager and update archives keep private code editable but exclude auth stores', async () => {
-  const runtime = await read('../src/index.js')
+  const runtime = await readRuntimeSource()
   const updater = await read('../src/update-manager.js')
   const packageGuide = await read('../UPDATE-PACKAGE.md')
   for (const folder of ['commands', 'private-commands', 'plugins', 'lib']) {

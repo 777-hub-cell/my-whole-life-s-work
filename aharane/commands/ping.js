@@ -1,7 +1,7 @@
 export default {
   name: 'ping',
-  description: 'Check whether Aharane is online.',
+  description: 'Check whether Tilly is online.',
   async run({ reply }) {
-    await reply('Aharane is online.')
+    await reply('Tilly is online.')
   },
 }

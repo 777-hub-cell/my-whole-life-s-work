@@ -7,7 +7,7 @@ import {
   normalizeReceiptStatus,
   WHATSAPP_LIBRARY,
   WHATSAPP_TRANSPORT_CONTRACT_VERSION,
-} from '../src/whatsapp-contract.js'
+} from '../lib/whatsapp/whatsapp-contract.js'
 
 test('connection updates are normalized without leaking QR material', () => {
   const normalized = normalizeConnectionUpdate({ connection: 'open', qr: 'secret-qr-payload' })

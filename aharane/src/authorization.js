@@ -1,5 +1,5 @@
 import { normalizePhone, senderNumberFromJid, isAllowedInbound } from './policy.js'
-import { parseCommand } from './command-parser.js'
+import { parseCommand } from '../lib/command/command-parser.js'
 
 function normalizedLidJid(value) {
   const jid = String(value || '').trim()
@@ -123,7 +123,8 @@ function decision(allow, reason) {
  * Privileges:
  * - "private-control": Private session only, verified Private Owner.
  * - "public-owner": Public session only, configured Public Owner.
- * - "public-command": Public session, a direct (non-group, non-self) message.
+ * - "public-command": Public session, a non-self message in a direct chat or a group with a
+ *   valid participant.
  * - "public-automation": Public session, an eligible sender (groups allowed
  *   only with a valid participant) for visual workflows.
  *
@@ -197,15 +198,14 @@ export function evaluateAuthorization({
     if (message.key.fromMe === true) return decision(false, 'from-own-session')
     const chat = remoteJid || message.key.remoteJid
     const chatAlt = remoteJidAlt || message.key.remoteJidAlt
-    if (privilege === 'public-command') {
-      return isAllowedInbound({ remoteJid: chat, remoteJidAlt: chatAlt, fromMe: false })
-        ? decision(true, 'ok')
-        : decision(false, 'not-direct-chat')
-    }
+    // Public commands and workflows share one rule: a direct chat with a valid sender, or a
+    // group message whose participant identity is valid. Group-admin checks are separate and
+    // belong to the command (`adminOnly`), not to this evaluator.
     return isAllowedInbound({
       remoteJid: chat, remoteJidAlt: chatAlt, participantJid, participantAltJid,
       allowGroups: true, fromMe: false,
-    }) ? decision(true, 'ok') : decision(false, 'sender-not-eligible')
+    }) ? decision(true, 'ok')
+      : decision(false, privilege === 'public-command' ? 'chat-not-eligible' : 'sender-not-eligible')
   }
 
   return decision(false, 'unknown-privilege')

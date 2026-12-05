@@ -1,0 +1,64 @@
+{
+  "format": "aharane.workflow",
+  "formatVersion": 1,
+  "schemaVersion": 2,
+  "exportedAt": "2026-12-05T20:22:30.779Z",
+  "workflow": {
+    "name": "!kept sends the newest kept item",
+    "account": "public",
+    "nodes": [
+      {
+        "id": "t",
+        "type": "trigger.command",
+        "x": 40,
+        "y": 120,
+        "config": {
+          "command": "kept",
+          "aliases": [],
+          "chatScope": "both",
+          "maxMessagesPerRun": "10"
+        }
+      },
+      {
+        "id": "g",
+        "type": "content.get",
+        "x": 320,
+        "y": 120,
+        "config": {
+          "collection": "kept",
+          "key": ""
+        }
+      },
+      {
+        "id": "m",
+        "type": "media.sendRef",
+        "x": 600,
+        "y": 120,
+        "config": {}
+      }
+    ],
+    "edges": [
+      {
+        "id": "t-g-next",
+        "from": "t",
+        "fromSocket": "next",
+        "to": "g",
+        "toSocket": "in"
+      },
+      {
+        "id": "g-m-next",
+        "from": "g",
+        "fromSocket": "next",
+        "to": "m",
+        "toSocket": "in"
+      },
+      {
+        "id": "g-saved-m-saved",
+        "from": "g",
+        "fromSocket": "saved",
+        "to": "m",
+        "toSocket": "saved"
+      }
+    ]
+  }
+}

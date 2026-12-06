@@ -21,6 +21,7 @@ export function registerAccountRoutes(app, ctx) {
       currentVersion: await currentBotVersion(),
       update: await currentUpdateState(),
       serverTime: new Date().toISOString(),
+      chatStorage: ctx.chatStorageEnabled !== false,
       processStartedAt: new Date(PROCESS_STARTED_AT).toISOString(),
       uptimeSeconds: Math.max(0, Math.floor((Date.now() - PROCESS_STARTED_AT) / 1000)),
     })

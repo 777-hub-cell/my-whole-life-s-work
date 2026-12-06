@@ -1,5 +1,11 @@
 # Changelog
 
+## Chat-storage and memory diagnostics — 2026-12-06
+- Add opt-in `AHARANE_CHAT_STORAGE=false` mode to stop persisting chat message history while keeping commands and account operations available.
+- Report the storage mode in the authenticated Studio snapshot and hide chat-only screens when history storage is disabled.
+- Add `scripts/memory-report.sh` for local inspection of process memory and retained chat archive sizes.
+- Existing server data is not cleared; chat storage remains enabled by default unless explicitly disabled in the Aharane service environment.
+
 ## Production promotion — 2026-12-05
 The validated Aharane automation-platform ZIP has been promoted to `mscc-azure`. The production workflow deploys Aharane as a separate Azure service; the existing Android project and NIGHT/MSCC are preserved.
 

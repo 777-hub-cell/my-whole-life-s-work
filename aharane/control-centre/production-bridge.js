@@ -93,23 +93,16 @@ async function showLoginP(){
 async function connectLiveP(){
  try{
   // Fetch independent dashboard resources together to reduce mobile startup latency.
+  // Only the four requests the first screen truly needs block startup. The heavier
+  // ones (activity log, update status, packages, file tree, metrics) load right after
+  // the first paint, so the app is usable sooner.
   const initial=await Promise.allSettled([
-   apiP('status'),apiP('studio/snapshot'),apiP('owners'),apiP('env'),
-   apiP('metrics'),apiP('activity?limit=300'),apiP('update/status'),
-   loadPackagesP(),loadTreeP('')
+   apiP('status'),apiP('studio/snapshot'),apiP('owners'),apiP('env')
   ]);
-  const required=initial.slice(0,4);
-  const requiredFailure=required.find(result=>result.status==='rejected');
+  const requiredFailure=initial.find(result=>result.status==='rejected');
   if(requiredFailure)throw requiredFailure.reason;
   P.runtime=initial[0].value;P.snapshot=initial[1].value;P.owners=initial[2].value.owners||{};P.env=initial[3].value.env||[];
-  P.metrics=initial[4].status==='fulfilled'?initial[4].value:{};
-  P.activity=initial[5].status==='fulfilled'?(initial[5].value.entries||[]):[];
-  P.pending=initial[6].status==='fulfilled'?Boolean(initial[6].value.manualEdits?.pending):false;
-  P.stale=initial[6].status==='fulfilled'?Boolean(initial[6].value.manualEdits?.stale):false;
-  if(initial[7].status==='fulfilled'){P.packages=initial[7].value;P.packageError=''}
-  else{P.packages=[];P.packageError=initial[7].reason?.message||'Saved packages could not be loaded.'}
-  if(initial[8].status==='fulfilled')P.filesError=''
-  else P.filesError=initial[8].reason?.message||'Source files could not be loaded.'
+  P.metrics=P.metrics||{};P.activity=P.activity||[];P.packages=P.packages||[];P.packageError='';P.filesError='';
   applyRuntimeP();applyEnvP();P.offline=false;
   try{
    const scopes={private:await chatScopeP('private'),public:await chatScopeP('public')};
@@ -118,6 +111,20 @@ async function connectLiveP(){
   document.body.classList.remove('aharane-booting');document.body.classList.add('aharane-authenticated');
   render();
   startLiveP();
+  void (async()=>{
+   const later=await Promise.allSettled([
+    apiP('metrics'),apiP('activity?limit=300'),apiP('update/status'),loadPackagesP(),loadTreeP('')
+   ]);
+   if(later[0].status==='fulfilled')P.metrics=later[0].value;
+   if(later[1].status==='fulfilled')P.activity=later[1].value.entries||[];
+   if(later[2].status==='fulfilled'){P.pending=Boolean(later[2].value.manualEdits?.pending);P.stale=Boolean(later[2].value.manualEdits?.stale)}
+   if(later[3].status==='fulfilled'){P.packages=later[3].value;P.packageError=''}
+   else{P.packages=[];P.packageError=later[3].reason?.message||'Saved packages could not be loaded.'}
+   P.filesError=later[4].status==='fulfilled'?'':(later[4].reason?.message||'Source files could not be loaded.');
+   // Refresh only screens that show this data and aren't mid-conversation or mid-typing.
+   const typing=document.activeElement&&/^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement.tagName);
+   if(!typing&&S.chat===null&&['home','files','more'].includes(S.tab)&&!document.querySelector('.sheet,.modal'))render();
+  })();
   clearTimeout(P.offlineRetry);
   if(P.statusTimer)clearInterval(P.statusTimer);
   P.statusTimer=setInterval(()=>{if(!document.hidden)refreshRuntimeP().catch(()=>{})},20000);
@@ -1079,19 +1086,37 @@ function openChatCacheDbP(){
    reject(error instanceof Error?error:new Error(String(error||'Encrypted browser storage could not be opened.')));
   };
   if(!('indexedDB' in window)||!window.isSecureContext||!window.crypto?.subtle){fail(new Error('Encrypted browser storage is unavailable.'));return}
-  let request;
-  try{request=indexedDB.open(CHAT_CACHE_DB_P,1)}catch(error){fail(error);return}
-  request.onupgradeneeded=()=>{const db=request.result;if(!db.objectStoreNames.contains('keys'))db.createObjectStore('keys',{keyPath:'scope'});if(!db.objectStoreNames.contains('records'))db.createObjectStore('records',{keyPath:'id'})};
-  request.onsuccess=()=>{
-   const db=request.result;
+  // Open WITHOUT a fixed version so a database this browser already upgraded
+  // (for example to version 2 by an earlier build) is opened as-is instead of
+  // failing with "requested version is less than the existing version". Only if a
+  // required store is genuinely missing do we upgrade, to existing version + 1.
+  // Existing keys and encrypted records are never deleted or rewritten here.
+  const ensureStores=db=>{
+   if(!db.objectStoreNames.contains('keys'))db.createObjectStore('keys',{keyPath:'scope'});
+   if(!db.objectStoreNames.contains('records'))db.createObjectStore('records',{keyPath:'id'});
+  };
+  const finish=db=>{
    if(settled){db.close();return}
    settled=true;
    db.onversionchange=()=>{db.close();if(chatCacheDbPromiseP===pending)chatCacheDbPromiseP=null};
    db.onclose=()=>{if(chatCacheDbPromiseP===pending)chatCacheDbPromiseP=null};
    resolve(db);
   };
-  request.onerror=()=>fail(request.error||new Error('Encrypted browser storage could not be opened.'));
-  request.onblocked=()=>fail(new Error('Encrypted chat storage is blocked by another tab.'));
+  const openAt=version=>{
+   let request;
+   try{request=version?indexedDB.open(CHAT_CACHE_DB_P,version):indexedDB.open(CHAT_CACHE_DB_P)}catch(error){fail(error);return}
+   request.onupgradeneeded=()=>ensureStores(request.result);
+   request.onsuccess=()=>{
+    const db=request.result;
+    if(!db.objectStoreNames.contains('keys')||!db.objectStoreNames.contains('records')){
+     const next=db.version+1;db.close();openAt(next);return;
+    }
+    finish(db);
+   };
+   request.onerror=()=>fail(request.error||new Error('Encrypted browser storage could not be opened.'));
+   request.onblocked=()=>fail(new Error('Encrypted chat storage is blocked by another tab.'));
+  };
+  openAt(0);
  });
  chatCacheDbPromiseP=pending;
  pending.catch(()=>{if(chatCacheDbPromiseP===pending)chatCacheDbPromiseP=null});

@@ -24,3 +24,11 @@ Built on and ported to the newer `Tilly_aharane_full_source_groq_search_tidy` ba
 
 ### Not changed
 Android app, Night (MSCC), deployment, GitHub. No new dependencies.
+
+## Web and backend refresh — 2026-12-06
+- Faster Control Centre startup: render after required runtime, Studio, owner and environment data; load secondary metrics, activity, update status, packages and file tree afterward.
+- Separate live incoming-message ingestion from slower history, contact, receipt and delete processing so commands are less likely to queue behind bulk events.
+- Existing linked accounts skip old-history resynchronisation by default; set `AHARANE_SYNC_HISTORY=true` to opt back in. New links still sync the initial identity mappings.
+- Use a smaller default automation worker budget on hosts with up to 1.25 GiB of memory.
+- Bump the service-worker shell cache to v26 and use the configured per-account command prefix in insights.
+- Add prefix-check and timing-report helper scripts.

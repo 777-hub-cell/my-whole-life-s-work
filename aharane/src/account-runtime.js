@@ -207,6 +207,12 @@ export function createAccountRuntime({
       pending: [], draining: null, received: 0, completed: 0, failed: 0,
       overflow: 0, affectedMessages: 0, highWater: 0, maxWaitMs: 0, maxWorkMs: 0,
     },
+    // Live incoming messages run in their own ordered lane so a slow contacts,
+    // history, receipt or delete event can never delay command handling.
+    ingestLive: {
+      pending: [], draining: null, received: 0, completed: 0, failed: 0,
+      overflow: 0, affectedMessages: 0, highWater: 0, maxWaitMs: 0, maxWorkMs: 0,
+    },
     reconnectSeriesStartedAt: null,
   }]))
   const managerReadyMs = Math.round(process.uptime() * 1000)
@@ -256,8 +262,8 @@ export function createAccountRuntime({
     return sessions.get(accountId(id))
   }
 
-  function enqueue(session, type, count, work) {
-    const queue = session.ingest
+  function enqueue(session, type, count, work, live = false) {
+    const queue = live ? session.ingestLive : session.ingest
     queue.received++
     if (session.state === 'connected') session.lifecycle.firstEventAt ??= Date.now()
     if (queue.pending.length >= ingestionQueueLimit) {
@@ -311,8 +317,8 @@ export function createAccountRuntime({
       pairingMode: session.pairingCandidate?.mode || session.replacementPending?.mode || '',
       ingestion: {
         queueLimit: ingestionQueueLimit,
-        queued: session.ingest.pending.length,
-        active: Boolean(session.ingest.draining),
+        queued: session.ingest.pending.length + session.ingestLive.pending.length,
+        active: Boolean(session.ingest.draining || session.ingestLive.draining),
         highWater: session.ingest.highWater,
         receivedBatches: session.ingest.received,
         completedBatches: session.ingest.completed,
@@ -581,12 +587,12 @@ export function createAccountRuntime({
         Promise.resolve(onCalls({ sessionId: id, socket: currentSocket, calls })).catch(error => logger.warn?.({ event: 'whatsapp.call-hook-failed', accountId: id }))
       })
 
-      function ingest(name, handle) {
+      function ingest(name, handle, isLive = () => false) {
         listen(currentSocket, name, payload => {
           if (session.socket !== currentSocket || session.manuallyStopped || shuttingDown) return
           const context = { sessionId: id, socket: currentSocket, receivedAt: Date.now() }
           const count = Array.isArray(payload) ? payload.length : (payload?.messages?.length ?? 1)
-          enqueue(session, name, count, () => handle(payload, context))
+          enqueue(session, name, count, () => handle(payload, context), isLive(payload))
         })
       }
 
@@ -616,7 +622,7 @@ export function createAccountRuntime({
         if (event.type === 'notify') {
           return onMessages({ ...context, event: { ...event, receivedAt: context.receivedAt } })
         }
-      })
+      }, event => event?.type === 'notify' && !event.requestId && Array.isArray(event?.messages))
       ingest('messages.update', (updates, context) => onMessageUpdates({ ...context, updates }))
       ingest('messages.delete', (update, context) => onMessageDeletes({ ...context, update }))
 
@@ -1184,6 +1190,7 @@ export function createAccountRuntime({
     session.socket = null
     await closeSocket(currentSocket)
     await session.ingest.draining
+    await session.ingestLive.draining
     let flushError
     try { await session.credentialWriter?.save() } catch (error) { flushError = error }
     session.state = 'stopped'

@@ -8,7 +8,7 @@ export function registerInsightRoutes(app, ctx) {
     try {
       const account = chatAccount(req.query.account || 'public')
       const registry = account === 'private' ? ctx.privateCommandRegistry : ctx.publicCommandRegistry
-      res.json({ ok: true, account, prefix: account === 'private' ? '.' : '!', loadErrors: (registry.errors || []).map(({ file, error, usingPrevious }) => ({ file, error, usingPrevious })), commands: registry.canonical.filter(command => !command.hidden).map(command => ({ name: command.name, description: command.description || '', aliases: command.aliases || [], usage: command.usage || '', ownerOnly: command.ownerOnly === true })) })
+      res.json({ ok: true, account, prefix: ctx.commandPrefixFor(account), loadErrors: (registry.errors || []).map(({ file, error, usingPrevious }) => ({ file, error, usingPrevious })), commands: registry.canonical.filter(command => !command.hidden).map(command => ({ name: command.name, description: command.description || '', aliases: command.aliases || [], usage: command.usage || '', ownerOnly: command.ownerOnly === true })) })
     } catch (error) { res.status(400).json({ ok: false, error: error.message }) }
   })
 

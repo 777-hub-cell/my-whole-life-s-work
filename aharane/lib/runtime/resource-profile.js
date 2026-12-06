@@ -17,7 +17,7 @@ function integer(env, key, fallback, max) {
 }
 
 export function resourceProfile({ env = process.env, memory = Math.min(totalmem(), process.constrainedMemory() || Infinity), cpus = availableParallelism() } = {}) {
-  const automatic = memory <= 768 * MIB ? 'constrained' : memory < 4096 * MIB ? 'standard' : 'performance'
+  const automatic = memory <= 1280 * MIB ? 'constrained' : memory < 4096 * MIB ? 'standard' : 'performance'
   const name = env.AHARANE_RESOURCE_PROFILE || 'auto'
   if (!['auto', 'custom', ...Object.keys(profiles)].includes(name)) throw new RangeError('Unknown AHARANE_RESOURCE_PROFILE')
   const effective = name === 'auto' || name === 'custom' ? automatic : name

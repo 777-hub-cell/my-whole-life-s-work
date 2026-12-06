@@ -111,7 +111,26 @@ const RETAIN_KEEP_STATS = process.env.AHARANE_KEEP_REPORT_STATS !== 'false'
 const RETENTION_ENABLED = Boolean(RETAIN_MEDIA_MS || RETAIN_HISTORY_MS || RETAIN_MEDIA_BUDGET)
 const RETENTION_STATUS_FILE = join(DATA_DIR, 'retention-status.json')
 let retentionStatus = null
-const chatStore = createChatStore({ dataDir: DATA_DIR, logger, onChange: data => publishStudioEvent('chat.changed', data), retention: { historyMs: RETAIN_HISTORY_MS } })
+const chatStoreCore = createChatStore({ dataDir: DATA_DIR, logger, onChange: data => publishStudioEvent('chat.changed', data), retention: { historyMs: RETAIN_HISTORY_MS } })
+// AHARANE_CHAT_STORAGE=false: do not save message history at all. Commands still work because they read the
+// live message (including replied-to media) rather than the saved copy. Contacts, group names and the
+// duplicate-command journal are separate and keep working. Studio's chat view will be empty.
+const CHAT_STORAGE = !['false', '0', 'no', 'off'].includes(String(process.env.AHARANE_CHAT_STORAGE || '').trim().toLowerCase())
+const chatStore = CHAT_STORAGE ? chatStoreCore : {
+  ...chatStoreCore,
+  recordMessage: async () => undefined,
+  recordHistoryMessages: async () => ({ stored: 0 }),
+  recordOutgoingMedia: async () => undefined,
+  setCommandOutcome: async () => false,
+  getMessage: async () => null,
+  recentMessageKeys: async () => [],
+  updateMessageStatus: async () => false,
+  deleteMessage: async () => false,
+  markMessageDeletedByOther: async () => false,
+  markMessageDeletedRemotely: async () => false,
+  markConversationIncomingMessagesDeletedRemotely: async () => false,
+}
+if (!CHAT_STORAGE) logger.info({ event: 'chat-storage.disabled' })
 const messageDedupeStore = createMessageDedupeStore({ dataDir: DATA_DIR, logger })
 const activityStore = createActivityStore({ dataDir: DATA_DIR })
 const groupStore = createGroupStore({ dataDir: DATA_DIR })
@@ -444,6 +463,7 @@ const ctx = {
   get automationQueue() { return automationQueue },
   get chatAccount() { return chatAccount },
   get chatStore() { return chatStore },
+  get chatStorageEnabled() { return CHAT_STORAGE },
   get chatbotService() { return chatbotService },
   get clearAdminSessionCookie() { return clearAdminSessionCookie },
   get commandPrefixFor() { return commandPrefixFor },
@@ -790,9 +810,11 @@ async function currentEnvironmentRows() {
   return [...managed, ...aiRows, ...discovered.filter(row => !existingKeys.has(row.key))]
 }
 registerSettingsRoutes(app, ctx)
-registerChatRoutes(app, ctx)
-registerChatDetailRoutes(app, ctx)
-registerChatMessageRoutes(app, ctx)
+if (CHAT_STORAGE) {
+  registerChatRoutes(app, ctx)
+  registerChatDetailRoutes(app, ctx)
+  registerChatMessageRoutes(app, ctx)
+}
 registerInsightRoutes(app, ctx)
 registerFileRoutes(app, ctx)
 

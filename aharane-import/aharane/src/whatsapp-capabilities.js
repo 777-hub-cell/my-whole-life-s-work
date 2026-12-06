@@ -31,7 +31,7 @@ export const CAPABILITY_CATALOG = Object.freeze([
   { id: 'event.get', permission: 'message.read', summary: 'Read the sanitised event that started this workflow.' },
   { id: 'message.describe', permission: 'message.read', summary: 'Describe a message reference (type, text, sender, media info).' },
   { id: 'message.getQuoted', permission: 'message.read', summary: 'Get the message that a message replies to, as a distinct reference.' },
-  { id: 'media.download', permission: 'media.read', summary: 'Download the media of a message into a media reference (View Once is refused).' },
+  { id: 'media.download', permission: 'media.read', summary: 'Download the media of a message into a media reference.' },
   { id: 'media.send', permission: 'message.send', summary: 'Send a media reference, saved media or small inline media to the current chat.' },
   { id: 'message.send', permission: 'message.send', summary: 'Send text to the current chat, optionally quoting a message.' },
   { id: 'message.react', permission: 'message.react', summary: 'React to a message reference with an emoji.' },
@@ -258,7 +258,6 @@ export function createCapabilityBroker(deps = {}) {
       requireScope(raw)
       const info = classifyMessage(raw)
       if (!info.hasMedia) throw new CapabilityError('unsupported', 'That message does not contain downloadable media.')
-      if (info.viewOnce) throw denied('View Once media cannot be downloaded by a workflow. Open it through its normal one-time flow.')
       if (info.size && info.size > MEDIA_LIMIT) throw new CapabilityError('resource_exhausted', 'That media exceeds the 16 MiB workflow limit.')
       if (dryRun) {
         return { kind: 'media', ref: 'med_simulated', mimeType: info.mimeType || 'application/octet-stream', size: info.size || 0, fileName: info.fileName || null, mediaType: info.mediaType, simulated: true }
@@ -353,7 +352,6 @@ export function createCapabilityBroker(deps = {}) {
         const info = classifyMessage(raw)
         source = { chat: raw.key.remoteJid, messageId: raw.key.id }
         if (info.hasMedia) {
-          if (info.viewOnce) throw denied('View Once media cannot be saved by a workflow.')
           if (dryRun) return { simulated: true, type: 'media' }
           const handle = await handlers['media.download']({ message })
           const entry = resolveMedia(handle)
@@ -486,6 +484,10 @@ export function probeProvider({ socket, downloadMediaAvailable, baileysVersion =
       else if (['message.send', 'media.send', 'message.react', 'message.edit', 'message.delete'].includes(item.id)) { requires = ['sendMessage']; available = socket ? has('sendMessage') : true }
       else if (item.id === 'group.info') { requires = ['groupMetadata']; available = socket ? has('groupMetadata') : true }
       else if (item.id === 'group.update') { requires = ['groupUpdateSubject', 'groupUpdateDescription']; available = socket ? has('groupUpdateSubject') && has('groupUpdateDescription') : true }
+      return { id: item.id, permission: item.permission, summary: item.summary, available, requires }
+    }),
+  }
+}oupUpdateSubject', 'groupUpdateDescription']; available = socket ? has('groupUpdateSubject') && has('groupUpdateDescription') : true }
       return { id: item.id, permission: item.permission, summary: item.summary, available, requires }
     }),
   }

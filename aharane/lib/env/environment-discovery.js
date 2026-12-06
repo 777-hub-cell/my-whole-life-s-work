@@ -4,6 +4,7 @@ import { envOverrideInfo } from './env-overrides.js'
 
 const SOURCE_DIRECTORIES = Object.freeze([
   'src',
+  'lib',
   'commands',
   'private-commands',
   'public',

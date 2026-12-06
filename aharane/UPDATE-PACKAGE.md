@@ -70,6 +70,15 @@ The update only replaces application code. It does not write to `/etc/aharane.en
 A valid ZIP can be created by an AI coding assistant, a local build process or another development environment. The marker file and layout are the contract; the ZIP does not need to come from GitHub.
 
 
+## GitHub source update package
+
+Aharane's GitHub updater uses the same root marker, package manifest and update safety validator as ZIP deployment. The configured repository branch must contain `aharane-update.json` at its root, and `bot_version` must exactly match `package.json`. GitHub archive downloads are pinned to the full commit SHA returned for the configured branch. The updater strips exactly one GitHub-generated repository directory before validation. The server release omits the repository's `android/` and `.github/` directories and install scripts; this keeps Android and GitHub workflow code out of the bot runtime release.
+
+The first release containing the GitHub updater must be installed using the existing ZIP update path. After it passes the existing health check, configure the private repository and fine-grained Contents read-only token in More → System management. Token storage and the complete GitHub setup are documented in [docs/GITHUB-SOURCE-UPDATES.md](docs/GITHUB-SOURCE-UPDATES.md).
+
+GitHub updates, manual restarts and rollbacks are recorded in the local deployment history under the Aharane data directory. Restart is independent from update. Rollback selects an existing release and is checked by the same systemd startup health hook. Neither operation changes WhatsApp session data.
+
+
 ## Manual Files Manager editing
 
 The source-file editor is a separate workflow from ZIP deployment. It can browse approved source folders and text files. Saving individual files creates a clean backup of the active release and marks a pending manual draft; it does not restart the running bot.

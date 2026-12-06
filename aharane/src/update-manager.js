@@ -3,6 +3,7 @@ import { mkdir, readdir, stat } from 'node:fs/promises'
 import path from 'node:path'
 import { pipeline } from 'node:stream/promises'
 import yauzl from 'yauzl'
+import { createArchivePathStripper } from './github-archive.js'
 
 export const MAX_ARCHIVE_BYTES = 50 * 1024 * 1024
 export const MAX_UNCOMPRESSED_BYTES = 160 * 1024 * 1024
@@ -116,7 +117,8 @@ function rejectSpecialFile(entry) {
   }
 }
 
-export async function inspectUpdateArchive(zipPath) {
+export async function inspectUpdateArchive(zipPath, { stripRootDirectory = false } = {}) {
+  const stripArchiveRoot = createArchivePathStripper(stripRootDirectory)
   const archiveStat = await stat(zipPath)
   if (!archiveStat.isFile() || archiveStat.size < 22 || archiveStat.size > MAX_ARCHIVE_BYTES) {
     fail('The ZIP must be a valid file no larger than 50 MB.')
@@ -130,10 +132,14 @@ export async function inspectUpdateArchive(zipPath) {
   let totalUncompressedBytes = 0
 
   try {
-    if (zip.entryCount > MAX_ARCHIVE_ENTRIES) fail('The ZIP contains too many entries.')
+    if (zip.entryCount > MAX_ARCHIVE_ENTRIES * 10) fail('The GitHub ZIP contains too many total entries.')
+    let inspectedEntries = 0
     for await (const entry of zip.eachEntry()) {
-      const normalized = normalizeUpdatePath(entry.fileName)
+      const archivePath = stripArchiveRoot(entry.fileName)
       rejectSpecialFile(entry)
+      if (!archivePath) continue
+      inspectedEntries += 1
+      if (inspectedEntries > MAX_ARCHIVE_ENTRIES) fail('The ZIP contains too many runtime entries.')
       if (entry.generalPurposeBitFlag & 0x1) fail('Encrypted ZIP entries are not supported.')
       if (![0, 8].includes(entry.compressionMethod)) fail('The ZIP uses an unsupported compression method.')
       if (!Number.isSafeInteger(entry.uncompressedSize) || entry.uncompressedSize < 0 || entry.uncompressedSize > MAX_SINGLE_FILE_BYTES) {
@@ -141,6 +147,7 @@ export async function inspectUpdateArchive(zipPath) {
       }
       totalUncompressedBytes += entry.uncompressedSize
       if (totalUncompressedBytes > MAX_UNCOMPRESSED_BYTES) fail('The ZIP expands beyond the 160 MB safety limit.')
+      const normalized = normalizeUpdatePath(archivePath)
       if (entry.uncompressedSize > 1024 * 1024 && entry.compressedSize > 0 && entry.uncompressedSize / entry.compressedSize > 200) {
         fail('The ZIP has an unsafe compression ratio.')
       }
@@ -183,13 +190,16 @@ export async function inspectUpdateArchive(zipPath) {
   }
 }
 
-export async function extractUpdateArchive(zipPath, destination) {
+export async function extractUpdateArchive(zipPath, destination, { stripRootDirectory = false } = {}) {
+  const stripArchiveRoot = createArchivePathStripper(stripRootDirectory)
   await mkdir(destination, { recursive: true, mode: 0o750 })
   const zip = await openZip(zipPath)
   try {
     for await (const entry of zip.eachEntry()) {
-      const normalized = normalizeUpdatePath(entry.fileName)
+      const archivePath = stripArchiveRoot(entry.fileName)
       rejectSpecialFile(entry)
+      if (!archivePath) continue
+      const normalized = normalizeUpdatePath(archivePath)
       const target = path.resolve(destination, ...normalized.path.split('/'))
       if (target !== destination && !target.startsWith(destination + path.sep)) {
         fail('The ZIP contains a path outside the deployment directory.')
@@ -226,6 +236,39 @@ async function collectFiles(root, relative = '') {
     }
   }
   return output
+}
+
+/**
+ * Convert update-diff metadata into the bounded file list used by deployment
+ * history. compareUpdateContents() returns a summary object; older upload
+ * metadata may still contain the original array form.
+ */
+export function summarizeUpdateChanges(value) {
+  if (Array.isArray(value)) {
+    const paths = value
+      .map(item => typeof item === 'string' ? item : item?.path)
+      .filter(item => typeof item === 'string' && item.length > 0)
+    return { changedFiles: paths.slice(0, 100), changedCount: paths.length }
+  }
+
+  const added = Array.isArray(value?.added) ? value.added : []
+  const replaced = Array.isArray(value?.replaced) ? value.replaced : []
+  const removed = Array.isArray(value?.removed) ? value.removed : []
+  const paths = [
+    ...added.map(item => item?.path),
+    ...replaced.map(item => item?.path),
+    ...removed,
+  ].filter(item => typeof item === 'string' && item.length > 0)
+
+  const counts = value?.counts && typeof value.counts === 'object' ? value.counts : null
+  const total = counts
+    ? [counts.added, counts.replaced, counts.removed].reduce((sum, item) => {
+        const count = Number(item)
+        return sum + (Number.isFinite(count) && count > 0 ? Math.floor(count) : 0)
+      }, 0)
+    : paths.length
+
+  return { changedFiles: paths.slice(0, 100), changedCount: total }
 }
 
 export async function compareUpdateContents(currentRelease, updateFiles) {

@@ -1,0 +1,37 @@
+# Node and browser test output
+node_modules/
+coverage/
+dist/
+build/
+playwright-report/
+test-results/
+
+# Real configuration and runtime secrets
+.env
+.env.*
+!.env.example
+*.log
+*.pem
+!examples/update-index/DEMO-PUBLIC-KEY.pem
+*.key
+*.p12
+*.pfx
+*.sqlite
+*.sqlite3
+*.db
+
+# WhatsApp sessions and application state
+whatsapp-auth/
+whatsapp-auth-private/
+whatsapp-auth-backups/
+data/
+storage/
+backups/
+logs/
+uploads/
+tmp/
+.aharane-local/
+
+# Tooling caches
+.cache/
+.npm/

@@ -49,6 +49,8 @@ import { registerAuthRoutes } from './routes/auth.js'
 import { registerAutomationRoutes } from './routes/automation.js'
 import { registerAccountRoutes } from './routes/accounts.js'
 import { registerUpdateRoutes } from './routes/updates.js'
+import { registerGitHubSourceRoutes } from './routes/github-source.js'
+import { registerSystemManagementRoutes } from './routes/system-management.js'
 import { registerSettingsRoutes } from './routes/settings.js'
 import { registerChatRoutes } from './routes/chats.js'
 import { registerChatDetailRoutes } from './routes/chat-details.js'
@@ -491,6 +493,8 @@ const ctx = {
   set publicCommandRegistry(value) { publicCommandRegistry = value },
   get publishStudioEvent() { return publishStudioEvent },
   get readJsonFile() { return readJsonFile },
+  get deploymentHistory() { return deploymentHistory },
+  get releaseDeployLock() { return releaseDeployLock },
   get recordManualEdit() { return recordManualEdit },
   get recordManualEdits() { return recordManualEdits },
   get recoverStaleManualEditWorkspace() { return recoverStaleManualEditWorkspace },
@@ -545,7 +549,7 @@ function allowCommand(sender) {
   commandTimes.set(sender, now + cooldownMs)
   return true
 }
-const { assembleUpdateArchive, currentBotVersion, currentReleaseDirectory, currentUpdateState, ensureManualEditBackup, listSourceFiles, prepareAndActivateUpdate, readJsonFile, recordManualEdit, recordManualEdits, recoverStaleManualEditWorkspace, safeSourceTarget, serializeSourceMutations, setDeployLockSource, sourcePathError, sourceWorkspaceDirectory, uploadDirectory, validUpdateId, validateManualEditWorkspaceFiles, validateSourceContent, writeJsonAtomic } = createUpdateService(ctx)
+const { assembleUpdateArchive, currentBotVersion, currentReleaseDirectory, currentUpdateState, deploymentHistory, ensureManualEditBackup, listSourceFiles, prepareAndActivateUpdate, readJsonFile, recordManualEdit, recordManualEdits, recoverStaleManualEditWorkspace, releaseDeployLock, safeSourceTarget, serializeSourceMutations, setDeployLockSource, sourcePathError, sourceWorkspaceDirectory, uploadDirectory, validUpdateId, validateManualEditWorkspaceFiles, validateSourceContent, writeJsonAtomic } = createUpdateService(ctx)
 const { SAVE_HISTORY, currentPollActorKey, findPollUpdate, handleMessages, historyPersistence, persistHistoryInBackground, resolveDisplayNames, whatsappDiscovery } = createInboundMessages(ctx)
 
 // Loading never throws for a bad command file: that file is skipped (or keeps its last working
@@ -786,6 +790,8 @@ registerAutomationRoutes(app, ctx)
 registerNodePlatformRoutes(app, ctx)
 registerAccountRoutes(app, ctx)
 registerUpdateRoutes(app, ctx)
+registerGitHubSourceRoutes(app, ctx)
+registerSystemManagementRoutes(app, ctx)
 
 function chatAccount(value) {
   const accountId = String(value || '').toLowerCase()

@@ -40,7 +40,7 @@ export const MAX_SOURCE_FILE_BYTES = 512 * 1024
 export const SOURCE_DIRS = new Set(['src', 'public', 'scripts', 'test', 'examples', 'commands', 'private-commands', 'plugins', 'lib', 'control-centre', 'docs', 'dev', 'e2e'])
 export const SOURCE_ASSET_EXTENSIONS = new Set(['.woff2','.png'])
 export const isSourceAsset = path => String(path).startsWith('control-centre/') && SOURCE_ASSET_EXTENSIONS.has(extname(path).toLowerCase())
-export const SOURCE_ROOT_FILES = new Set(['README.md', 'UPDATE-PACKAGE.md', 'LICENSE', 'AGENTS.md', 'package.json', 'package-lock.json', 'playwright.config.mjs'])
+export const SOURCE_ROOT_FILES = new Set(['README.md', 'CHANGELOG.md', 'UPDATE-PACKAGE.md', 'LICENSE', 'AGENTS.md', 'package.json', 'package-lock.json', 'playwright.config.mjs'])
 export const SOURCE_EXTENSIONS = new Set(['.js', '.mjs', '.cjs', '.json', '.md', '.html', '.css', '.txt', '.yml', '.yaml', '.svg', '.webmanifest'])
 export const execFileAsync = promisify(execFile)
 export const scryptAsync = promisify(scrypt)

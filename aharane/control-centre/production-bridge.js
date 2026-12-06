@@ -8,7 +8,7 @@ const pack=JSON.stringify;
 // bindings declared inside this strict-mode closure before installBridgeP assigns them.
 let filesBase, openFileBase, actBase, moreBase, homeBase, bubBase, openChatBase, bindBase, openPairBaseP, drawMsgsBaseP;
 const diagnosticsP=[],mediaErrorsP=new Map();
-const P={runtime:null,snapshot:null,owners:{},env:[],metrics:{},activity:[],packages:[],packageError:'',filesError:'',fileMeta:new Map(),fileData:new Map(),pending:false,stale:false,changedCount:0,uploadProgress:null,chatTimer:null,chatRefreshBusy:false,chatSearchTimer:null,chatSearchQuery:'',chatSearchResults:[],chatSearchLoading:false,chatSearchError:'',messageFingerprints:new Map(),qrTimer:null,statusTimer:null,chatJid:'',chatLoaded:false,visibility:null,visibilityChats:[],selectedMessageIds:new Set(),bulkMode:false,chatAppearance:null,chatAppearanceVersion:1};
+const P={systemStatus:null,systemReleases:[],systemHistory:[],systemError:'',systemBusy:false,restartBusy:false,rollbackBusy:false,githubInfo:null,githubError:'',githubMessage:'',githubBusy:false,runtime:null,snapshot:null,owners:{},env:[],metrics:{},activity:[],packages:[],packageError:'',filesError:'',fileMeta:new Map(),fileData:new Map(),pending:false,stale:false,changedCount:0,uploadProgress:null,chatTimer:null,chatRefreshBusy:false,chatSearchTimer:null,chatSearchQuery:'',chatSearchResults:[],chatSearchLoading:false,chatSearchError:'',messageFingerprints:new Map(),qrTimer:null,statusTimer:null,chatJid:'',chatLoaded:false,visibility:null,visibilityChats:[],selectedMessageIds:new Set(),bulkMode:false,chatAppearance:null,chatAppearanceVersion:1};
 const fileAutosaveTimersP=new Map(),fileAutosaveBusyP=new Set(),fileAutosaveQueuedP=new Map();
 const fileLocalDraftsP=new Map(),fileAutosaveConflictsP=new Set();
 const OFFLINE_CONTEXT_KEY='aharane-offline-context-v1';
@@ -130,7 +130,7 @@ async function connectLiveP(){
   clearTimeout(P.offlineRetry);
   if(P.statusTimer)clearInterval(P.statusTimer);
   P.statusTimer=setInterval(()=>{if(!document.hidden)refreshRuntimeP().catch(()=>{})},20000);
-  if(navigator.serviceWorker)navigator.serviceWorker.register('/aharane/studio/sw.js',{scope:'/aharane/studio/',updateViaCache:'none'}).then(reg=>reg.update().catch(()=>{})).catch(()=>{});
+  if(navigator.serviceWorker)navigator.serviceWorker.register('/aharane/studio/sw.js',{scope:'/aharane/studio/'}).catch(()=>{});
  }catch(error){
   if(error.status===401){await showLoginP();return}
   P.offline=true;
@@ -177,6 +177,132 @@ async function refreshRuntimeP(){
  }
  return P.runtime;
 }
+function systemManagementViewP(){
+ const info=P.githubInfo||{},gh=info.github||{},installed=info.installed||null,latest=info.latest||null;
+ const row=(label,value)=>'<div class="row"><span class="grow t">'+label+'</span><span class="d">'+value+'</span></div>';
+ const short=sha=>sha?escP(String(sha).slice(0,12))+'…':'Not linked';
+ const configured=Boolean(gh.configured&&gh.tokenConfigured);
+ const updateAvailable=info.updateAvailable===true;const sourceStatus=info.latestError?'Could not check':(updateAvailable?'Update available':(configured?'Current':'Connection required'));
+ const repo=gh.owner&&gh.repo?escP(gh.owner+'/'+gh.repo):'Not configured';
+ const status=P.githubError?'<p class="d" role="status">'+escP(P.githubError)+'</p>':(P.githubMessage?'<p class="d" role="status">'+escP(P.githubMessage)+'</p>':'');
+ return '<button class="btn sm" id="system-back">Back to More</button><h1 style="margin-top:14px">System management</h1><p class="sub">Application health and source updates. Your five main Studio tabs stay unchanged.</p>'+
+  '<section><h2>Application</h2><div class="card list">'+row('API',P.systemStatus?.healthy?'Healthy':'Unavailable')+row('Current version',escP(info.currentVersion||'—'))+row('Service uptime',escP(P.systemStatus?.uptimeSeconds?Math.floor(P.systemStatus.uptimeSeconds/3600)+'h '+Math.floor(P.systemStatus.uptimeSeconds%3600/60)+'m':'—'))+'</div></section>'+
+  '<section><h2>GitHub source</h2><div class="card list">'+row('Repository',repo)+row('Branch',escP(gh.branch||'main'))+row('Read-only token',gh.tokenConfigured?'Configured · hidden on server':'Not configured')+row('Installed commit',short(installed?.sha))+row('Latest commit',short(latest?.sha))+row('Source status',sourceStatus)+(info.latestError?row('GitHub check',escP(info.latestError)):'')+(latest?.message?row('Latest change',escP(latest.message)):'')+'</div></section>'+
+  '<section><h2>Connection settings</h2><form id="github-source-form" class="card" style="padding:16px">'+
+   '<label class="d" for="github-owner">Owner or organization</label><input class="field" id="github-owner" name="owner" maxlength="39" autocomplete="off" value="'+escP(gh.owner||'')+'" required>'+
+   '<label class="d" for="github-repo" style="display:block;margin-top:12px">Private repository</label><input class="field" id="github-repo" name="repo" maxlength="100" autocomplete="off" value="'+escP(gh.repo||'')+'" required>'+
+   '<label class="d" for="github-branch" style="display:block;margin-top:12px">Branch</label><input class="field" id="github-branch" name="branch" maxlength="100" autocomplete="off" value="'+escP(gh.branch||'main')+'" required>'+
+   '<label class="d" for="github-token" style="display:block;margin-top:12px">Fine-grained token · Contents read-only</label><input class="field" id="github-token" name="token" type="password" autocomplete="new-password" placeholder="'+(gh.tokenConfigured?'Saved token · leave blank to keep':'Paste read-only token')+'">'+
+   '<p class="d" style="white-space:normal;margin:10px 0 0">The token is saved on the Aharane server. It is never displayed again or sent back to this page.</p>'+
+   '<div class="btns" style="margin-top:14px"><button class="btn p" id="github-source-save">Save settings</button><button type="button" class="btn" id="github-source-test">Test connection</button></div></form></section>'+
+  '<section><h2>Update Aharane</h2><div class="card" style="padding:16px"><p class="d" style="white-space:normal">Aharane checks the configured branch, downloads that exact commit and uses the existing validated release and health-check process. The server restarts during deployment.</p>'+status+
+   '<div class="btns"><button class="btn p" id="github-source-update" '+(!configured||P.githubBusy||P.systemStatus?.deploymentInProgress?'disabled':'')+'>'+(P.githubBusy?'Updating…':'Update Aharane')+'</button>'+(gh.tokenConfigured?'<button class="btn d" id="github-source-remove">Remove token</button>':'')+'</div></div></section>'+
+  '<section><h2>Resources</h2><div class="card list">'+row('Private WhatsApp',P.systemStatus?.accounts?.private?.connected?'Connected':'Not connected')+row('Public WhatsApp',P.systemStatus?.accounts?.public?.connected?'Connected':'Not connected')+row('Memory (resident)',P.systemStatus?.memory?.rss?fsz(P.systemStatus.memory.rss):'—')+row('Heap used',P.systemStatus?.memory?.heapUsed?fsz(P.systemStatus.memory.heapUsed):'—')+row('Server disk used',P.systemStatus?.disk?.usedBytes?fsz(P.systemStatus.disk.usedBytes):'—')+row('Server disk free',P.systemStatus?.disk?.freeBytes?fsz(P.systemStatus.disk.freeBytes):'—')+'</div></section>'+
+  '<section><h2>Service controls</h2><div class="card" style="padding:16px"><p class="d" style="white-space:normal">Restart is separate from Update. It restarts the entire Aharane service without downloading source or changing the active release.</p>'+(P.systemMessage?'<p class="d" role="status">'+escP(P.systemMessage)+'</p>':'')+(P.systemError?'<p class="d" role="alert">'+escP(P.systemError)+'</p>':'')+'<div class="btns"><button class="btn" id="system-restart" '+(P.restartBusy||P.systemStatus?.deploymentInProgress?'disabled':'')+'>'+(P.restartBusy?'Restarting…':'Restart Aharane')+'</button><button class="btn" id="system-refresh">Refresh status</button></div></div></section>'+
+  '<section><h2>Available releases</h2><div class="card list">'+(P.systemReleases.length?P.systemReleases.map(item=>'<div class="row"><span class="grow"><span class="t">v'+escP(item.version)+'</span><span class="d">'+escP(item.name)+' · '+escP(new Date(item.modifiedAt).toLocaleString())+(item.active?' · Active':'')+'</span></span>'+(item.rollbackAvailable?'<button class="btn sm" data-rollback-release="'+escP(item.name)+'" '+(P.rollbackBusy||P.systemStatus?.deploymentInProgress?'disabled':'')+'>Rollback</button>':'<span class="d">Current</span>')+'</div>').join(''):'<div class="row"><span class="d">No previous release is available yet.</span></div>')+'</div></section>'+
+  '<section><h2>Deployment history</h2><div class="card list">'+(P.systemHistory.length?P.systemHistory.map(item=>'<div class="row"><span class="grow"><span class="t">'+escP(item.source||'deployment')+' · '+escP(item.status||'unknown')+(item.version?' · v'+escP(item.version):'')+'</span><span class="d" style="overflow-wrap:anywhere">'+escP(item.sourceRef?.sha||item.release||'')+' · '+escP(item.sourceRef?.branch||'')+' · '+escP(item.finishedAt||item.startedAt||'')+'</span>'+(item.sourceRef?.message?'<span class="d">Commit: '+escP(item.sourceRef.message)+'</span>':'')+(item.changedCount?'<span class="d">'+Number(item.changedCount)+' changed files'+(item.changedFiles?.length?' · '+escP(item.changedFiles.slice(0,10).join(', '))+(item.changedFiles.length>10?' … and '+(Number(item.changedCount)-10)+' more':''):'')+'</span>':'')+(item.message?'<span class="d">'+escP(item.message)+'</span>':'')+'</span></div>').join(''):'<div class="row"><span class="d">No deployment history has been recorded yet.</span></div>')+'</div></section>';
+}
+async function loadGitHubSourceP(){
+ try{P.githubInfo=await apiP('github-source/status');P.githubError='';return P.githubInfo}
+ catch(error){P.githubInfo=null;P.githubError=error.message||'GitHub source status is unavailable.';return null}
+}
+async function openSystemManagementP(){
+ S.tab='more';S.sub='system';P.githubMessage='';P.githubError='';P.systemError='';P.systemMessage='';P.githubBusy=false;P.restartBusy=false;P.rollbackBusy=false;render();
+ await loadSystemManagementDataP();render();
+}
+window.openSystemManagementP=openSystemManagementP;
+async function loadSystemManagementDataP(){
+ P.systemError='';
+ const results=await Promise.allSettled([
+  apiP('system/status'),apiP('system/releases'),apiP('system/history?limit=50'),apiP('github-source/status')
+ ]);
+ if(results[0].status==='fulfilled')P.systemStatus=results[0].value;
+ else P.systemError=results[0].reason?.message||'System status is unavailable.';
+ if(results[1].status==='fulfilled')P.systemReleases=results[1].value.releases||[];
+ else P.systemError=P.systemError||results[1].reason?.message||'Release history is unavailable.';
+ if(results[2].status==='fulfilled')P.systemHistory=results[2].value.entries||[];
+ else P.systemError=P.systemError||results[2].reason?.message||'Deployment history is unavailable.';
+ if(results[3].status==='fulfilled'){P.githubInfo=results[3].value;P.githubError=''}
+ else{P.githubInfo=null;P.githubError=results[3].reason?.message||'GitHub source status is unavailable.'}
+ return P.systemStatus;
+}
+async function pollManualRestartP(){
+ let lastError=null;
+ for(let attempt=0;attempt<90;attempt++){
+  await new Promise(resolve=>setTimeout(resolve,1200));
+  try{
+   const result=await apiP('system/status');lastError=null;P.systemStatus=result;
+   if(result.update?.source==='manual-restart'&&['succeeded','failed'].includes(result.update.status))return result.update;
+  }catch(error){lastError=error;if(error.status===401||error.status===403)throw error}
+ }
+ throw new Error(lastError?'Aharane has not returned to the Control Centre yet. Reopen System management to verify its status.':'The restart has not reported a final health status. Reopen System management before trying again.');
+}
+function bindSystemManagementActionsP(){
+ const refresh=Q('#system-refresh');if(refresh)refresh.onclick=async()=>{refresh.disabled=true;try{await loadSystemManagementDataP();render();notifyP('System status refreshed')}catch(error){notifyP(error.message)}finally{if(Q('#system-refresh'))Q('#system-refresh').disabled=false}};
+ const restart=Q('#system-restart');if(restart)restart.onclick=async()=>{
+  if(P.restartBusy)return;
+  if(!confirm('Restart the complete Aharane service? This does not install an update or change your WhatsApp sessions.'))return;
+  P.restartBusy=true;P.systemError='';P.systemMessage='Restarting Aharane…';render();
+  try{
+   await apiP('system/restart',{method:'POST',body:pack({confirm:true})});
+   const result=await pollManualRestartP();
+   if(result.status!=='succeeded')throw new Error(result.message||'Aharane did not return healthy after restart.');
+   P.systemMessage='Aharane restarted and passed its health check.';
+   await loadSystemManagementDataP();notifyP(P.systemMessage);
+  }catch(error){P.systemError=error.message||'The service restart could not be verified.';P.systemMessage='';notifyP(P.systemError)}
+  finally{P.restartBusy=false;render()}
+ };
+ document.querySelectorAll('[data-rollback-release]').forEach(button=>button.onclick=async()=>{
+  const release=button.dataset.rollbackRelease;if(P.rollbackBusy||!release)return;
+  const row=P.systemReleases.find(item=>item.name===release);
+  if(!confirm('Roll Aharane back to '+(row?.version||release)+'? The current release will be kept so you can return to it.'))return;
+  P.rollbackBusy=true;P.systemError='';P.systemMessage='Restoring the selected release…';render();
+  try{
+   await apiP('system/rollback',{method:'POST',body:pack({release,confirm:true})});
+   const result=await pollUpdateP();
+   if(result.status!=='succeeded')throw new Error(result.message||'The selected release did not pass its health check.');
+   P.systemMessage='Rollback completed and passed its health check.';
+   await refreshRuntimeP();await loadSystemManagementDataP();notifyP(P.systemMessage);
+  }catch(error){P.systemError=error.message||'Rollback could not be completed.';P.systemMessage='';notifyP(P.systemError)}
+  finally{P.rollbackBusy=false;render()}
+ });
+}
+
+function bindGitHubManagementP(){
+ bindSystemManagementActionsP();
+ const back=Q('#system-back');if(back)back.onclick=()=>{S.sub=null;render()};
+ const form=Q('#github-source-form');if(form)form.onsubmit=async event=>{
+  event.preventDefault();const button=Q('#github-source-save');if(button)button.disabled=true;
+  try{
+   await apiP('github-source/config',{method:'PUT',body:pack({owner:Q('#github-owner').value.trim(),repo:Q('#github-repo').value.trim(),branch:Q('#github-branch').value.trim()||'main',token:Q('#github-token').value.trim()})});
+   P.githubMessage='GitHub settings saved. The server kept the token private.';await loadGitHubSourceP();render();notifyP('GitHub connection settings saved');
+  }catch(error){P.githubError=error.message;render();notifyP(error.message)}
+ };
+ const test=Q('#github-source-test');if(test)test.onclick=async()=>{
+  test.disabled=true;P.githubMessage='Testing the saved GitHub connection…';
+  try{const result=await apiP('github-source/test',{method:'POST',body:pack({})});P.githubMessage='Connected to '+result.repository+' · '+result.branch+' · '+String(result.latestCommit?.sha||'').slice(0,12);await loadGitHubSourceP();render();notifyP('GitHub connection successful')}
+  catch(error){P.githubError=error.message;P.githubMessage='';render();notifyP(error.message)}
+ };
+ const update=Q('#github-source-update');if(update)update.onclick=async()=>{
+  if(P.githubBusy)return;P.githubBusy=true;P.githubError='';P.githubMessage='Checking the configured branch…';render();
+  try{
+   const result=await apiP('github-source/update',{method:'POST',body:pack({})});
+   if(result.status==='current'){P.githubMessage=result.message||'Aharane is already current.';await loadGitHubSourceP();return}
+   P.githubMessage='Downloading and validating commit '+String(result.latest?.sha||'').slice(0,12)+'…';render();
+   const final=await pollUpdateP();P.githubMessage=final.message||('Update '+final.status+'.');
+   await refreshRuntimeP();await loadSystemManagementDataP();
+   notifyP(final.message||('Aharane update '+final.status));
+  }catch(error){P.githubError=error.message||'The GitHub update did not complete.';P.githubMessage='';notifyP(P.githubError)}
+  finally{P.githubBusy=false;render()}
+ };
+ const remove=Q('#github-source-remove');if(remove)remove.onclick=async()=>{
+  if(!confirm('Remove the GitHub token saved on the Aharane server?'))return;
+  remove.disabled=true;
+  try{await apiP('github-source/credential/remove',{method:'POST',body:pack({})});P.githubMessage='The saved GitHub token was removed.';await loadGitHubSourceP();render();notifyP('GitHub token removed')}
+  catch(error){P.githubError=error.message;render();notifyP(error.message)}
+ };
+}
+
 async function refreshActivityP(){
  const r=await apiP('activity?limit=500');P.activity=r.entries||[];
  LOGS.splice(0,LOGS.length,...P.activity.map(x=>({id:x.id,ts:new Date(x.at).getTime(),lv:x.level,src:x.source,msg:x.message,det:''})));
@@ -262,14 +388,13 @@ function updateUploadProgressP(){
 }
 async function uploadZipP(file){
  if(file.size<22||file.size>50*1024*1024)throw new Error('ZIP files must be no larger than 50 MB.');
- const count=Math.ceil(file.size/1048576),id=crypto.randomUUID();let uploadStarted=false;
+ const count=Math.ceil(file.size/1048576);
  P.uploadProgress={filename:file.name,completed:0,total:count,stage:'preparing'};updateUploadProgressP();
  try{
   const digest=await crypto.subtle.digest('SHA-256',await file.arrayBuffer());
-  const sum=[...new Uint8Array(digest)].map(x=>x.toString(16).padStart(2,'0')).join('');
+  const sum=[...new Uint8Array(digest)].map(x=>x.toString(16).padStart(2,'0')).join(''),id=crypto.randomUUID();
   P.uploadProgress.stage='uploading';updateUploadProgressP();
   await apiP('update/upload/start',{method:'POST',body:pack({updateId:id,filename:file.name,size:file.size,totalChunks:count,sha256:sum})});
-  uploadStarted=true;
   for(let i=0;i<count;i++){
    const bytes=new Uint8Array(await file.slice(i*1048576,(i+1)*1048576).arrayBuffer());let binary='';
    for(let j=0;j<bytes.length;j+=0x8000)binary+=String.fromCharCode(...bytes.subarray(j,j+0x8000));
@@ -278,11 +403,7 @@ async function uploadZipP(file){
   }
   P.uploadProgress.stage='validating';updateUploadProgressP();
   const result=await apiP('update/validate',{method:'POST',body:pack({updateId:id})});
-  uploadStarted=false;
   P.packages=await loadPackagesP();return result;
- }catch(error){
-  if(uploadStarted)await apiP('update/upload/abort',{method:'POST',body:pack({updateId:id})}).catch(()=>{});
-  throw error;
  }finally{P.uploadProgress=null;updateUploadProgressP()}
 }
 async function pollUpdateP(){
@@ -291,6 +412,7 @@ async function pollUpdateP(){
   await new Promise(r=>setTimeout(r,2000));
   try{
    const status=await apiP('update/status');
+   if(S.tab==='more'&&S.sub==='system'&&status.update?.source==='github'){const labels={downloading:'Downloading source from GitHub…',validating:'Validating the downloaded source…',preparing:'Preparing the new release and installing production dependencies…','awaiting-healthcheck':'Restarting Aharane and checking its health…'};const stage=labels[status.update.status];if(stage&&P.githubMessage!==stage){P.githubMessage=stage;render()}}
    lastError=null;
    if(['succeeded','failed','rolled_back','rollback_failed'].includes(status.update?.status))return status.update;
   }catch(error){
@@ -311,7 +433,7 @@ async function deployPackageP(id){
 function packagePageP(){
  const rows=P.packages.map(p=>'<div class="row"><span class="ic">'+ico('file')+'</span><span class="grow"><div class="t">'+escP(p.filename)+'</div><div class="d">v'+escP(p.version)+' · '+Number(p.fileCount||0)+' files</div></span><button class="more" data-package="'+escP(p.updateId)+'">⋮</button></div>').join('');
  const body=P.packageError?'<div class="empty">Saved packages could not be loaded: '+escP(P.packageError)+'<div class="btns"><button class="btn sm" id="prod-retry-packages">Retry</button></div></div>':(rows||'<div class="empty">No ZIP update packages saved.</div>');
- return '<button class="btn sm" onclick="S.path=[];render()">Back to files</button><h1 style="margin-top:14px">Update packages</h1><p class="sub">Upload an Aharane update ZIP (up to 50 MB), validate it, then use the three-dot menu to update the bot.</p><div class="btns" style="margin:12px 0"><button class="btn p sm" type="button" id="prod-upload-update-package">Upload ZIP package</button></div><div class="card list">'+body+'</div>';
+ return '<button class="btn sm" onclick="S.path=[];render()">Back to files</button><h1 style="margin-top:14px">Update packages</h1><p class="sub">Validated Aharane ZIP packages. Use the three-dot menu to update the bot.</p><div class="card list">'+body+'</div>';
 }
 window.openPackagePageP=()=>{S.path=['updates'];S.ed=false;render()};
 async function applyFilesP(){
@@ -992,11 +1114,13 @@ async function resetAppSourceP(){
 }
 function moreViewP(){
  if(S.sub==='source')return appSourceViewP();
+ if(S.sub==='system')return systemManagementViewP();
  const item=(name,detail,action)=>'<button class="row" '+action+'><span class="grow"><span class="t">'+name+'</span><span class="d">'+detail+'</span></span><span aria-hidden="true">›</span></button>';
  const section=(name,rows)=>'<section><h2>'+name+'</h2><div class="card list">'+rows+'</div></section>';
  const localSource=item('Studio source','Edit the interface on this device',P.offline?'id="offline-open-source"':'id="open-app-source"');
  if(P.offline)return '<h1>More</h1><p class="sub">Offline · Device tools are available.</p><div class="more-grid">'+section('Development',localSource)+'</div>';
  return '<h1>More</h1><div class="more-grid">'+
+  section('System',item('System management','Application status and GitHub source updates','onclick="openSystemManagementP()"'))+
   section('Settings',item('Accounts &amp; owners','Manage the two WhatsApp identities','onclick="openAcc()"')+item('Appearance','Theme, density and editor preferences','onclick="openAp()"'))+
   section('Runtime',item('Activity and logs','Inspect recent events and errors','onclick="openAct()"')+item('Storage information','Disk space and saved media','onclick="openStor()"'))+
   section('Development',item('Visual command builder','Edit command workflows','onclick="openWebCommandBuilder()"')+item('Engine library','Manage reusable capabilities','onclick="openWebEngineLibrary(\'files\')"')+localSource)+
@@ -1713,6 +1837,7 @@ async function openChatSearchHitP(jid,before){
 }
 async function accountActionP(id,action){try{await apiP('accounts/'+id+'/'+action,{method:'POST',body:pack({})});await refreshRuntimeP();render();notifyP('Account '+action+' requested')}catch(error){notifyP(error.message)}}
 function bindProductionP(){
+ bindGitHubManagementP();
  window.AharaneActivity?.bind();
  const tools=Q('#inbox-tools');if(tools)tools.onclick=()=>{sheet('<h3>Inbox tools</h3><div class="card list"><button class="row" id="inbox-outbox">Outbox and retries</button><button class="row" id="inbox-starred">Starred messages</button><button class="row" id="inbox-appearance">Chat appearance</button></div><button class="btn" onclick="closeSheet()">Close</button>');Q('#inbox-outbox').onclick=openOutboxP;Q('#inbox-starred').onclick=openStarredMessagesP;Q('#inbox-appearance').onclick=openChatAppearanceP};
  const exportSource=Q('#export-bot-source');if(exportSource)exportSource.onclick=()=>exportBotSourceP(exportSource);
@@ -1764,7 +1889,6 @@ function bindProductionP(){
  const restoreDevice=Q('#prod-restore-device-draft');if(restoreDevice)restoreDevice.onclick=restoreDeviceDraftP;
  const keepServer=Q('#prod-keep-server-version');if(keepServer)keepServer.onclick=keepServerFileP;
  const down=Q('#prod-file-download');if(down)down.onclick=()=>downloadSourceFileP(S.cur,S.cur.split('/').pop()).catch(e=>notifyP(e.message));
- const packageUpload=Q('#prod-upload-update-package');if(packageUpload)packageUpload.onclick=()=>Q('#upl')?.click();
  const upload=Q('#upl');if(upload)upload.onchange=async e=>{
   const files=[...e.target.files];e.target.value='';
   for(const file of files){
@@ -1778,7 +1902,7 @@ function bindProductionP(){
     }
    }catch(error){notifyP(error.message)}
   }
-  try{if(S.path[0]!=='updates')await loadTreeP(currentPathP());P.packages=await loadPackagesP();P.packageError='';P.filesError='';render()}
+  try{await loadTreeP(currentPathP());P.packages=await loadPackagesP();P.packageError='';P.filesError='';render()}
   catch(error){P.packageError=error.message;notifyP(error.message)}
  };
  const search=Q('#cq');if(search)search.oninput=()=>{S.cq=search.value;scheduleChatSearchP(search.value)};
@@ -2295,7 +2419,7 @@ function injectStyleP(){
  document.head.appendChild(style);
 }
 async function bootP(){
- if(navigator.serviceWorker)navigator.serviceWorker.register('/aharane/studio/sw.js',{scope:'/aharane/studio/',updateViaCache:'none'}).then(reg=>reg.update().catch(()=>{})).catch(()=>{});
+ if(navigator.serviceWorker)navigator.serviceWorker.register('/aharane/studio/sw.js',{scope:'/aharane/studio/'}).catch(()=>{});
  try{
   injectStyleP();installBridgeP();
   const auth=await apiP('auth/status');

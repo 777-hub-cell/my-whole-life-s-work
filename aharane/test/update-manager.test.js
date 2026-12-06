@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { normalizeUpdatePath, validateUpdateManifest } from '../src/update-manager.js'
+import { normalizeUpdatePath, summarizeUpdateChanges, validateUpdateManifest } from '../src/update-manager.js'
 
 const validPackage = {
   name: 'aharane-whatsapp-bot',
@@ -78,4 +78,38 @@ test('rejects packages without the Aharane marker, matching version or pinned Ba
 
 test('rejects a second transport alongside the reviewed fork', () => {
   assert.throws(() => validateUpdateManifest(validManifest, { ...validPackage, dependencies: { ...validPackage.dependencies, '@whiskeysockets/baileys': '7.0.0-rc14' } }))
+})
+
+test('summarizes object-shaped update diffs for deployment history', () => {
+  assert.deepEqual(summarizeUpdateChanges({
+    added: [{ path: 'src/new.js', size: 12 }],
+    replaced: [{ path: 'src/changed.js', size: 24, previousSize: 20 }],
+    removed: ['src/old.js'],
+    counts: { added: 2, replaced: 3, removed: 4 },
+  }), {
+    changedFiles: ['src/new.js', 'src/changed.js', 'src/old.js'],
+    changedCount: 9,
+  })
+})
+
+test('retains support for array-shaped legacy change metadata', () => {
+  assert.deepEqual(summarizeUpdateChanges([
+    { path: 'src/one.js' },
+    { path: 'src/two.js' },
+  ]), {
+    changedFiles: ['src/one.js', 'src/two.js'],
+    changedCount: 2,
+  })
+})
+
+test('ignores malformed change-summary fields safely', () => {
+  assert.deepEqual(summarizeUpdateChanges({
+    added: { path: 'not-an-array.js' },
+    replaced: null,
+    removed: 42,
+    counts: { added: 'invalid', replaced: -2, removed: 1 },
+  }), {
+    changedFiles: [],
+    changedCount: 1,
+  })
 })

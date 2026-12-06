@@ -127,34 +127,36 @@ test('storage failure is visible, shutdown presses it to completion and a succes
   assert.equal(runtime.snapshot().accounts.private.credentialPersistence,'saved')
 })
 
-test('queued lifecycle work keeps live, history and updates in order; one saturated account leaves the other available', async t => {
-  let release
-  const block = new Promise(resolve=>{release=resolve})
+test('live incoming messages bypass blocked history work and queue saturation stays account-local', async t => {
+  let releaseHistory
+  const historyBlock = new Promise(resolve=>{releaseHistory=resolve})
   const seen=[]
   const { runtime }=await setup(t,{
     ingestionQueueLimit:2,
-    onMessages:async({sessionId,event})=>{
-      seen.push(sessionId+' live '+event.messages.join(','))
-      if(sessionId==='private')await block
+    onMessages:async({sessionId,event})=>{seen.push(sessionId+' live '+event.messages.join(','))},
+    onHistoryMessages:async({sessionId,messages})=>{
+      seen.push(sessionId+' history '+messages.join(','))
+      if(sessionId==='private'&&messages[0]==='x')await historyBlock
     },
-    onHistoryMessages:async({sessionId,messages})=>{seen.push(sessionId+' history '+messages.join(','))},
     onMessageUpdates:async()=>{seen.push('updated')},
   })
   const [a,b]=await Promise.all([runtime.start('private'),runtime.start('public')])
-  a.ev.emit('messages.upsert',{type:'notify',messages:['a','b']})
-  await until(()=>seen.length===1)
   a.ev.emit('messages.upsert',{type:'append',messages:['x']})
+  await until(()=>seen.includes('private history x'))
+  a.ev.emit('messages.upsert',{type:'notify',messages:['a','b']})
+  await until(()=>seen.includes('private live a,b'))
   a.ev.emit('messages.upsert',{type:'notify',requestId:'resend',messages:['y']})
   a.ev.emit('messages.update',[{}])
+  a.ev.emit('messages.delete',{keys:[]})
   b.ev.emit('messages.upsert',{type:'notify',messages:['d']})
-  await until(()=>seen.length===2)
+  await until(()=>seen.includes('public live d'))
   const snapshot=runtime.snapshot().accounts.private.ingestion
   assert.equal(snapshot.highWater,2)
   assert.equal(snapshot.rejectedBatches,1)
   assert.equal(snapshot.rejectedItems,1)
-  release()
+  releaseHistory()
   await runtime.shutdown()
-  assert.deepEqual(seen,['private live a,b','public live d','private history x','private history y'])
+  assert.deepEqual(seen,['private history x','private live a,b','public live d','private history y','updated'])
   assert.equal(runtime.snapshot().accounts.private.ingestion.completedBatches,3)
 })
 

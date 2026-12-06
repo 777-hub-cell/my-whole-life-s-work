@@ -85,7 +85,9 @@ Keep `/aharane/studio/`, `/aharane/api/*` and `/aharane/ws` on the same HTTPS or
 
 The service worker precaches local assets, leaves private API traffic out of shared HTTP caches, and waits for explicit activation of a new shell. Conversations and supported media use an encrypted IndexedDB cache. Device source edits override editable source paths only. Recovery at `/aharane/studio/recover.html` is not itself overridable.
 
-Server file editing stages a separate release, verifies hashes and preserves the running release. Existing ZIP validation, update deployment, rollback and source-export flows are retained. This ZIP is a complete source distribution, not a command to deploy or change the live service. No deployment was performed.
+Server file editing stages a separate release, verifies hashes and preserves the running release. Existing ZIP validation and manual editing remain available as fallback paths. The **More → System management** page adds a private-GitHub source connection, exact-commit updates, whole-service restart, release inventory, deployment history and health-checked rollback. The updater keeps its fine-grained read-only GitHub token in the server data directory, separate from the standard ENV editor. It downloads the selected branch head by full commit SHA and passes the contents through the existing ZIP safety validator and release activation flow. See [GitHub source updates](docs/GITHUB-SOURCE-UPDATES.md) for token setup and the one-time bootstrap procedure.
+
+A source distribution and a separate bootstrap update package are provided with this integration. The source distribution is for creating the standalone private Aharane repository; the bootstrap package is for an already-installed Aharane instance that needs these new management routes. Neither package changes GitHub or Azure merely by being downloaded.
 
 ## Limits and operational notes
 

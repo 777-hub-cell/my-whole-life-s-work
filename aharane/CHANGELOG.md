@@ -1,5 +1,14 @@
 # Changelog
 
+## GitHub source updates and System Management — 2026-12-06
+- Add private GitHub repository configuration with a server-only fine-grained read-only token stored outside the normal ENV editor.
+- Add commit-pinned GitHub archive retrieval with redirect-host validation, token isolation, source-root stripping and the existing ZIP update validator.
+- Add More → System management with application/resource status, full-service restart, release inventory, deployment history and health-checked rollback.
+- Preserve the five main Studio tabs, Node Studio's own Developer area, ZIP update and manual Files Manager workflows.
+- Add root-level `aharane-update.json` matching the existing package version.
+- Add focused tests for history persistence, archive path handling and GitHub token/download safety.
+- Keep the public demo verification key in the standalone source project but explicitly exclude it from live server releases.
+
 ## Chat-storage and memory diagnostics — 2026-12-06
 - Add opt-in `AHARANE_CHAT_STORAGE=false` mode to stop persisting chat message history while keeping commands and account operations available.
 - Report the storage mode in the authenticated Studio snapshot and hide chat-only screens when history storage is disabled.

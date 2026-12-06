@@ -1,22 +1,37 @@
 import { APP_BASE, CURRENT_RELEASE, DATA_DIR, DEPLOY_LOCK_DIR, MANUAL_EDIT_STATE_FILE, MAX_SOURCE_FILE_BYTES, RELEASES_DIR, SOURCE_DIRS, SOURCE_EXTENSIONS, SOURCE_ROOT_FILES, UPDATE_DIR, UPDATE_STATE_FILE, UPLOADS_DIR, execFileAsync, isSourceAsset, logger } from './config.js'
-import { compareUpdateContents, extractUpdateArchive, inspectUpdateArchive, normalizeUpdatePath } from './update-manager.js'
+import { compareUpdateContents, extractUpdateArchive, inspectUpdateArchive, summarizeUpdateChanges, normalizeUpdatePath } from './update-manager.js'
 import { createHash, randomUUID } from 'node:crypto'
 import { createReadStream } from 'node:fs'
+import { createDeploymentHistoryStore } from './deployment-history.js'
 import { appendFile, cp, lstat, mkdir, readFile, readdir, realpath, rename, rm, stat, symlink, writeFile } from 'node:fs/promises'
 import { dirname, extname, isAbsolute, join, relative, sep } from 'node:path'
 
 // Source workspace, manual edits and ZIP update/deploy workflow.
 export function createUpdateService(ctx) {
+  const deploymentHistory = createDeploymentHistoryStore({ dataDir: DATA_DIR, maxEntries: 250 })
   async function readJsonFile(filePath) {
     try { return JSON.parse(await readFile(filePath, 'utf8')) }
     catch { return null }
   }
 
   async function writeJsonAtomic(filePath, value) {
+    if (filePath === UPDATE_STATE_FILE) {
+      const previousState = await readJsonFile(UPDATE_STATE_FILE)
+      if (previousState?.updateId && previousState?.source && previousState?.status) {
+        await deploymentHistory.upsert(previousState).catch(error => {
+          logger.warn({ event: 'deployment-history.sync-before-state-write-failed', error: String(error?.message || error).slice(0, 180) })
+        })
+      }
+    }
     await mkdir(dirname(filePath), { recursive: true, mode: 0o700 })
     const temporary = filePath + '.tmp-' + randomUUID()
     await writeFile(temporary, JSON.stringify(value, null, 2), { mode: 0o600, flag: 'wx' })
     await rename(temporary, filePath)
+    if (filePath === UPDATE_STATE_FILE && value?.updateId && value?.source && value?.status) {
+      await deploymentHistory.upsert(value).catch(error => {
+        logger.warn({ event: 'deployment-history.state-write-failed', error: String(error?.message || error).slice(0, 180) })
+      })
+    }
   }
   async function acquireDeployLock(source) {
     try { await mkdir(DEPLOY_LOCK_DIR, { mode: 0o700 }) }
@@ -539,7 +554,7 @@ export function createUpdateService(ctx) {
       throw new Error('The stored ZIP package failed its SHA-256 integrity check.')
     }
 
-    const inspection = await inspectUpdateArchive(archivePath)
+    const inspection = await inspectUpdateArchive(archivePath, { stripRootDirectory: metadata.stripRootDirectory === true })
     const releaseDirectory = await currentReleaseDirectory()
     const changes = await compareUpdateContents(releaseDirectory, inspection.files)
     metadata.status = 'validated'
@@ -556,16 +571,20 @@ export function createUpdateService(ctx) {
     }
     return { metadata, inspection, changes }
   }
-  async function activatePreparedUpdate(updateId, releaseDirectory, previousRelease, manifest) {
+  async function activatePreparedUpdate(updateId, releaseDirectory, previousRelease, manifest, metadata = {}) {
     const state = {
       status: 'awaiting-healthcheck',
       updateId,
       version: manifest.bot_version,
+      source: metadata.source || 'zip',
+      sourceRef: metadata.sourceRef || null,
       previousRelease,
       candidateRelease: releaseDirectory,
       startedAt: new Date().toISOString(),
     }
     await writeJsonAtomic(UPDATE_STATE_FILE, state)
+    const changeSummary = summarizeUpdateChanges(metadata.changes)
+    await deploymentHistory.upsert({ updateId, status: 'awaiting-healthcheck', source: metadata.source || 'zip', sourceRef: metadata.sourceRef || null, version: manifest.bot_version, previousRelease, release: releaseDirectory, startedAt: state.startedAt, changedFiles: changeSummary.changedFiles, changedCount: changeSummary.changedCount })
     const nextLink = join(APP_BASE, '.current-next-' + randomUUID())
     await symlink(releaseDirectory, nextLink, 'dir')
     await rename(nextLink, CURRENT_RELEASE)
@@ -580,7 +599,7 @@ export function createUpdateService(ctx) {
     try {
       if (!metadata || metadata.status !== 'validated') throw new Error('The ZIP has not passed validation.')
       const archivePath = join(directory, 'update.zip')
-      const inspection = await inspectUpdateArchive(archivePath)
+      const inspection = await inspectUpdateArchive(archivePath, { stripRootDirectory: metadata.stripRootDirectory === true })
       if (inspection.manifest.bot_version !== metadata.inspection?.manifest?.bot_version) {
         throw new Error('The validated ZIP changed before deployment.')
       }
@@ -590,7 +609,7 @@ export function createUpdateService(ctx) {
       releaseDirectory = join(RELEASES_DIR, `zip-${version}-${Date.now()}-${updateId.slice(0, 8)}`)
       await mkdir(RELEASES_DIR, { recursive: true, mode: 0o750 })
       await mkdir(releaseDirectory, { mode: 0o750 })
-      await extractUpdateArchive(archivePath, releaseDirectory)
+      await extractUpdateArchive(archivePath, releaseDirectory, { stripRootDirectory: metadata.stripRootDirectory === true })
 
       const packageJson = JSON.parse(await readFile(join(releaseDirectory, 'package.json'), 'utf8'))
       const hasLockfile = Boolean(await stat(join(releaseDirectory, 'package-lock.json')).catch(() => null))
@@ -616,17 +635,16 @@ export function createUpdateService(ctx) {
         timeout: 15_000,
         maxBuffer: 1024 * 1024,
       })
-      await writeFile(join(releaseDirectory, '.deployed-source-ref'), `zip:${inspection.manifest.bot_version}\n`, { mode: 0o440 })
-      await activatePreparedUpdate(updateId, releaseDirectory, previousRelease, inspection.manifest)
+      const deployedRef = metadata.source === 'github' && /^[a-f0-9]{40,64}$/i.test(String(metadata.sourceRef?.sha || ''))
+        ? `github:${metadata.sourceRef.owner}/${metadata.sourceRef.repo}@${metadata.sourceRef.sha.toLowerCase()}\n`
+        : `zip:${inspection.manifest.bot_version}\n`
+      await writeFile(join(releaseDirectory, '.deployed-source-ref'), deployedRef, { mode: 0o440 })
+      await activatePreparedUpdate(updateId, releaseDirectory, previousRelease, inspection.manifest, metadata)
     } catch (error) {
       if (releaseDirectory) await rm(releaseDirectory, { recursive: true, force: true }).catch(() => {})
-      await writeJsonAtomic(UPDATE_STATE_FILE, {
-        status: 'failed',
-        updateId,
-        version: metadata?.inspection?.manifest?.bot_version || null,
-        message: String(error?.message || 'Update preparation failed').slice(0, 300),
-        finishedAt: new Date().toISOString(),
-      }).catch(() => {})
+      const failedState = { status: 'failed', source: metadata?.source || 'zip', sourceRef: metadata?.sourceRef || null, updateId, version: metadata?.inspection?.manifest?.bot_version || null, message: String(error?.message || 'Update preparation failed').slice(0, 300), finishedAt: new Date().toISOString() }
+      await writeJsonAtomic(UPDATE_STATE_FILE, failedState).catch(() => {})
+      await deploymentHistory.upsert({ ...failedState, release: releaseDirectory }).catch(() => {})
       logger.error({ event: 'update.preparation-failed', message: String(error?.message || 'unknown').slice(0, 200) })
       ctx.updateInProgress = false
       await releaseDeployLock().catch(() => {})
@@ -673,5 +691,5 @@ export function createUpdateService(ctx) {
     })
   }
 
-  return { assembleUpdateArchive, currentBotVersion, currentReleaseDirectory, currentUpdateState, ensureManualEditBackup, listSourceFiles, prepareAndActivateUpdate, readJsonFile, recordManualEdit, recordManualEdits, recoverStaleManualEditWorkspace, safeSourceTarget, serializeSourceMutations, setDeployLockSource, sourcePathError, sourceWorkspaceDirectory, uploadDirectory, validUpdateId, validateManualEditWorkspaceFiles, validateSourceContent, writeJsonAtomic }
+  return { assembleUpdateArchive, currentBotVersion, currentReleaseDirectory, currentUpdateState, deploymentHistory, ensureManualEditBackup, listSourceFiles, prepareAndActivateUpdate, readJsonFile, recordManualEdit, recordManualEdits, recoverStaleManualEditWorkspace, releaseDeployLock, safeSourceTarget, serializeSourceMutations, setDeployLockSource, sourcePathError, sourceWorkspaceDirectory, uploadDirectory, validUpdateId, validateManualEditWorkspaceFiles, validateSourceContent, writeJsonAtomic }
 }

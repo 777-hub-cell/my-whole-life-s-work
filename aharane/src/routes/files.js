@@ -612,6 +612,8 @@ export function registerFileRoutes(app, ctx) {
         source: 'manual-files',
         updateId,
         version: await currentBotVersion(),
+        changedCount: manual.modifiedPaths.length,
+        changedFiles: manual.modifiedPaths.slice(0, 100).map(item => String(item?.path || '').slice(0, 200)),
         previousRelease: current,
         candidateRelease: actualWorkspace,
         startedAt: new Date().toISOString(),

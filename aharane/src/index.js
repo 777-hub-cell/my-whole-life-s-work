@@ -326,6 +326,7 @@ async function executeScheduledWorkflow(schedule) {
 const SETTINGS_FILE = join(DATA_DIR, 'studio-settings.json')
 const CHAT_WALLPAPER_FILE = join(DATA_DIR, 'chat-wallpaper')
 let studioSettings = await loadStudioSettings(SETTINGS_FILE)
+logger.info({ event: 'command.prefixes', private: commandPrefixFor('private'), public: commandPrefixFor('public') })
 let accountRuntime = null
 let publicCommandRegistry = null
 let privateCommandRegistry = null
@@ -575,6 +576,7 @@ if (process.env.AHARANE_COMMAND_AUTORELOAD !== 'false') {
 }
 
 logger.info({ event: 'whatsapp.transport-configured', connectTimeoutMs: WHATSAPP_CONNECT_TIMEOUT_MS, readinessTimeoutMs: WHATSAPP_CONNECT_TIMEOUT_MS + 10_000, addressFamily: 4 })
+const SYNC_HISTORY_ENABLED = ['true', '1', 'yes', 'on'].includes(String(process.env.AHARANE_SYNC_HISTORY || '').trim().toLowerCase())
 accountRuntime = createAccountRuntime({
   authDirs: { public: AUTH_DIR, private: PRIVATE_AUTH_DIR },
   loadAuthState: useMultiFileAuthState,
@@ -598,6 +600,10 @@ accountRuntime = createAccountRuntime({
         browser: Browsers.macOS('Chrome'),
         markOnlineOnConnect: false,
         syncFullHistory: false,
+        // Once an account is linked, stop asking WhatsApp for old chat history: it costs CPU,
+        // memory and disk on small hosts. A brand-new link still syncs so contact and LID
+        // mappings are created. Set AHARANE_SYNC_HISTORY=true to sync history again.
+        shouldSyncHistoryMessage: () => SYNC_HISTORY_ENABLED || !auth?.state?.creds?.me,
         // Keep Baileys' default selective history policy. Disabling all sync
         // prevents initial LID mappings and can destabilize fresh WhatsApp links.
         // Baileys 0.5.6 calls messageRetryManager.flushAll() on close, but that

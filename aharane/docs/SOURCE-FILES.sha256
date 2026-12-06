@@ -366,7 +366,7 @@ fc99f732e9fadaec25a38a9343e6d0e52de1e1db7bce883fc47c765e2c738427  ./src/saved-co
 301bd30835fae7f0320a6b4fbaa30108c532f90fb9975cad3de7e02d2cdfee25  ./src/source-export.js
 de446df6f743c53634caef827644e48e36a7114d25225f4f40727a511f5add27  ./src/studio-settings.js
 c9989da806666adc122572209c0a4868b0c8357a74e77ba6ac116ec50fa83b83  ./src/update-manager.js
-c1e0713162ed767fadb3d0f5a044edd82d957c275ce47b93a603c05111275195  ./src/update-service.js
+09a33796a675ba6288529bae8cfe51a3d61a88e4f058a873f48e96bccda50f4d  ./src/update-service.js
 7b2ee8ce49543abc2a159fdad9feddd995be58457ea63b389ec4ee9fab301abb  ./src/visual-command-builder.js
 5782ff06ae2aa6076bb8aca8ba58f52be918320885cefe5d0264d88a215d92d5  ./src/whatsapp-capabilities.js
 fa499fe98e2a1224071d8d5d9818b889720a893f894e9c0ab0dd98c757435d62  ./test/account-runtime.test.js

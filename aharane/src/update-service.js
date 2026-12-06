@@ -1,5 +1,5 @@
 import { APP_BASE, CURRENT_RELEASE, DATA_DIR, DEPLOY_LOCK_DIR, MANUAL_EDIT_STATE_FILE, MAX_SOURCE_FILE_BYTES, RELEASES_DIR, SOURCE_DIRS, SOURCE_EXTENSIONS, SOURCE_ROOT_FILES, UPDATE_DIR, UPDATE_STATE_FILE, UPLOADS_DIR, execFileAsync, isSourceAsset, logger } from './config.js'
-import { compareUpdateContents, extractUpdateArchive, inspectUpdateArchive, normalizeUpdatePath, summarizeUpdateChanges } from './update-manager.js'
+import { compareUpdateContents, extractUpdateArchive, inspectUpdateArchive, summarizeUpdateChanges, normalizeUpdatePath } from './update-manager.js'
 import { createHash, randomUUID } from 'node:crypto'
 import { createReadStream } from 'node:fs'
 import { createDeploymentHistoryStore } from './deployment-history.js'

@@ -130,7 +130,7 @@ async function connectLiveP(){
   clearTimeout(P.offlineRetry);
   if(P.statusTimer)clearInterval(P.statusTimer);
   P.statusTimer=setInterval(()=>{if(!document.hidden)refreshRuntimeP().catch(()=>{})},20000);
-  if(navigator.serviceWorker)navigator.serviceWorker.register('/aharane/studio/sw.js',{scope:'/aharane/studio/'}).catch(()=>{});
+  if(navigator.serviceWorker)navigator.serviceWorker.register('/aharane/studio/sw.js',{scope:'/aharane/studio/',updateViaCache:'none'}).then(reg=>reg.update().catch(()=>{})).catch(()=>{});
  }catch(error){
   if(error.status===401){await showLoginP();return}
   P.offline=true;
@@ -262,13 +262,14 @@ function updateUploadProgressP(){
 }
 async function uploadZipP(file){
  if(file.size<22||file.size>50*1024*1024)throw new Error('ZIP files must be no larger than 50 MB.');
- const count=Math.ceil(file.size/1048576);
+ const count=Math.ceil(file.size/1048576),id=crypto.randomUUID();let uploadStarted=false;
  P.uploadProgress={filename:file.name,completed:0,total:count,stage:'preparing'};updateUploadProgressP();
  try{
   const digest=await crypto.subtle.digest('SHA-256',await file.arrayBuffer());
-  const sum=[...new Uint8Array(digest)].map(x=>x.toString(16).padStart(2,'0')).join(''),id=crypto.randomUUID();
+  const sum=[...new Uint8Array(digest)].map(x=>x.toString(16).padStart(2,'0')).join('');
   P.uploadProgress.stage='uploading';updateUploadProgressP();
   await apiP('update/upload/start',{method:'POST',body:pack({updateId:id,filename:file.name,size:file.size,totalChunks:count,sha256:sum})});
+  uploadStarted=true;
   for(let i=0;i<count;i++){
    const bytes=new Uint8Array(await file.slice(i*1048576,(i+1)*1048576).arrayBuffer());let binary='';
    for(let j=0;j<bytes.length;j+=0x8000)binary+=String.fromCharCode(...bytes.subarray(j,j+0x8000));
@@ -277,7 +278,11 @@ async function uploadZipP(file){
   }
   P.uploadProgress.stage='validating';updateUploadProgressP();
   const result=await apiP('update/validate',{method:'POST',body:pack({updateId:id})});
+  uploadStarted=false;
   P.packages=await loadPackagesP();return result;
+ }catch(error){
+  if(uploadStarted)await apiP('update/upload/abort',{method:'POST',body:pack({updateId:id})}).catch(()=>{});
+  throw error;
  }finally{P.uploadProgress=null;updateUploadProgressP()}
 }
 async function pollUpdateP(){
@@ -306,7 +311,7 @@ async function deployPackageP(id){
 function packagePageP(){
  const rows=P.packages.map(p=>'<div class="row"><span class="ic">'+ico('file')+'</span><span class="grow"><div class="t">'+escP(p.filename)+'</div><div class="d">v'+escP(p.version)+' · '+Number(p.fileCount||0)+' files</div></span><button class="more" data-package="'+escP(p.updateId)+'">⋮</button></div>').join('');
  const body=P.packageError?'<div class="empty">Saved packages could not be loaded: '+escP(P.packageError)+'<div class="btns"><button class="btn sm" id="prod-retry-packages">Retry</button></div></div>':(rows||'<div class="empty">No ZIP update packages saved.</div>');
- return '<button class="btn sm" onclick="S.path=[];render()">Back to files</button><h1 style="margin-top:14px">Update packages</h1><p class="sub">Validated Aharane ZIP packages. Use the three-dot menu to update the bot.</p><div class="card list">'+body+'</div>';
+ return '<button class="btn sm" onclick="S.path=[];render()">Back to files</button><h1 style="margin-top:14px">Update packages</h1><p class="sub">Upload an Aharane update ZIP (up to 50 MB), validate it, then use the three-dot menu to update the bot.</p><div class="btns" style="margin:12px 0"><button class="btn p sm" type="button" id="prod-upload-update-package">Upload ZIP package</button></div><div class="card list">'+body+'</div>';
 }
 window.openPackagePageP=()=>{S.path=['updates'];S.ed=false;render()};
 async function applyFilesP(){
@@ -1759,6 +1764,7 @@ function bindProductionP(){
  const restoreDevice=Q('#prod-restore-device-draft');if(restoreDevice)restoreDevice.onclick=restoreDeviceDraftP;
  const keepServer=Q('#prod-keep-server-version');if(keepServer)keepServer.onclick=keepServerFileP;
  const down=Q('#prod-file-download');if(down)down.onclick=()=>downloadSourceFileP(S.cur,S.cur.split('/').pop()).catch(e=>notifyP(e.message));
+ const packageUpload=Q('#prod-upload-update-package');if(packageUpload)packageUpload.onclick=()=>Q('#upl')?.click();
  const upload=Q('#upl');if(upload)upload.onchange=async e=>{
   const files=[...e.target.files];e.target.value='';
   for(const file of files){
@@ -1772,7 +1778,7 @@ function bindProductionP(){
     }
    }catch(error){notifyP(error.message)}
   }
-  try{await loadTreeP(currentPathP());P.packages=await loadPackagesP();P.packageError='';P.filesError='';render()}
+  try{if(S.path[0]!=='updates')await loadTreeP(currentPathP());P.packages=await loadPackagesP();P.packageError='';P.filesError='';render()}
   catch(error){P.packageError=error.message;notifyP(error.message)}
  };
  const search=Q('#cq');if(search)search.oninput=()=>{S.cq=search.value;scheduleChatSearchP(search.value)};
@@ -2289,7 +2295,7 @@ function injectStyleP(){
  document.head.appendChild(style);
 }
 async function bootP(){
- if(navigator.serviceWorker)navigator.serviceWorker.register('/aharane/studio/sw.js',{scope:'/aharane/studio/'}).catch(()=>{});
+ if(navigator.serviceWorker)navigator.serviceWorker.register('/aharane/studio/sw.js',{scope:'/aharane/studio/',updateViaCache:'none'}).then(reg=>reg.update().catch(()=>{})).catch(()=>{});
  try{
   injectStyleP();installBridgeP();
   const auth=await apiP('auth/status');

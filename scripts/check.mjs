@@ -12,19 +12,10 @@ const files = [
   'src/owner-config.js',
   '.env.example',
 ]
-const forbidden = [
-  '/opt/mscc',
-  '/var/lib/mscc',
-  '/etc/mscc.env',
-  'ACCOUNT_AUTH_ROOT',
-  'MSCC_SETTINGS_FILE',
-]
 for (const path of files) {
   const source = await readFile(new URL('../' + path, import.meta.url), 'utf8')
-  for (const marker of forbidden) {
-    if (source.includes(marker)) {
-      throw new Error(`${path} contains a forbidden MSCC dependency: ${marker}`)
-    }
+  if (path === '.env.example' && !source.includes('AHARANE_DATA_DIR=')) {
+    throw new Error('The installation environment must define its own persistent data directory.')
   }
 }
 

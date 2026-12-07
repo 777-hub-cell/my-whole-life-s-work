@@ -3,6 +3,7 @@ import { personKeyFrom } from '../lib/chatbot/memory.js'
 import { wantsSpeech } from '../lib/chatbot/speech.js'
 import { formatSummaryReply, parseHours, parseSummaryRequest } from '../lib/chatbot/summary.js'
 import { createGroupContext } from '../lib/group/group-context.js'
+import { enforceGroupMessage, groupMessageNeedsModeration } from '../lib/group/group-moderation.js'
 import { mediaPlaceholder } from '../lib/group/group-log.js'
 import { contextInfo as messageContextInfo } from '../lib/whatsapp/messages.js'
 import { createWhatsAppDiscovery } from '../lib/whatsapp/whatsapp-discovery.js'
@@ -295,7 +296,6 @@ export function createInboundMessages(ctx) {
         continue
       }
       if (!claimed) continue
-      if (sessionId === 'public') recordGroupText({ message, jid, messageText, parsedCommand })
 
       const firstConversationPromise = sessionId === 'public' &&
         Boolean(ctx.studioSettings.public.welcomeMessage) &&
@@ -613,6 +613,47 @@ export function createInboundMessages(ctx) {
       isPublicOwner = privileges.isPublicOwner
     } else {
       return
+    }
+
+    if (sessionId === 'public') {
+      if (remoteJid.endsWith('@g.us')) {
+        const policy = groupStore.getSettings(remoteJid)
+        if (groupMessageNeedsModeration(policy, message, messageText)) {
+          const moderationContext = createGroupContext({
+            sock: currentSocket,
+            message,
+            remoteJid,
+            senderIds: [rawSenderJid, senderAlternateJid, senderJid, message.key?.participantAlt],
+            store: groupStore,
+            send: (content, options) => currentSocket.sendMessage(remoteJid, content, options),
+          })
+          try {
+            const [senderIsAdmin, botIsAdmin] = await Promise.all([
+              moderationContext.senderIsGroupAdmin(),
+              moderationContext.botIsGroupAdmin(),
+            ])
+            const result = await enforceGroupMessage({
+              message,
+              text: messageText,
+              policy,
+              senderIdentity: senderJid !== remoteJid ? senderJid : '',
+              senderIsAdmin,
+              botIsAdmin,
+              deleteMessage: () => moderationContext.deleteIncomingMessage(),
+              record: (event, data) => logger.info({ event, account: sessionId, ...data }),
+            })
+            if (result.handled) return
+          } catch (error) {
+            logger.warn({
+              event: 'group.moderation.failed',
+              account: sessionId,
+              group: remoteJid,
+              error: String(error?.message || error).slice(0, 240),
+            })
+          }
+        }
+      }
+      recordGroupText({ message, jid: remoteJid, messageText, parsedCommand })
     }
 
     const visualWorkflowSocket = {

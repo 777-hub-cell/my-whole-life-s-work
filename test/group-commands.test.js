@@ -112,17 +112,29 @@ test('moderation needs the bot to be a group admin', async () => {
   const noBotAdmin = people.map(p => (p.lid === '999@lid' ? { ...p, admin: null } : p))
   await assert.rejects(groupWith(noBotAdmin, { info: { mentionedJid: ['222@lid'] } }).groupParticipantAction('', 'remove'), /need to be a group admin/)
   await assert.rejects(groupWith(noBotAdmin).groupSetAnnouncement(true), /need to be a group admin/)
+  assert.equal(await groupWith(people).botIsGroupAdmin(), true)
+  assert.equal(await groupWith(noBotAdmin).botIsGroupAdmin(), false)
+
+  const calls = []
+  const ctx = groupWith(people, { calls })
+  await ctx.deleteIncomingMessage()
+  const deletion = calls.find(call => call[0] === 'send')?.[2]?.delete
+  assert.equal(deletion?.id, 'cmd1')
+  assert.equal(deletion?.remoteJid, GROUP)
 })
 
 test('group store keeps rules and warning counts across a reload', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'aharane-groups-'))
   try {
     const store = createGroupStore({ dataDir: dir }); await store.load()
-    await store.patchSettings(GROUP, { rulesText: 'Be kind.' })
+    await store.patchSettings(GROUP, { rulesText: 'Be kind.', antiLink: true, antiSpam: true })
     assert.deepEqual(await store.addWarning(GROUP, '2348044444444', 'spam'), { count: 1 })
     assert.deepEqual(await store.addWarning(GROUP, '2348044444444'), { count: 2 })
     const again = createGroupStore({ dataDir: dir }); await again.load()
     assert.equal(again.getSettings(GROUP).rulesText, 'Be kind.')
+    assert.equal(again.getSettings(GROUP).antiLink, true)
+    assert.equal(again.getSettings(GROUP).antiSpam, true)
+    assert.equal(again.getSettings(GROUP).antiTag, false)
     assert.equal(again.warningCount(GROUP, '2348044444444'), 2)
     assert.equal(await again.clearWarnings(GROUP, '2348044444444'), true)
     assert.equal(again.warningCount(GROUP, '2348044444444'), 0)

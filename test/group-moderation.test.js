@@ -90,3 +90,19 @@ test('anti-spam catches repeated messages and bounds recent sender state', async
   assert.equal(last.reason, 'repeated-message-spam')
   assert.equal(deletes, 1)
 })
+
+test('anti-spam keeps its recent sender window bounded', async () => {
+  for (let index = 0; index < 4100; index += 1) {
+    await enforceGroupMessage({
+      message: message('unique message ' + index),
+      text: 'unique message ' + index,
+      policy: { antiSpam: true },
+      senderIdentity: String(2348000000000 + index) + '@s.whatsapp.net',
+      botIsAdmin: true,
+      now: 100000 + index,
+      deleteMessage: async () => {},
+    })
+  }
+  const { _test } = await import('../lib/group/group-moderation.js')
+  assert.ok(_test.spamWindowSize() <= 4096)
+})

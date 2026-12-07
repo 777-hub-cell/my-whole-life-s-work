@@ -1,0 +1,34 @@
+name: Community CI
+
+on:
+  push:
+    branches:
+      - main
+      - tilly-community
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: community-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - name: Install dependencies
+        run: npm ci
+      - name: Run syntax and unit checks
+        run: npm run check
+      - name: Run browser checks
+        run: npm run test:e2e

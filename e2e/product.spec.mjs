@@ -38,6 +38,7 @@ test('keyboard message menu, reply preview, failed send and persistent isolated 
  await request.post('/__test__/incoming',{data:{subject:'Design collective'}});await thread(page);
  const message=page.locator('.b[data-message-id="fixture-0129"]');await message.focus();await message.press('Enter');await expect(page.locator('#chat-message-pop')).toContainText('Reply');
  await page.getByRole('menuitem',{name:'Reply',exact:true}).click();await expect(page.locator('#rpb')).toContainText('Design review 129');
+ await page.route('**/aharane/api/chats/private/*/send',route=>route.fulfill({status:503,json:{ok:false,error:'Synthetic WhatsApp send failure.'}}));
  await page.getByRole('textbox',{name:'Message',exact:true}).fill('Keep this failed send in outbox');await page.getByRole('button',{name:'Send message',exact:true}).click();await expect(page.getByRole('textbox',{name:'Message',exact:true})).toBeEmpty();
  await page.getByRole('button',{name:'Conversation tools'}).click();await page.getByRole('button',{name:'Outbox and retries'}).click();await expect(page.locator('#sheet')).toContainText('Keep this failed send');
  await page.reload();await page.getByRole('button',{name:'Chats',exact:true}).click();await page.getByRole('button',{name:'Inbox tools'}).click();await page.getByRole('button',{name:'Outbox and retries'}).click();await expect(page.locator('#sheet')).toContainText('Keep this failed send');
@@ -48,10 +49,10 @@ test('offline shell and encrypted conversation cache reopen; recovery restores o
  await context.setOffline(true);await page.reload();await page.getByRole('button',{name:'Chats',exact:true}).click();await expect(page.locator('#view')).toContainText('Offline');await page.locator('[data-chat-row]').filter({hasText:'Design collective'}).locator('[data-c]').click();await expect(page.locator('#msgs')).toContainText('Design review 129');
  await context.setOffline(false);await page.goto('/aharane/studio/recover.html');await page.getByRole('button',{name:'Clear app edits and restore'}).click();await expect(page).toHaveURL(/\/aharane\/studio\//);await expect(page.getByRole('heading',{name:'Home',exact:true})).toBeVisible()
 })
-test('pairing controls preserve account boundaries and show real backend failures',async({page})=>{
+test('pairing controls preserve account boundaries and recover after an interrupted response',async({page})=>{
  await page.goto('/aharane/');await expect(page.locator('#panel')).toBeVisible();await page.getByRole('button',{name:'Public · !',exact:true}).click();await expect(page.locator('#account-name')).toHaveText('Public WhatsApp');
  const calls=[];await page.route('**/aharane/api/accounts/*/pair-code',route=>{calls.push(route.request().url());return route.fulfill({status:503,json:{ok:false,error:'WhatsApp transport unavailable; retry pairing.'}})});
- await page.getByRole('button',{name:'Get pairing code'}).click();await expect(page.locator('#message')).toContainText('transport unavailable');expect(calls[0]).toContain('/public/pair-code');
+ await page.getByRole('button',{name:'Get pairing code'}).click();await expect(page.locator('#message')).toContainText('The pairing response was interrupted. Checking whether the attempt is still active');expect(calls[0]).toContain('/public/pair-code');
  await page.getByRole('button',{name:'Private · .',exact:true}).click();await page.getByRole('button',{name:'Get pairing code'}).click();expect(calls[1]).toContain('/private/pair-code');
  await page.route('**/aharane/api/accounts/private/qr',route=>route.fulfill({json:{ok:true,qr:'test-fixture-qr',state:'pairing'}}));await page.getByRole('button',{name:'Scan QR code'}).click();await expect(page.locator('#qr svg')).toBeVisible()
 })

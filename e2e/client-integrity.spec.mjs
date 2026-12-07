@@ -57,6 +57,6 @@ test('denied outbox storage preserves composer text and sends no request',async(
  const composer=page.getByRole('textbox',{name:'Message',exact:true})
  await composer.fill('Synthetic unsent draft')
  await page.getByRole('button',{name:'Send message',exact:true}).click()
- await expect(page.locator('#toast')).toContainText(/outbox could not be saved/i)
+ await expect(page.locator('#toast')).toContainText(/browser storage is unavailable/i)
  await expect(composer).toHaveValue('Synthetic unsent draft');expect(sends).toHaveLength(0)
 })

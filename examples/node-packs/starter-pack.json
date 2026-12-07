@@ -1,0 +1,195 @@
+{
+  "format": "aharane.node-pack",
+  "id": "starter",
+  "name": "Starter nodes",
+  "version": 1,
+  "description": "Small example nodes: a JavaScript SDK node, a configurable node and two no-code recipe nodes.",
+  "author": "",
+  "license": "",
+  "changelog": "First release.",
+  "requires": {},
+  "engines": [
+    {
+      "manifest": {
+        "id": "starter-quote-length",
+        "name": "Quoted text length",
+        "version": 1,
+        "entryPoint": "execute",
+        "inputs": [],
+        "outputs": [
+          {
+            "id": "length",
+            "type": "number",
+            "required": true
+          },
+          {
+            "id": "text",
+            "type": "string",
+            "required": true
+          }
+        ],
+        "permissions": [
+          "message.read"
+        ],
+        "allowedHosts": [],
+        "timeoutMs": 5000,
+        "maxResults": 10,
+        "description": "Counts the characters in the message that was replied to.",
+        "category": "Starter nodes",
+        "kind": "code",
+        "minProvider": 1,
+        "configSchema": [
+          {
+            "id": "bonus",
+            "label": "Add to the length",
+            "type": "number",
+            "default": 0
+          }
+        ]
+      },
+      "code": "export async function execute(input, context) {\n  const quoted = await context.message.quoted();\n  if (!quoted.found) return { length: 0, text: '' };\n  const text = quoted.message.text || '';\n  return { length: text.length + Number(context.config.bonus || 0), text };\n}\n"
+    },
+    {
+      "manifest": {
+        "id": "starter-describe-message",
+        "name": "Describe message",
+        "version": 1,
+        "entryPoint": "execute",
+        "inputs": [
+          {
+            "id": "message",
+            "type": "message",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "id": "type",
+            "type": "string",
+            "required": true
+          },
+          {
+            "id": "summary",
+            "type": "string",
+            "required": true
+          }
+        ],
+        "permissions": [],
+        "allowedHosts": [],
+        "timeoutMs": 5000,
+        "maxResults": 10,
+        "description": "Turns a message reference into its type, text and sender.",
+        "category": "Starter nodes",
+        "kind": "code",
+        "minProvider": 1,
+        "configSchema": []
+      },
+      "code": "export async function execute(input) {\n  const m = input.message;\n  return { type: m.type, summary: m.type + (m.text ? ': ' + m.text : '') };\n}\n"
+    },
+    {
+      "manifest": {
+        "id": "starter-quoted-text",
+        "name": "Quoted text (no-code)",
+        "version": 1,
+        "entryPoint": "run",
+        "inputs": [],
+        "outputs": [
+          {
+            "id": "text",
+            "type": "string",
+            "required": true
+          },
+          {
+            "id": "found",
+            "type": "boolean",
+            "required": true
+          }
+        ],
+        "permissions": [
+          "message.read"
+        ],
+        "allowedHosts": [],
+        "timeoutMs": 5000,
+        "maxResults": 10,
+        "description": "Recipe node: returns the replied-to text.",
+        "category": "Starter nodes",
+        "kind": "recipe",
+        "minProvider": 1,
+        "configSchema": [],
+        "recipe": {
+          "steps": [
+            {
+              "id": "q",
+              "capability": "message.getQuoted",
+              "args": {}
+            }
+          ],
+          "outputs": {
+            "text": "{{q.message.text}}",
+            "found": "{{q.found}}"
+          }
+        }
+      },
+      "code": "// Generated from a no-code recipe. Edit the recipe in Node Studio, or convert this node to code.\nexport async function run(inputs, context) {\n  const RECIPE = {\n    \"steps\": [\n      {\n        \"id\": \"q\",\n        \"capability\": \"message.getQuoted\",\n        \"args\": {}\n      }\n    ],\n    \"outputs\": {\n      \"text\": \"{{q.message.text}}\",\n      \"found\": \"{{q.found}}\"\n    }\n  }\n\n  const scope = { inputs, config: context.config || {}, event: context.event || {} }\n  const read = path => String(path).split('.').reduce((value, key) => (value == null || key === '__proto__' || key === 'constructor' || key === 'prototype') ? undefined : value[key], scope)\n  const show = value => value == null ? '' : typeof value === 'object' ? JSON.stringify(value) : String(value)\n  const fill = value => {\n    if (typeof value === 'string') {\n      const whole = value.match(/^\\{\\{\\s*([^{}]+?)\\s*\\}\\}$/)\n      return whole ? read(whole[1]) : value.replace(/\\{\\{\\s*([^{}]+?)\\s*\\}\\}/g, (_all, path) => show(read(path)))\n    }\n    if (Array.isArray(value)) return value.map(fill)\n    if (value && typeof value === 'object') return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, fill(item)]))\n    return value\n  }\n  const holds = when => {\n    const left = fill(when.left), right = fill(when.right)\n    switch (when.op) {\n      case 'eq': return left == right\n      case 'ne': return left != right\n      case 'gt': return Number(left) > Number(right)\n      case 'lt': return Number(left) < Number(right)\n      case 'contains': return show(left).includes(show(right))\n      case 'truthy': return Boolean(left)\n      default: return !left\n    }\n  }\n  for (const step of RECIPE.steps) {\n    if (step.when && !holds(step.when)) { scope[step.id] = { skipped: true }; continue }\n    try {\n      scope[step.id] = step.set !== undefined ? fill(step.set) : await context.call(step.capability, fill(step.args || {}))\n    } catch (error) {\n      if (step.onError !== 'continue') throw error\n      scope[step.id] = { error: String(error && error.message || error) }\n    }\n  }\n  return fill(RECIPE.outputs)\n}\n"
+    },
+    {
+      "manifest": {
+        "id": "starter-keep-quoted",
+        "name": "Keep replied-to message (no-code)",
+        "version": 1,
+        "entryPoint": "run",
+        "inputs": [],
+        "outputs": [
+          {
+            "id": "saved",
+            "type": "savedRef",
+            "required": true
+          }
+        ],
+        "permissions": [
+          "message.read",
+          "content.write",
+          "media.read"
+        ],
+        "allowedHosts": [],
+        "timeoutMs": 5000,
+        "maxResults": 10,
+        "description": "Recipe node: saves the replied-to message (and its media) into the “kept” collection.",
+        "category": "Starter nodes",
+        "kind": "recipe",
+        "minProvider": 1,
+        "configSchema": [],
+        "recipe": {
+          "steps": [
+            {
+              "id": "q",
+              "capability": "message.getQuoted",
+              "args": {}
+            },
+            {
+              "id": "s",
+              "capability": "content.save",
+              "args": {
+                "collection": "kept",
+                "message": "{{q.message}}",
+                "tags": [
+                  "starter"
+                ]
+              },
+              "when": {
+                "left": "{{q.found}}",
+                "op": "eq",
+                "right": "true"
+              }
+            }
+          ],
+          "outputs": {
+            "saved": "{{s.result}}"
+          }
+        }
+      },
+      "code": "// Generated from a no-code recipe. Edit the recipe in Node Studio, or convert this node to code.\nexport async function run(inputs, context) {\n  const RECIPE = {\n    \"steps\": [\n      {\n        \"id\": \"q\",\n        \"capability\": \"message.getQuoted\",\n        \"args\": {}\n      },\n      {\n        \"id\": \"s\",\n        \"capability\": \"content.save\",\n        \"args\": {\n          \"collection\": \"kept\",\n          \"message\": \"{{q.message}}\",\n          \"tags\": [\n            \"starter\"\n          ]\n        },\n        \"when\": {\n          \"left\": \"{{q.found}}\",\n          \"op\": \"eq\",\n          \"right\": \"true\"\n        }\n      }\n    ],\n    \"outputs\": {\n      \"saved\": \"{{s.result}}\"\n    }\n  }\n\n  const scope = { inputs, config: context.config || {}, event: context.event || {} }\n  const read = path => String(path).split('.').reduce((value, key) => (value == null || key === '__proto__' || key === 'constructor' || key === 'prototype') ? undefined : value[key], scope)\n  const show = value => value == null ? '' : typeof value === 'object' ? JSON.stringify(value) : String(value)\n  const fill = value => {\n    if (typeof value === 'string') {\n      const whole = value.match(/^\\{\\{\\s*([^{}]+?)\\s*\\}\\}$/)\n      return whole ? read(whole[1]) : value.replace(/\\{\\{\\s*([^{}]+?)\\s*\\}\\}/g, (_all, path) => show(read(path)))\n    }\n    if (Array.isArray(value)) return value.map(fill)\n    if (value && typeof value === 'object') return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, fill(item)]))\n    return value\n  }\n  const holds = when => {\n    const left = fill(when.left), right = fill(when.right)\n    switch (when.op) {\n      case 'eq': return left == right\n      case 'ne': return left != right\n      case 'gt': return Number(left) > Number(right)\n      case 'lt': return Number(left) < Number(right)\n      case 'contains': return show(left).includes(show(right))\n      case 'truthy': return Boolean(left)\n      default: return !left\n    }\n  }\n  for (const step of RECIPE.steps) {\n    if (step.when && !holds(step.when)) { scope[step.id] = { skipped: true }; continue }\n    try {\n      scope[step.id] = step.set !== undefined ? fill(step.set) : await context.call(step.capability, fill(step.args || {}))\n    } catch (error) {\n      if (step.onError !== 'continue') throw error\n      scope[step.id] = { error: String(error && error.message || error) }\n    }\n  }\n  return fill(RECIPE.outputs)\n}\n"
+    }
+  ],
+  "integrity": "sha256-dcac92a1fb1e4fe29160b25f1017f8c10867febe3a665ccfe12adb05e66cf2ed"
+}

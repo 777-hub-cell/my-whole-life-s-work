@@ -1,0 +1,48 @@
+{
+  "node": "v24.22.3",
+  "units": "milliseconds",
+  "scenarios": {
+    "coldRegistryAndPing": {
+      "n": 1,
+      "p50": 11.74112,
+      "max": 11.74112
+    },
+    "parseAndLookup": {
+      "n": 2000,
+      "p50": 0.00076,
+      "p95": 0.00258,
+      "p99": 0.01737,
+      "max": 0.93951
+    },
+    "warmAuthorizedPing": {
+      "n": 2000,
+      "p50": 0.00192,
+      "p95": 0.00442,
+      "p99": 0.07129,
+      "max": 1.17248
+    },
+    "warmDeniedPing": {
+      "n": 2000,
+      "p50": 0.00083,
+      "p95": 0.0016,
+      "p99": 0.02898,
+      "max": 0.26893
+    },
+    "reloadEditedDefinition": {
+      "n": 20,
+      "p50": 0.80742,
+      "p95": 1.31059,
+      "max": 1.67056
+    },
+    "quickjsEngineInvocation": {
+      "n": 8,
+      "p50": 92.25932,
+      "max": 118.63722
+    },
+    "engineCancelledBeforeStart": {
+      "n": 8,
+      "p50": 2.34926,
+      "max": 7.6594
+    }
+  }
+}

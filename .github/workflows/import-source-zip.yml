@@ -1,0 +1,96 @@
+name: Import Aharane source ZIP
+
+on:
+  push:
+    paths:
+      - "aharane-source.zip"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: source-zip-import
+  cancel-in-progress: false
+
+jobs:
+  import-source:
+    if: github.repository == '777-hub-cell/Tilly'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Safely extract source archive
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import os, stat, zipfile
+          from pathlib import PurePosixPath
+
+          archive = "aharane-source.zip"
+          if not os.path.isfile(archive):
+              raise SystemExit("Upload the file as aharane-source.zip to the repository root.")
+
+          MAX_FILES = 25000
+          MAX_UNCOMPRESSED = 250 * 1024 * 1024
+          total = 0
+
+          with zipfile.ZipFile(archive) as zf:
+              infos = zf.infolist()
+              if not infos or len(infos) > MAX_FILES:
+                  raise SystemExit("Archive is empty or contains too many entries.")
+
+              checked = []
+              for info in infos:
+                  name = info.filename.replace("\\", "/")
+                  path = PurePosixPath(name)
+                  mode = info.external_attr >> 16
+
+                  if path.is_absolute() or not path.parts or any(p in ("", ".", "..") for p in path.parts):
+                      raise SystemExit(f"Unsafe archive path: {name}")
+                  if path.parts[0] in (".git", ".github"):
+                      raise SystemExit(f"Archive may not replace Git metadata or workflows: {name}")
+                  if name == archive:
+                      raise SystemExit("Archive cannot contain itself.")
+                  if stat.S_ISLNK(mode):
+                      raise SystemExit(f"Symbolic links are not accepted: {name}")
+
+                  total += info.file_size
+                  if total > MAX_UNCOMPRESSED:
+                      raise SystemExit("Archive exceeds the 250 MiB uncompressed safety limit.")
+                  checked.append((info, path))
+
+              for info, path in checked:
+                  destination = os.path.abspath(os.path.join(".", *path.parts))
+                  if not destination.startswith(os.path.abspath(".") + os.sep):
+                      raise SystemExit(f"Path escapes repository: {info.filename}")
+                  if info.is_dir():
+                      os.makedirs(destination, exist_ok=True)
+                      continue
+                  os.makedirs(os.path.dirname(destination), exist_ok=True)
+                  with zf.open(info) as src, open(destination, "wb") as dst:
+                      while True:
+                          chunk = src.read(1024 * 1024)
+                          if not chunk:
+                              break
+                          dst.write(chunk)
+
+          os.remove(archive)
+          print(f"Imported {len(checked)} entries ({total} uncompressed bytes).")
+          PY
+
+      - name: Commit imported source
+        shell: bash
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          if git diff --cached --quiet; then
+            echo "No source changes to commit."
+          else
+            git commit -m "Import Aharane standalone source"
+            git push
+          fi

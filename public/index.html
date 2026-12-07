@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="robots" content="noindex,nofollow"><meta name="referrer" content="no-referrer">
+  <meta name="theme-color" content="#245bd7"><title>Aharane · Link WhatsApp</title>
+  <link rel="stylesheet" href="/aharane/studio/styles.css"><link rel="stylesheet" href="/aharane/studio/design.css"><link rel="stylesheet" href="/aharane/pairing.css">
+</head>
+<body class="pairing-page"><main class="pairing-shell">
+  <a class="brand" href="/aharane/studio/"><img src="/aharane/studio/icon.svg" width="34" height="34" alt="">Aharane</a>
+  <h1>Link WhatsApp</h1><p class="sub">Choose the WhatsApp identity to link to this installation.</p>
+  <section class="pairing-card" id="login"><h2>Sign in</h2>
+    <form id="login-form"><label for="password">Studio password</label><input class="field" type="password" id="password" autocomplete="current-password" required><button class="btn p" id="connect">Sign in</button></form>
+    <details><summary>Server setup access</summary><label for="token">Installation admin token</label><input class="field" id="token" type="password" autocomplete="off"><button class="btn" id="token-connect">Use installation token</button><p class="chart-note">Available before the Studio password is created.</p></details>
+  </section>
+  <section class="pairing-card" id="panel" hidden>
+    <div class="seg" role="group" aria-label="WhatsApp account"><button data-account="private" aria-pressed="true" class="on">Private · .</button><button data-account="public" aria-pressed="false">Public · !</button></div>
+    <div class="pair-account"><h2 id="account-name">Private WhatsApp</h2><span id="account-state" role="status">Checking…</span></div>
+    <p id="configured-number" class="chart-note"></p>
+    <div class="pair-actions"><button class="btn p" id="pair">Get pairing code</button><button class="btn" id="qr-start">Scan QR code</button></div>
+    <p id="message" class="pair-message" role="status" aria-live="polite"></p>
+    <div id="code" class="pair-code" aria-label="Pairing code" aria-live="polite"></div><div id="qr" role="img" aria-label="WhatsApp pairing QR code" hidden></div>
+    <button class="btn sm" id="cancel" hidden>Cancel pairing</button>
+    <details class="link-help"><summary>Where to enter a code or scan a QR</summary><p>In WhatsApp, open <b>Linked devices</b> and choose <b>Link a device</b>. Scan the QR or select <b>Link with phone number</b> and enter the code.</p></details>
+    <div class="pair-footer"><a href="/aharane/studio/">Open Control Centre</a><button class="btn sm" id="logout">Sign out</button></div>
+  </section>
+  <p id="login-message" class="pair-message" role="status"></p>
+</main><script src="/aharane/studio/vendor/qrcode.min.js"></script><script src="/aharane/pairing.js"></script></body></html>

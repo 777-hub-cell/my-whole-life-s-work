@@ -1,11 +1,20 @@
-# Aharane Web + Backend Source Package
+# Tilly Community source
 
-- Repository: 777-hub-cell/my-whole-life-s-work
-- Source commit: c7a00e5390aaa45d840b275bb36091a0bcedbc7a
-- Scope: Aharane web frontend, backend, WhatsApp command source, static assets, documentation, examples, scripts, and tests.
-- Android project and APK/AAB binaries are intentionally excluded.
-- Real environment files, credentials, private keys, runtime data, and dependency/build caches are not included. Only .env.example is provided as a configuration template.
+This is the self-hosted web and backend source tree for Tilly Community.
+
+The repository includes the browser Control Centre, pairing screen, Node.js backend, WhatsApp command source, visual automation and node runtime, static assets, examples, documentation and tests. It does not include Android APK/AAB binaries, real environment files, credentials, private keys, linked WhatsApp sessions, runtime data, node_modules or build caches.
+
+## Requirements
+
+- Node.js 24 or newer.
+- FFmpeg for voice-note conversion and selected media features.
+- A WhatsApp account and hosting environment managed by the operator.
 
 ## Start locally
 
-Use Node.js 24. Run npm ci from the aharane/ directory. The full project validation command is npm run check. Some voice-note checks require FFmpeg.
+1. Supply required environment values from `.env.example` through the process environment or service manager.
+2. Run `npm ci`.
+3. Run `npm run check` and `npm run test:e2e`.
+4. Run `npm start`.
+
+The runtime retains legacy `AHARANE_*` environment variable names and an `/aharane/` route prefix for compatibility. These identifiers will only be migrated through a separately tested compatibility change.

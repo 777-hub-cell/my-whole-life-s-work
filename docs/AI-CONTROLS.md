@@ -36,7 +36,7 @@ Settings are in `.env.example` (`CHATBOT_MEMORY*`, `CHATBOT_GROUP_LOG*`, `CHATBO
 
 ## Names, not numbers
 
-When someone tags a person, replies to a message, or just talks, the model is shown display names instead of numbers or LIDs: `@Bayo`, `[replying to Chidi: "..."]`, `Ada: ...`. Names come from your saved contacts first, then the name each person last used on WhatsApp (the same directory the Studio chat list uses, which links a person's phone number and LID). A number is shown only when no name has been learned for that person yet. Summaries resolve names the same way.
+When someone tags a person, replies to a message, or just talks, the model is shown display names instead of numbers or LIDs: `@Bayo`, `[quoting Chidi's message: "..."]`, `Ada: ...`. Names come from your saved contacts first, then the name each person last used on WhatsApp (the same directory the Studio chat list uses, which links a person's phone number and LID). Unknown numeric mentions and unnamed senders are anonymised with a short label such as `Member ·123`; full numbers are not sent to the model for those labels. Summaries resolve names the same way.
 
 ## Names in commands
 

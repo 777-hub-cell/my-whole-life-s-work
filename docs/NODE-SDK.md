@@ -1,6 +1,6 @@
-# Aharane Node SDK (v1.0.0)
+# Tilly Node SDK (v1.0.0)
 
-A custom node is JavaScript that runs **only inside the Aharane sandbox** (QuickJS/WebAssembly, in a worker thread, with a time limit, a memory limit and no network unless the manifest approves hosts). It talks to WhatsApp through the **Aharane provider**: a permission-checked capability layer. Node code never receives Baileys objects, sockets, credentials, file paths or `process`.
+A custom node is JavaScript that runs **only inside the Tilly sandbox** (QuickJS/WebAssembly, in a worker thread, with a time limit, a memory limit and no network unless the manifest approves hosts). It talks to WhatsApp through the **Tilly provider**: a permission-checked capability layer. Node code never receives Baileys objects, sockets, credentials, file paths or `process`.
 
 ```js
 export async function execute(input, context) {

@@ -76,10 +76,10 @@ if (accountRuntimeSource.includes('pairingCooldownMs')) throw new Error('Aharane
 
 const installer = await readFile(new URL('../install-azure.sh', import.meta.url), 'utf8')
 for (const path of ['/opt/aharane', '/var/lib/aharane', '/etc/aharane.env', 'aharane.service']) {
-  if (!installer.includes(path)) throw new Error(`Installer is missing its private resource path: ${path}`)
+  if (!installer.includes(path)) throw new Error(`Installer is missing its configured service resource: ${path}`)
 }
-for (const forbiddenPath of ['/opt/mscc', '/var/lib/mscc', '/etc/mscc.env', 'mscc.service']) {
-  if (installer.includes(forbiddenPath)) throw new Error(`Aharane installer must not touch ${forbiddenPath}`)
+for (const marker of ['AHARANE_HOST=127.0.0.1', 'AHARANE_ADMIN_TOKEN', 'chmod 0600', 'systemctl restart aharane.service']) {
+  if (!installer.includes(marker)) throw new Error(`Installer is missing a safety check: ${marker}`)
 }
 
 const visualBuilder = await readFile(new URL('../src/visual-command-builder.js', import.meta.url), 'utf8')

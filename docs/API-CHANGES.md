@@ -31,6 +31,6 @@ Returns the real canonical built-in registry: account, prefix, name, description
 
 Same-origin CSP and nosniff/referrer headers apply to served pages. Media responses use a sandboxed policy. WebSocket authentication is revalidated every 30 seconds, including expiry/password rotation. `AHARANE_APP_BASE` optionally changes the release root; default `/opt/aharane` is unchanged. `AHARANE_FFMPEG_PATH` optionally locates FFmpeg. No nginx, Android or external API contract change is required.
 
-## Personal runtime additions
+## Runtime diagnostics
 
 Authenticated GET /api/diagnostics/runtime returns process memory and CPU, event-loop delay and utilization, route template counters, slow WebSocket client disconnects and queue snapshots. Counts are per process lifetime. QR/code responses expose pairingExpiresAt where available. Media requests can identify the conversation with a jid query parameter.

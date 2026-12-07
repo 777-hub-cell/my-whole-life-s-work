@@ -1,21 +1,44 @@
-# Security and privacy review
+# Security and privacy
 
-Reviewed 30 November 2026. The production dependency audit (`npm audit --omit=dev --json`) returned **0 known advisories** across 95 production dependency records at review time. This is an advisory database result, not proof of absence of vulnerabilities. Existing pinned WhatsApp transport (`@itsliaaa/baileys` 0.5.6), QuickJS and ZIP-library contract tests remain intact; no unsupported claim about upstream security fixes is made.
+Tilly runs with access to a WhatsApp account and installation data. Treat the server and its persistent data directory as sensitive.
 
-- Loopback binding and existing HTTPS reverse-proxy architecture remain unchanged.
-- Protected HTTP routes and cookie/bearer WebSocket authentication remain. Tests exercise unauthenticated denial, wrong password, real login, cookie flags and forged-origin mutation denial. WebSocket sessions are revalidated periodically.
-- Account/JID identities scope metadata, messages, media and local caches. Private account APIs still require the configured private identity proof; public data is not substituted for it.
-- New event/diagnostic data contains timestamps, stages, counts and identifiers, not message contents, credentials, raw WhatsApp envelopes or media/decryption keys. Attachment failure logs no longer echo remote exception text.
-- Browser assets load from the application origin. CSP has no external script/font hosts, object embedding or framing. Legacy inline handlers still require `unsafe-inline`; moving every inherited handler to a strict nonce-only policy is not claimed.
-- Media responses have an isolated sandbox CSP to prevent active uploaded content from acquiring the application's origin privileges. Authentication and nosniff still apply.
-- FFmpeg runs without a shell, with fixed arguments, bounded input/output and a timeout. Untrusted recording errors are surfaced without dumping bytes or codec stderr into logs.
-- Local chat/outbox/media contents use AES-GCM with per-scope nonextractable CryptoKeys. Keys live on the same device/origin: this protects stored records from casual inspection, not a compromised origin or an unlocked user's own source editor. Small account identity/status context remains available for offline reopening. Signing out removes the offline context and closes the live connection.
-- View-once captions/media metadata are excluded from persistent cache records. Ordinary device media caching is size-bounded. API responses are not written into service-worker HTTP caches.
-- Source editing retains path, symlink, hash, read-back and release-boundary checks. Fonts/icons may be exported but cannot be overwritten by a text edit. Deployment/provisioning operations were not performed.
-- Archive generation uses explicit source roots, excludes Android/node_modules/auth/data/log/cache locations and credential-like file types, checks symlinks and secret patterns, reads every ZIP entry for integrity, and computes SHA-256. Its exact results accompany the final archive.
+## Deployment
 
-The test harness deliberately uses synthetic identities, an ephemeral signed session, temporary auth fixtures and a local event bridge. It binds only to loopback and must not be published. No such fixture is read by the production entry point.
+- Keep the Node listener bound to loopback (`127.0.0.1`) and expose remote access only through a correctly configured HTTPS reverse proxy.
+- Use a unique, high-entropy admin token for initial setup and create a strong Studio password.
+- Restrict filesystem permissions on the service environment file, data directory, WhatsApp auth folders, logs and backups.
+- Keep Node.js and system packages updated. Review dependency changes and run `npm audit` as part of release maintenance.
+- Do not run the development server as a public production service.
 
-## Personal verification boundary
+## Account and command authorization
 
-Source packaging omits the remote deployment script. The runtime transport logger is silenced at socket creation and on media retrieval. The development transport is loaded only in the isolated fixture child. Tests exercised synthetic data. Real WhatsApp credentials, external deployment, and physical-device acceptance were outside this run.
+- Private and Public account sessions are independently scoped.
+- Private self-chat commands require verified owner identity.
+- Public command permissions and group-admin-only actions are checked by the backend; a browser control is not an authorization boundary.
+- Group moderation checks the sender's current admin status and the bot's current admin status. If required live metadata is unavailable, the moderation operation fails closed.
+- The node runtime receives only brokered capabilities and per-run references, not WhatsApp sockets, auth state, filesystem paths or the host process.
+
+## Data handling
+
+- Store linked WhatsApp sessions, chat history, media, saved content, group settings and update tokens outside the source tree, in a private persistent data directory.
+- Never commit real `.env` files, admin tokens, API keys, QR codes, session files, contacts, message exports, media or runtime databases.
+- Provider keys stay on the server. Do not place them in browser scripts, HTML, screenshots or logs.
+- Use synthetic phone numbers and fake transport fixtures in tests. Anonymise unknown numeric identities in chatbot context and redact identifiers in diagnostics.
+
+## Browser and media boundaries
+
+The application sets security response headers and a same-origin Content Security Policy. Media responses use a sandboxed policy. API and private media responses must not be added to shared service-worker caches.
+
+FFmpeg is invoked without a shell, with fixed arguments and bounded input/output. Review future media-processing changes for path traversal, unbounded resource use and unsafe argument construction.
+
+## Source editing and updates
+
+The Files Manager and update installer use allowlisted paths, symlink checks, archive validation, size limits and release staging. Do not bypass these checks for convenience. Review changes to archive extraction, source editing, GitHub token handling or release activation as security-sensitive.
+
+The updater's GitHub token needs only the permissions required to read the configured source repository. It must not be logged, returned to the browser or reused for unrelated repositories.
+
+## Verification limits
+
+Automated tests use synthetic identities, temporary data and fake WhatsApp transports. They do not prove that a live WhatsApp account, every device, external proxy or production deployment is secure. Test live behaviour only with accounts and data the operator is authorised to use.
+
+A historical production-dependency audit was run on 30 November 2026; its result is not a current guarantee. Re-run dependency and security reviews before every public release.

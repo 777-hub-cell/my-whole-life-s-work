@@ -329,4 +329,4 @@ fi
 SUCCESS=1
 echo "Aharane deployment verified: $SOURCE_SHA"
 echo "Aharane service is active on 127.0.0.1:8790."
-echo "The existing NIGHT service and its files were not modified."
+echo "Unrelated services and their files were not modified."

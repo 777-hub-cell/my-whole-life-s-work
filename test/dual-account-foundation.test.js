@@ -91,16 +91,16 @@ test('private and public account management is wired into the supplied Studio pr
   ]) assert.ok(bridge.includes(marker), 'Missing account API integration: ' + marker)
 })
 
-test('source manager and update archives keep private code editable but exclude auth stores', async () => {
+test('source manager and community update docs keep code editable but exclude auth stores', async () => {
   const runtime = await readRuntimeSource()
   const updater = await read('../src/update-manager.js')
-  const packageGuide = await read('../UPDATE-PACKAGE.md')
+  const updateDocs = await read('../docs/GITHUB-SOURCE-UPDATES.md')
   for (const folder of ['commands', 'private-commands', 'plugins', 'lib']) {
     assert.ok(runtime.includes("'" + folder + "'"))
-    assert.ok(packageGuide.includes(folder))
+    assert.ok(updateDocs.includes(folder))
   }
   for (const secretFolder of ['whatsapp-auth', 'whatsapp-auth-private', 'whatsapp-auth-backups']) {
     assert.ok(updater.includes("'" + secretFolder + "'"))
-    assert.ok(packageGuide.includes(secretFolder))
+    assert.ok(updateDocs.includes(secretFolder))
   }
 })

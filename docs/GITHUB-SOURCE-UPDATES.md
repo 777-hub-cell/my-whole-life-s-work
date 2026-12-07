@@ -19,6 +19,10 @@ Use a dedicated token limited to the source repository. The server stores it in 
 
 Review changes supplied by the source repository before promoting them to a live installation.
 
+## Archive contents and credential boundaries
+
+Validated source archives keep the editable project folders `commands/`, `private-commands/`, `plugins/` and `lib/`. They exclude WhatsApp authentication state, including `whatsapp-auth/`, `whatsapp-auth-private/` and `whatsapp-auth-backups/`. Authentication folders and linked sessions remain in the installation's private data area and are never part of a source update.
+
 ## Operational boundaries
 
 - This is not a GitHub Actions deployment workflow.

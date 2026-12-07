@@ -24,7 +24,7 @@ The source tree contains no built-in personal profile. Optional profile informat
 
 Use ordinary command files for simple command behaviour. Use the visual Command Builder when a workflow can be expressed as connected triggers, conditions and actions. Use Node Studio for reusable capabilities or no-code recipes. Server-managed packs allow operators to distribute and version nodes without editing the built-in library.
 
-New nodes must use the documented SDK and capability broker. Do not import Night/MSCC private implementation files into the community distribution. Recreate required behaviour against Tilly's own contracts and tests.
+New nodes must use the documented SDK and capability broker. Do not import proprietary, unreleased or unrelated implementation files into the community distribution. Recreate required behaviour against Tilly's own contracts and tests.
 
 ## Compatibility
 

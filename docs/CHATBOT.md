@@ -70,6 +70,12 @@ sentences. Non-Latin scripts use more tokens per word, which is why it is not lo
 - History lives in memory only and expires after `CHATBOT_HISTORY_TTL_MINUTES` idle. A restart clears it.
 - The API key is never logged or included in errors.
 
+## Display-name privacy and optional profiles
+
+In group prompts, known contacts appear by display name. Unknown numeric mentions and unnamed senders are anonymized using only the final three digits (for example, `Member ·123`); full phone numbers are not sent to the model for those labels.
+
+No personal profile is built into the community source, and the private account owner is not automatically assigned one. A deployment may optionally define `CHATBOT_PROFILE_NUMBERS`, `CHATBOT_PROFILE_NAME`, `CHATBOT_PROFILE_RELATIONSHIP` and `CHATBOT_PROFILE_ALIASES` for a verified person. The profile is included only when the incoming identity matches one of the explicitly configured numbers. Leave these variables blank for the default community behaviour.
+
 ## Photos and voice notes
 The bot can look at photos and transcribe voice notes, but only when it is addressed (reply, @mention,
 its name, or a direct chat with `CHATBOT_DM_ALWAYS`). It checks the message itself first, then the

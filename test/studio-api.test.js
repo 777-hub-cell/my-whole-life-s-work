@@ -209,7 +209,7 @@ test('the source editor view and account identity settings are reachable', async
 test('source path validation imports the shared ZIP path normalizer', async () => {
  const runtime = await readRuntimeSource()
  const updates = await read('../src/update-manager.js')
- assert.ok(runtime.includes("normalizeUpdatePath } from './update-manager.js'"), 'The source path helper must be imported from update-manager.js.')
+ assert.ok(runtime.includes("normalizeUpdatePath, summarizeUpdateChanges } from './update-manager.js'"), 'The source path helper must be imported from update-manager.js.')
  assert.ok(updates.includes('export function normalizeUpdatePath'))
  assert.ok(runtime.includes('const normalized = normalizeUpdatePath(relativePath)'))
 })

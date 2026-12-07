@@ -26,6 +26,10 @@ jobs:
         with:
           node-version: 24
           cache: npm
+      - name: Install FFmpeg
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes ffmpeg
       - name: Install dependencies
         run: npm ci
       - name: Run syntax and unit checks

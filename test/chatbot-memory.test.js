@@ -314,9 +314,9 @@ test('!summary and !memory commands', async () => {
 // ---------- display names instead of numbers ----------
 import { replaceMentionNames } from '../lib/chatbot/triggers.js'
 
-test('tagged people show as display names; unknown numbers stay as they are', () => {
+test('tagged people show as display names; unknown numbers are anonymized', () => {
   const names = { 2348011111111: 'Ada', 99887766554433: 'Bayo' }
-  assert.equal(replaceMentionNames('@2348011111111 and @99887766554433 meet @2348033333333', names), '@Ada and @Bayo meet @2348033333333')
+  assert.equal(replaceMentionNames('@2348011111111 and @99887766554433 meet @2348033333333', names), '@Ada and @Bayo meet @Member ·333')
   assert.equal(replaceMentionNames('mail me@2 ok', names), 'mail me@2 ok')
   assert.equal(replaceMentionNames('@2348011111111', { 2348011111111: 'Ada "x"\nnewline' }), '@Ada x newline')
 })
@@ -328,13 +328,13 @@ test('the model sees the tagged person, the replied-to author and the sender by 
     text: 'tilly is @99887766554433 right?', quotedText: 'I think so, @2348033333333 agrees',
     mentionNames: { 99887766554433: 'Bayo' }, quotedAuthor: 'Chidi',
   }))
-  assert.equal(calls[0].messages.at(-1).content, 'Ada: [replying to Chidi: "I think so, @2348033333333 agrees"] tilly is @Bayo right?')
+  assert.equal(calls[0].messages.at(-1).content, 'Ada: [quoting Chidi\'s message: "I think so, @Member ·333 agrees"] tilly is @Bayo right?')
 })
 
-test('a sender with no known name is shown by number, not a made-up label', async () => {
+test('a sender with no known name is anonymized, not assigned a made-up name', async () => {
   const { bot, calls } = service(['ok'])
   await bot.respond(turn({ chatKey: 'public:' + GROUP_A, isGroup: true, speaker: '', personKey: '2348011111111', text: 'tilly hi' }))
-  assert.equal(calls[0].messages.at(-1).content, '2348011111111: tilly hi')
+  assert.equal(calls[0].messages.at(-1).content, 'Member ·111: tilly hi')
 })
 
 test('summaries resolve unnamed senders and mentions through the name lookup', async () => {
@@ -353,5 +353,5 @@ test('summaries resolve unnamed senders and mentions through the name lookup', a
   await summary.summarize({ jid: GROUP_A })
   assert.deepEqual(lookups[0].sort(), ['2348011111111', '2348044444444', '2348055555555'])
   assert.match(sent[0], /Ada: hello @Eze/)
-  assert.match(sent[0], /\+2348055555555: who\?/)
+  assert.match(sent[0], /Member ·555: who\?/)
 })

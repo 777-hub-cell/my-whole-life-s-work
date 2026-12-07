@@ -169,7 +169,7 @@ test('groups label the speaker and DMs do not', async () => {
 test('quoted text is included once, and skipped when it is the bot\'s last reply', async () => {
   const { service, calls } = serviceWith(['bot answer one', 'bot answer two'])
   await service.respond(turn({ text: 'what do you think', quotedText: 'a message from someone else' }))
-  assert.equal(calls[0].body.messages.at(-1).content, '[replying to: "a message from someone else"] what do you think')
+  assert.equal(calls[0].body.messages.at(-1).content, `[quoting another member's message: "a message from someone else"] what do you think`)
   await service.respond(turn({ text: 'and then?', quotedText: 'bot answer one' }))
   assert.equal(calls[1].body.messages.at(-1).content, 'and then?')
 })

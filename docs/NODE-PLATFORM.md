@@ -53,7 +53,7 @@ Raw messages and media stay in a per-run handle table on the host. Nodes see `ms
 1. **Custom nodes / packs**: Node Studio → Updates. Set an HTTPS index URL; check, preview an update report, install. Optional automatic installation of compatible, non-breaking updates every 6 hours (setting “Automatic updates”).
 2. **Provider** (the capability layer): shipped with the backend; `providerVersion` is shown in Node Studio → Provider, with a health check.
 3. **Baileys**: pinned in `package.json` (`@itsliaaa/baileys`); upgraded through your normal dependency process. Packs declaring a `baileys` range are held back automatically when it no longer matches.
-4. **Backend**: the existing Aharane update flow (`UPDATE-PACKAGE.md`). Not touched by node updates.
+4. **Backend**: the installation's regular validated source-update process. It is independent of node updates.
 
 Trust rules for node updates: HTTPS only; the pack download must be on the index host; every pack is verified against the index sha256; if `AHARANE_NODE_INDEX_PUBLIC_KEY` (ed25519, PEM) is set the index must carry a valid signature; automatic installation additionally **requires** a verified signature, skips pinned and incompatible packs, and never installs breaking changes. Updates are JSON data that run only in the sandbox: no arbitrary code is downloaded or executed outside it.
 

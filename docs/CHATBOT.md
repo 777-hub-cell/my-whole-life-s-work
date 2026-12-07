@@ -24,16 +24,20 @@ Each request is `system persona` + `history` + `new turn`.
   whether caching is really working.
 
 ## Personality
-Tilly ships as the sassiest friend in the group chat. Her sass level follows how a person treats her:
-she writes a short private note about it (for example "rude to Tilly, roast hard"), and that note comes
-back as `[notes: ...]` on that person's later messages. Friendly people get playful teasing, rude people
-get the full treatment. Two lines are fixed in the default persona: no slurs or attacks on race, religion,
-gender, sexuality or disability, and the sass switches off completely if anyone talks about hurting
-themselves, danger or abuse.
 
-Edit `DEFAULT_PERSONA` in `lib/chatbot/persona.js`, or set `CHATBOT_PERSONA_FILE` to a text file.
-Changing it invalidates the cache once. Do not mention browsing in a custom persona: the service appends
-the correct line itself (search rules when search is on, "you cannot browse" when it is off).
+The community build uses a friendly, conversational default. Tilly answers directly, keeps replies concise,
+and uses light humour only when the conversation clearly welcomes it. It does not assume that group
+members enjoy roasting, insults or confrontational banter. When a conversation becomes serious or someone
+appears upset, Tilly responds calmly and respectfully.
+
+Each installation can define its own personality by editing `DEFAULT_PERSONA` in
+`lib/chatbot/persona.js`, or setting `CHATBOT_PERSONA_FILE` to a plain-text file. This keeps tone and
+character choices with the operator instead of assuming every community shares one style. Changing the
+persona invalidates the prompt cache once. Do not mention browsing in a custom persona: the service appends
+the right search/no-search instruction automatically.
+
+The per-person memory feature is for relevant facts and preferences shared in conversation. It is not a
+score of how someone treats the bot and does not instruct Tilly to punish or insult a person.
 
 ## Web search
 Only when someone explicitly asks: "Tilly, search who won the match", "tilly look it up" (as a reply to a

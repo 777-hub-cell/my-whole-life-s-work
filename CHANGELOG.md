@@ -9,5 +9,6 @@
 - Remove personal chatbot profile defaults; profile context is optional and deployment-configured.
 - Anonymise unknown phone-number labels in chatbot context.
 - Remove private project planning material, internal QA evidence and deployment-specific notes from the community-facing documentation set.
+- Replace cross-service environment references with generic per-install configuration and isolation checks.
 
 This is a development log, not a promise that every feature has passed live WhatsApp acceptance testing. See GitHub Actions for the latest automated checks.

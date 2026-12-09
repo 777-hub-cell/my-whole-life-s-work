@@ -497,8 +497,8 @@ export function createInboundMessages(ctx) {
             text = media.notice
           } else {
             heardVoice = Boolean(media.voiceText)
-            const recentGroupContext = recentGroupContextForReply(sessionId, remoteJid, message)
-          const modelStart = Date.now()
+              const recentGroupContext = recentGroupContextForReply(sessionId, remoteJid, message)
+            const modelStart = Date.now()
             text = await chatbotService.respond({
               chatKey: sessionId + ':' + remoteJid,
               reason: trigger.reason,

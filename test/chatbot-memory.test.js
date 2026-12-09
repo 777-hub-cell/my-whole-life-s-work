@@ -200,6 +200,7 @@ test('the group log keeps text only, skips repeats, expires and survives restart
   let clock = 1_700_000_000_000
   const log = createGroupLog({ dataDir: dir, now: () => clock, maxAgeMs: 3_600_000 })
   assert.equal(log.record({ jid: GROUP_A, id: 'm1', key: '1', name: 'Ada', text: 'hello   there', at: clock / 1000 }), true)
+  assert.equal(log.since(GROUP_A, 60_000)[0].i, 'm1')
   assert.equal(log.record({ jid: GROUP_A, id: 'm1', key: '1', name: 'Ada', text: 'hello there', at: clock / 1000 }), false)
   assert.equal(log.record({ jid: GROUP_A, id: 'm2', text: '   ' }), false)
   assert.equal(log.since(GROUP_A, 60_000)[0].x, 'hello there')

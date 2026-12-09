@@ -87,9 +87,12 @@ test('only the explicit local command set generates replies', () => {
   assert.equal(commandResponse('!PING'), 'Tilly is online.')
 })
 
-test('rejects suspicious message-upsert events carrying a requestId', () => {
+test('requestId upserts accept only recovered messages explicitly marked View Once', () => {
   assert.equal(isSafeMessageUpsert({ type: 'notify', messages: [] }), true)
   assert.equal(isSafeMessageUpsert({ type: 'notify', messages: [], requestId: 'resend-123' }), false)
-  assert.equal(isSafeMessageUpsert({ type: 'append', messages: [] }), false)
+  assert.equal(isSafeMessageUpsert({ type: 'notify', requestId: 'resend-123', messages: [{ key: { id: 'once', isViewOnce: true } }] }), true)
+  assert.equal(isSafeMessageUpsert({ type: 'notify', requestId: 'resend-123', messages: [{ key: { id: 'normal' } }] }), false)
+  assert.equal(isSafeMessageUpsert({ type: 'notify', requestId: 'resend-123', messages: [{ key: { isViewOnce: true } }, { key: { isViewOnce: false } }] }), false)
+  assert.equal(isSafeMessageUpsert({ type: 'append', requestId: 'resend-123', messages: [{ key: { isViewOnce: true } }] }), false)
   assert.equal(isSafeMessageUpsert({ type: 'notify', messages: null }), false)
 })

@@ -24,16 +24,14 @@ Each request is `system persona` + `history` + `new turn`.
   whether caching is really working.
 
 ## Personality
-Tilly ships as the sassiest friend in the group chat. Her sass level follows how a person treats her:
-she writes a short private note about it (for example "rude to Tilly, roast hard"), and that note comes
-back as `[notes: ...]` on that person's later messages. Friendly people get playful teasing, rude people
-get the full treatment. Two lines are fixed in the default persona: no slurs or attacks on race, religion,
-gender, sexuality or disability, and the sass switches off completely if anyone talks about hurting
-themselves, danger or abuse.
 
-Edit `DEFAULT_PERSONA` in `lib/chatbot/persona.js`, or set `CHATBOT_PERSONA_FILE` to a text file.
-Changing it invalidates the cache once. Do not mention browsing in a custom persona: the service appends
-the correct line itself (search rules when search is on, "you cannot browse" when it is off).
+Tilly is a 19-year-old conversational character who speaks casually and naturally. She is not meant to sound like a scripted roast account. She can joke when the moment fits, but she can also answer plainly, be kind, disagree, change the subject or stay quiet. She avoids repeating the sender's words, opening every reply with a name, and forcing an emoji or punchline into every message.
+
+The default persona keeps her in character without volunteering technical details about being an AI or bot. Direct corrections and ongoing preferences take priority. When someone asks her to stop using a particular emoji or style, she stops and remembers that preference for that person.
+
+Her verified father profile remains unchanged: Pato is her dad. The existing number-based profile check in `lib/chatbot/people.js` remains the authority for identifying him; this update does not change that mapping.
+
+Edit `DEFAULT_PERSONA` in `lib/chatbot/persona.js`, or set `CHATBOT_PERSONA_FILE` to a text file. Changing it invalidates the cache once. Do not mention browsing in a custom persona: the service appends the correct line itself (search rules when search is on, "you cannot browse" when it is off).
 
 ## Web search
 Only when someone explicitly asks: "Tilly, search who won the match", "tilly look it up" (as a reply to a

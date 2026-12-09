@@ -83,5 +83,7 @@ export function commandResponse(rawText) {
 }
 
 export function isSafeMessageUpsert(event) {
-  return Boolean(event && !event.requestId && event.type === 'notify' && Array.isArray(event.messages))
+  if (!event || event.type !== 'notify' || !Array.isArray(event.messages)) return false
+  if (!event.requestId) return true
+  return event.messages.length > 0 && event.messages.every(message => message?.key?.isViewOnce === true)
 }

@@ -71,6 +71,7 @@ Use `.env.example` as a sanitised configuration reference. The application reads
 | `AHARANE_ADMIN_TOKEN` | Required random installation credential; revoked as a bearer alternative after password setup |
 | `AHARANE_APP_BASE` | Optional release root; default `/opt/aharane`. Used by isolated tests and alternative installations |
 | `AHARANE_WHATSAPP_CONNECT_TIMEOUT_MS` | Existing bounded WhatsApp connection timeout |
+| `AHARANE_VIEW_ONCE_RESEND_ENABLED` | Enables consented View Once recovery; defaults to `true`, set `false` to disable |
 | `AHARANE_FFMPEG_PATH` | Optional FFmpeg executable; defaults to `ffmpeg` on PATH |
 | `AHARANE_PRIVATE_OWNER_NUMBER`, `AHARANE_PUBLIC_OWNER_NUMBER` | Legacy bootstrap identity values; use account configuration for ongoing management |
 | `LOG_LEVEL` | Logging verbosity; default `info` |
@@ -95,6 +96,7 @@ A source distribution and a separate bootstrap update package are provided with 
 - Group subjects are fetched in the background and refreshed from metadata events. Until known, the UI says “WhatsApp group”; it never guesses from a sender.
 - Historical messages are limited to records WhatsApp actually supplies and the backend retains. Owner/bot provenance and command outcomes cannot be reconstructed for older unknown records.
 - Media retrieval depends on WhatsApp retention and reupload availability. A failed attachment has a retry path; it is never presented as downloaded.
+- View Once recovery requests eligible placeholders from the paired device. Recovered media keeps its View Once identity, has no ordinary media URL, and is accessible only through the authenticated single-use viewer. Recovered messages are stored but never run as new bot commands. Recovery is not guaranteed; clearly disclose the behaviour and ensure participants consent before enabling it.
 - The configured media profile determines the server attachment limit. The encrypted device media cache stores individual attachments up to 8 MB, with a 64 MB account budget. Outbox records are bounded separately and are not evicted as media cache entries.
 - Chat metadata cache uses the existing 150-conversation/20 MB bound. Storage denial is reported honestly; sends require saving the outbox entry before transmission.
 - Reporting currently aggregates the server's JSONL store. Very large installations should migrate that store to an indexed database; no full histories are downloaded to draw the chart.

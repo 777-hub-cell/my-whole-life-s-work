@@ -274,6 +274,11 @@ export function createInboundMessages(ctx) {
         })
         return null
       })
+      // Baileys' paired-device resend is persistence-only, never a fresh command or workflow.
+      if (event.requestId) {
+        await chatPersistencePromise
+        continue
+      }
       if (systemText) continue
       if (sessionId === 'public' && message.key.fromMe === true) continue
 
@@ -409,6 +414,24 @@ export function createInboundMessages(ctx) {
     return Math.random() < chance
   }
 
+  // Give Tilly a small, text-only window of the group conversation so replies can follow the thread.
+  // The current message is excluded because it is sent separately as the actual user turn.
+  function recentGroupContextForReply(sessionId, remoteJid, message) {
+    if (sessionId !== 'public' || !remoteJid.endsWith('@g.us') || typeof groupLog?.since !== 'function') return []
+    const enabled = !['0', 'false', 'off', 'no'].includes(String(process.env.CHATBOT_GROUP_CONTEXT ?? 'true').trim().toLowerCase())
+    if (!enabled) return []
+    const minutesValue = Number(process.env.CHATBOT_GROUP_CONTEXT_MINUTES ?? 30)
+    const minutes = Number.isFinite(minutesValue) ? Math.min(180, Math.max(1, minutesValue)) : 30
+    const countValue = Number(process.env.CHATBOT_GROUP_CONTEXT_MESSAGES ?? 10)
+    const count = Number.isFinite(countValue) ? Math.min(20, Math.max(1, Math.floor(countValue))) : 10
+    const currentId = String(message?.key?.id || '')
+    return groupLog.since(remoteJid, minutes * 60 * 1000)
+      .filter(entry => !currentId || entry.i !== currentId)
+      .slice(-count)
+      .map(entry => ({ speaker: String(entry.n || '').trim() || 'Member', text: String(entry.x || '') }))
+      .filter(entry => entry.text)
+  }
+
   // Chatbot replies run in the background so a slow AI call never delays commands in the same chat.
   // The chatbot service itself keeps each chat's turns in order.
   function startChatbotReply({ sessionId, currentSocket, message, messageText, remoteJid, senderJid }) {
@@ -479,6 +502,7 @@ export function createInboundMessages(ctx) {
             text = media.notice
           } else {
             heardVoice = Boolean(media.voiceText)
+              const recentGroupContext = recentGroupContextForReply(sessionId, remoteJid, message)
             const modelStart = Date.now()
             text = await chatbotService.respond({
               chatKey: sessionId + ':' + remoteJid,
@@ -498,6 +522,7 @@ export function createInboundMessages(ctx) {
               images: media.images,
               voiceText: media.voiceText,
               mediaNote: usable ? '' : media.notice,
+              recentGroupContext,
             })
             timing.replyMs = Date.now() - modelStart
             fromChat = Boolean(text)

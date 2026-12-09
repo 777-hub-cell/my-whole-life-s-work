@@ -166,10 +166,43 @@ test('groups label the speaker and DMs do not', async () => {
   assert.equal(direct.calls[0].body.messages.at(-1).content, 'hi')
 })
 
+test('recent group context is supplied as background without replacing the current message', async () => {
+  const { service, calls } = serviceWith(['That makes more sense now.'])
+  await service.respond(turn({
+    isGroup: true,
+    speaker: 'Mimi',
+    text: 'Dad, you are doing too much',
+    recentGroupContext: [
+      { speaker: 'Pato', text: 'No dey cry' },
+      { speaker: 'Joe', text: 'You are back huh' },
+    ],
+  }))
+  const content = calls[0].body.messages.at(-1).content
+  assert.match(content, /recent group context/)
+  assert.match(content, /Pato: No dey cry/)
+  assert.match(content, /Joe: You are back huh/)
+  assert.match(content, /Current message: Dad, you are doing too much/)
+})
+
+test('a direct emoji correction is remembered for that person', async () => {
+  const { service, calls } = serviceWith(['Okay, I will stop.', 'Got it.'])
+  const sender = { personKey: '2348012345678', isGroup: true, speaker: 'Pato', chatLabel: 'Friends' }
+  await service.respond(turn({ ...sender, text: 'Stop using 😭' }))
+  await service.respond(turn({ ...sender, text: 'Say that again.' }))
+  assert.match(calls[1].body.messages.at(-1).content, /does not want the 😭 emoji in replies/)
+})
+
+test('the model can stay quiet without leaving a fake turn in history', async () => {
+  const { service, calls } = serviceWith(['[[silent]]', 'Hello.'])
+  assert.equal(await service.respond(turn({ text: 'nothing to add' })), null)
+  assert.equal(await service.respond(turn({ text: 'a new topic' })), 'Hello.')
+  assert.deepEqual(calls[1].body.messages.slice(1), [{ role: 'user', content: 'a new topic' }])
+})
+
 test('quoted text is included once, and skipped when it is the bot\'s last reply', async () => {
   const { service, calls } = serviceWith(['bot answer one', 'bot answer two'])
   await service.respond(turn({ text: 'what do you think', quotedText: 'a message from someone else' }))
-  assert.equal(calls[0].body.messages.at(-1).content, '[replying to: "a message from someone else"] what do you think')
+  assert.match(calls[0].body.messages.at(-1).content, /reply context from another member's message: "a message from someone else"/)
   await service.respond(turn({ text: 'and then?', quotedText: 'bot answer one' }))
   assert.equal(calls[1].body.messages.at(-1).content, 'and then?')
 })

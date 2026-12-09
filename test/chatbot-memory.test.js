@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createChatbotService } from '../lib/chatbot/chatbot-service.js'
@@ -126,6 +126,30 @@ test('DM notes never appear in a group; group notes follow the person and name t
   assert.equal(open.notesFor('1', { isGroup: true }), 'likes tea')
 })
 
+test('loading memory removes legacy roast directives but preserves facts and explicit preferences', async () => sandbox(async dir => {
+  await writeFile(join(dir, 'chatbot-memory.json'), JSON.stringify({
+    version: 1,
+    people: {
+      '2348011111111': {
+        name: 'Pato',
+        touched: Date.now(),
+        notes: [
+          { t: 'rude to Tilly, roast hard', at: Date.now(), s: 'g', id: GROUP_A, l: 'Friends' },
+          { t: 'likes football', at: Date.now(), s: 'd' },
+          { t: 'does not want the 😭 emoji in replies', at: Date.now(), s: 'g', id: GROUP_A, l: 'Friends' },
+        ],
+      },
+    },
+  }), 'utf8')
+  const memory = createMemoryStore({ dataDir: dir })
+  await memory.load()
+  assert.deepEqual(memory.list('2348011111111'), [
+    'likes football',
+    'does not want the 😭 emoji in replies',
+  ])
+  await memory.flush()
+}))
+
 test('notes are deduplicated, capped, and can be forgotten', () => {
   const memory = createMemoryStore({ maxNotes: 3 })
   memory.add('1', 'likes Frieren')
@@ -200,6 +224,7 @@ test('the group log keeps text only, skips repeats, expires and survives restart
   let clock = 1_700_000_000_000
   const log = createGroupLog({ dataDir: dir, now: () => clock, maxAgeMs: 3_600_000 })
   assert.equal(log.record({ jid: GROUP_A, id: 'm1', key: '1', name: 'Ada', text: 'hello   there', at: clock / 1000 }), true)
+  assert.equal(log.since(GROUP_A, 60_000)[0].i, 'm1')
   assert.equal(log.record({ jid: GROUP_A, id: 'm1', key: '1', name: 'Ada', text: 'hello there', at: clock / 1000 }), false)
   assert.equal(log.record({ jid: GROUP_A, id: 'm2', text: '   ' }), false)
   assert.equal(log.since(GROUP_A, 60_000)[0].x, 'hello there')

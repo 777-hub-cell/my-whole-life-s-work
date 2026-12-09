@@ -65,6 +65,7 @@ const aiReplyService = createAiReplyService({ env: process.env })
 // groups) off also deletes the group text saved for summaries.
 const GROUP_LOG_HOURS = Math.min(168, Math.max(1, Math.floor(Number(process.env.CHATBOT_GROUP_LOG_HOURS)) || 48))
 const GROUP_LOG_ENABLED = !['0', 'false', 'off', 'no'].includes(String(process.env.CHATBOT_GROUP_LOG ?? 'true').trim().toLowerCase())
+const VIEW_ONCE_RESEND_ENABLED = String(process.env.AHARANE_VIEW_ONCE_RESEND_ENABLED ?? 'true').trim().toLowerCase() === 'true'
 const groupLog = createGroupLog({ dataDir: DATA_DIR, maxAgeMs: GROUP_LOG_HOURS * 3_600_000 })
 const aiSwitch = createAiSwitch({
   dataDir: DATA_DIR,
@@ -623,6 +624,8 @@ accountRuntime = createAccountRuntime({
         agent: WHATSAPP_HTTPS_AGENT,
         browser: Browsers.macOS('Chrome'),
         markOnlineOnConnect: false,
+        // Only allow the explicitly configured View Once placeholder-resend path.
+        allowViewOncePlaceholderResend: VIEW_ONCE_RESEND_ENABLED,
         syncFullHistory: false,
         // Once an account is linked, stop asking WhatsApp for old chat history: it costs CPU,
         // memory and disk on small hosts. A brand-new link still syncs so contact and LID

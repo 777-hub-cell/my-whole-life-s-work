@@ -274,6 +274,11 @@ export function createInboundMessages(ctx) {
         })
         return null
       })
+      // Baileys' paired-device resend is persistence-only, never a fresh command or workflow.
+      if (event.requestId) {
+        await chatPersistencePromise
+        continue
+      }
       if (systemText) continue
       if (sessionId === 'public' && message.key.fromMe === true) continue
 

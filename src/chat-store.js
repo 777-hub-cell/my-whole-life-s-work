@@ -5,7 +5,7 @@ import { finishReport, reportWindow } from './message-analytics.js'
 import { appendFile, chmod, mkdir, open, readFile, rename, stat, unlink, writeFile } from 'node:fs/promises'
 import { createHash, randomUUID } from 'node:crypto'
 import { join } from 'node:path'
-import { ACCOUNTS, MAX_TEXT, MEDIA_TYPES, accountId, safeJid, bareId, buildNameIndex, unwrap, quotedMessageId, quotedMessageIdFromSource, quotedMessageText, quotedMessageTextFromSource, messageContent, timestamp, safeName, mediaExtension, mediaUrl } from './chat-message.js'
+import { ACCOUNTS, MAX_TEXT, MEDIA_TYPES, VIEW_ONCE_TYPES, accountId, safeJid, bareId, buildNameIndex, unwrap, quotedMessageId, quotedMessageIdFromSource, quotedMessageText, quotedMessageTextFromSource, messageContent, timestamp, safeName, mediaExtension, mediaUrl } from './chat-message.js'
 import { createSendJournal } from './chat-store/send-journal.js'
 import { createRetention } from './chat-store/retention.js'
 
@@ -409,9 +409,13 @@ export function createChatStore({ dataDir, logger = console, onChange = () => {}
     const normalizedSystemText = String(systemText || '').trim().slice(0, 1200)
     const isSystem = normalizedSystemText.length > 0
     if (!jid || !id || (!message?.message && !isSystem)) return null
-    const extracted = isSystem
+    const content = isSystem
       ? { type: 'text', text: normalizedSystemText, mimeType: '', fileName: '', size: 0, duration: 0, ptt: false, media: false, viewOnce: false }
       : messageContent(message)
+    const extracted = {
+      ...content,
+      viewOnce: (content.viewOnce || key.isViewOnce === true) && VIEW_ONCE_TYPES.has(content.type),
+    }
     const ts = timestamp(message.messageTimestamp)
     const fromMe = key.fromMe === true
     const directionKnown = typeof key.fromMe === 'boolean'

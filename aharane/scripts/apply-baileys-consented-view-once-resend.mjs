@@ -47,9 +47,9 @@ async function main() {
   const patched = patchBaileysReceiveSource(source)
   if (patched !== source) {
     await writeFile(sourcePath, patched, 'utf8')
-    process.stdout.write('Applied Aharane consented View Once resend patch to Baileys 0.5.6.\\n')
+    process.stdout.write('Applied Aharane consented View Once resend patch to Baileys 0.5.6.\n')
   } else {
-    process.stdout.write('Aharane consented View Once resend patch is already present.\\n')
+    process.stdout.write('Aharane consented View Once resend patch is already present.\n')
   }
 }
 

@@ -13,14 +13,14 @@ const ORIGINAL_BLOCK = `if (unavailableType === 'bot_unavailable_fanout' ||
 
 test('Baileys patch only enables view-once resend behind the runtime consent setting', () => {
   const patched = patchBaileysReceiveSource(ORIGINAL_BLOCK)
-  assert.match(patched, /config\\.allowViewOncePlaceholderResend === true/)
-  assert.match(patched, /msg\\.key\\.isViewOnce = true/)
+  assert.match(patched, /config\.allowViewOncePlaceholderResend === true/)
+  assert.match(patched, /msg\.key\.isViewOnce = true/)
   assert.match(patched, /unavailableType === 'view_once_unavailable_fanout' && !consentedViewOnceResend/)
   assert.equal(patchBaileysReceiveSource(patched), patched)
 })
 
 test('Baileys patch fails closed if the pinned dependency source changes', () => {
-  assert.throws(() => patchBaileysReceiveSource('unexpected upstream source'), /Unsupported @itsliaaa\\/baileys/)
+  assert.throws(() => patchBaileysReceiveSource('unexpected upstream source'), /Unsupported @itsliaaa.*baileys/)
 })
 
 test('ordinary notify upserts remain accepted', () => {

@@ -74,6 +74,7 @@ function quotedMessageTextFromSource(serialized) {
 }
 function messageContent(message) {
   const { body, viewOnce } = unwrap(message?.message)
+  const isViewOnce = viewOnce || message?.key?.isViewOnce === true
   const pairs = [
     ['conversation', 'conversation'], ['extendedTextMessage', 'extendedTextMessage'],
     ['imageMessage', 'image'], ['videoMessage', 'video'], ['audioMessage', 'audio'],
@@ -149,7 +150,7 @@ function messageContent(message) {
       duration: Math.max(0, Number(value.seconds || value.duration || 0) || 0),
       ptt: type === 'audio' && value.ptt === true,
       media: MEDIA_TYPES.has(type),
-      viewOnce: viewOnce && VIEW_ONCE_TYPES.has(type),
+      viewOnce: isViewOnce && VIEW_ONCE_TYPES.has(type),
     }
   }
   return { type: 'unsupported', text: '', mimeType: '', fileName: '', size: 0, duration: 0, ptt: false, media: false, viewOnce: false }

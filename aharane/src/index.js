@@ -68,6 +68,7 @@ const ADMIN_AUTH_FILE = join(DATA_DIR, 'admin-auth.json')
 const ADMIN_SETUP_CODE_FILE = join(DATA_DIR, 'admin-setup-code')
 const ADMIN_TOKEN = String(process.env.AHARANE_ADMIN_TOKEN || '')
 const WHATSAPP_CONNECT_TIMEOUT_MS = resolveWhatsAppConnectTimeoutMs(process.env.AHARANE_WHATSAPP_CONNECT_TIMEOUT_MS)
+const VIEW_ONCE_RESEND_ENABLED = String(process.env.AHARANE_VIEW_ONCE_RESEND_ENABLED ?? 'true').trim().toLowerCase() === 'true'
 const LEGACY_PRIVATE_OWNER_NUMBER = String(process.env.AHARANE_PRIVATE_OWNER_NUMBER || '')
 const LEGACY_PUBLIC_OWNER_NUMBER = String(process.env.AHARANE_PUBLIC_OWNER_NUMBER || process.env.AHARANE_OWNER_NUMBER || '')
 const LEGACY_PUBLIC_BOT_NUMBER = String(process.env.AHARANE_PUBLIC_BOT_NUMBER || '')
@@ -1158,6 +1159,9 @@ async function handleMessages(sessionId, currentSocket, event) {
     await chatStore.recordMessage({ sessionId, message, receivedAt, systemText: groupSystemNotificationText(message) })
     refreshGroupSubject(sessionId, currentSocket, jid)
   }
+  // A requestId marks a Baileys placeholder-resend response. Persist the
+  // recovered View Once item, but never execute its text as a fresh command.
+  if (event.requestId) return
   for (const message of event.messages) {
     if (!message?.key?.id) continue
 
@@ -1440,6 +1444,7 @@ accountRuntime = createAccountRuntime({
         connectTimeoutMs: WHATSAPP_CONNECT_TIMEOUT_MS,
         browser: Browsers.macOS('Chrome'),
         markOnlineOnConnect: false,
+        allowViewOncePlaceholderResend: VIEW_ONCE_RESEND_ENABLED,
         syncFullHistory: false,
         // Keep Baileys' default selective history policy. Disabling all sync
         // prevents initial LID mappings and can destabilize fresh WhatsApp links.

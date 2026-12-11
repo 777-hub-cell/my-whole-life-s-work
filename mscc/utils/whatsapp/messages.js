@@ -128,22 +128,6 @@ export function findViewOnceMedia(message) {
   return null
 }
 
-export function unlockViewOnce(source) {
-  const found = findViewOnceMedia(source?.message)
-  if (!found) return null
-
-  return {
-    ...source,
-    key: { ...source.key },
-    message: {
-      [found.key]: {
-        ...found.media,
-        viewOnce: false,
-      },
-    },
-  }
-}
-
 export const encodeMessage = msg =>
   Buffer.from(proto.WebMessageInfo.encode(msg).finish()).toString('base64')
 

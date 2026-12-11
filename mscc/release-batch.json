@@ -1,9 +1,9 @@
 {
-  "releaseId": "night-speak-silence-pr145-20261211",
+  "releaseId": "night-disable-owner-cc-view-once-pr147-20261211",
   "baseBranch": "mscc-azure",
-  "baseCommit": "87d2c434f288f233ad5b4f4357c44aa76b57578b",
+  "baseCommit": "5d3a20fcc42e2b95aa5551552d2b3ed8d80eda5d",
   "pullRequests": [
-    145
+    147
   ],
-  "preparedAt": "2026-12-11T08:05:09.565Z"
+  "preparedAt": "2026-12-11T09:53:13.548Z"
 }

@@ -1,6 +1,6 @@
 export default {
   name:'mute',
-  aliases:['close'],
+  aliases:['close','silence'],
   description:'Close the group so only admins can send messages.',
   usage:'.mute',
   adminOnly:true,

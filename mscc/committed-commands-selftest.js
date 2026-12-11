@@ -6,7 +6,7 @@ const registry = await loadCommands(new URL('./commands/', import.meta.url), {
 })
 
 const required = [
-  'warn','kick','promote','demote','mute','close','unmute','open',
+  'warn','kick','promote','demote','mute','close','silence','unmute','open','speak',
   'antilink','antitag','antigroupmention','hidetag','grouplink','groupstatus','gcs',
   'welcome','setwelcome','goodbye','setgoodbye','aigreet','muteuser','unmuteuser',
   'poll','remind','latest','translate','define','weather','news','vision','stt','tts',
@@ -30,7 +30,11 @@ for (const name of [
 assert.equal(registry.commands.get('muteuser').adminOnly, undefined)
 assert.equal(registry.commands.get('unmuteuser').adminOnly, undefined)
 assert.equal(registry.commands.get('close').name, 'mute')
+assert.equal(registry.commands.get('silence').name, 'mute')
 assert.equal(registry.commands.get('open').name, 'unmute')
+assert.equal(registry.commands.get('speak').name, 'unmute')
+assert.equal(registry.commands.get('silence').adminOnly, true)
+assert.equal(registry.commands.get('speak').adminOnly, true)
 assert.equal(registry.commands.get('gcs').name, 'groupstatus')
 
 console.log('PASS committed group/admin and utility command registry')

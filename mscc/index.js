@@ -6,7 +6,6 @@ import makeWASocket, {
   Browsers,
   DisconnectReason,
   fetchLatestWaWebVersion,
-  WAMessageStubType,
   makeCacheableSignalKeyStore
 } from '@itsliaaa/baileys'
 import pino from 'pino'
@@ -109,8 +108,6 @@ import {
   commandText,
   contextInfo,
   quotedMessage,
-  findViewOnceMedia,
-  unlockViewOnce,
   encodeMessage,
   decodeMessage,
   normalizedContent,
@@ -511,10 +508,6 @@ let persistedMessageWrites = 0
 let settingsMtimeMs = 0
 let settingsPollTimer = null
 
-const handledReply = new Map()
-const handledDelete = new Map()
-const handledAuto = new Map()
-const groupNames = new Map()
 const groupMetaCache = new Map()
 const routeLocks = new Map()
 const senderResolutionCache = new Map()
@@ -526,7 +519,6 @@ const isGroup = isGroupJid
 const trackable = isTrackableJid
 const masked = maskedPhone
 const destinationIdFor = () => selectCcDestination({ accounts })
-const destinationAccount = () => accounts.get(destinationIdFor())
 
 /**
  * Account A's WhatsApp "message yourself" chat is the out-of-band private
@@ -552,14 +544,6 @@ function isOwnerSelfControlCommand(account, msg) {
   })
 }
 
-const futureproof = findViewOnceMedia
-const unlocked = unlockViewOnce
-
-function cacheKey(accountId, msg) {
-  const k = msg?.key || {}
-  return `${accountId}|${normalizeJid(k.remoteJid)}|${k.id || ''}|${normalizeJid(k.participant)}`
-}
-
 function countFor(id) {
   return sharedStorage?.countMessages(id) || 0
 }
@@ -574,10 +558,6 @@ function trimTimedMap(map, max, ttlMs) {
 }
 
 function prune() {
-  for (const map of [handledReply, handledDelete, handledAuto]) {
-    trimTimedMap(map, 512, 6 * 3600000)
-  }
-  trimTimedMap(groupNames, 128, 3600000)
   trimTimedMap(groupMetaCache, GROUP_META_CACHE_MAX, GROUP_META_TTL_MS)
 
   if (sharedStorage && persistedMessageWrites >= 100) {
@@ -670,12 +650,6 @@ function cachedMessageAcrossAccounts(preferredAccountId, messageId, chat) {
   return null
 }
 
-function suppressAntiDelete(chat, messageId) {
-  for (const accountId of accounts.keys()) {
-    handledDelete.set(`${accountId}|${chat}|${messageId}`, Date.now())
-  }
-}
-
 async function deleteRepliedMessage(account, msg) {
   const chat = normalizeJid(msg?.key?.remoteJid)
   if (!chat || !isGroup(chat) || !account?.sock) {
@@ -699,7 +673,6 @@ async function deleteRepliedMessage(account, msg) {
     accountId:account.id,
     isOwnParticipant:jid => jidBelongsToAccount(account, jid),
     sendDelete:key => account.sock.sendMessage(chat, { delete:key }),
-    suppressDelete:suppressAntiDelete,
   })
   if (result.cause) {
     console.warn('[delete] reply revoke:', result.cause?.message || result.cause)
@@ -742,7 +715,6 @@ async function deleteRecentMessages(account, msg, requestedCount = 1) {
       ...(key.participant ? { participant:key.participant } : {}),
     }
     try {
-      suppressAntiDelete(chat, key.id)
       await account.sock.sendMessage(chat, { delete:deleteKey })
       deleted += 1
     } catch {}
@@ -752,7 +724,6 @@ async function deleteRecentMessages(account, msg, requestedCount = 1) {
   // no confirmation message and no visible command behind.
   if (currentId) {
     try {
-      suppressAntiDelete(chat, currentId)
       await account.sock.sendMessage(chat, { delete:msg.key })
     } catch {}
   }
@@ -821,7 +792,8 @@ async function reloadSettings(silent = false) {
 
   const storedDestination = raw?.cc?.fixedDestinationAccountId || raw?.cc?.defaultDestinationAccountId || raw?.destination || ''
   const hadOverrides = Object.keys(raw?.cc?.overrides || {}).length > 0
-  if (!exists || storedDestination !== destination || hadOverrides || raw?.cc?.policy !== 'main-control-account') {
+  const hadLegacyForwardingSettings = ['autoCc', 'replyCc', 'antiDelete'].some(key => Object.hasOwn(raw || {}, key))
+  if (!exists || storedDestination !== destination || hadOverrides || hadLegacyForwardingSettings || raw?.cc?.policy !== 'main-control-account') {
     await saveSettings()
   } else {
     settingsMtimeMs = (await stat(SETTINGS_FILE)).mtimeMs
@@ -2166,7 +2138,6 @@ async function groupStatusSnapshot(account, msg) {
 async function deletePolicyMessage(account, msg) {
   const chat = normalizeJid(msg?.key?.remoteJid)
   if (!chat || !msg?.key?.id || !account?.sock) return false
-  suppressAntiDelete(chat, msg.key.id)
   await account.sock.sendMessage(chat, { delete:msg.key })
   return true
 }
@@ -2553,56 +2524,6 @@ async function sendCommandImageFile(account, msg, file, caption = '') {
     image,
     caption:String(caption || ''),
   }, { quoted:msg })
-}
-
-async function describe(account, msg) {
-  const sender = jidUser(await resolveSender(account, msg)) || 'unknown'
-  const chat = normalizeJid(msg?.key?.remoteJid)
-  const accountLine = `Account: ${account.displayName || 'Account'} [${account.id}]\n`
-  if (isGroup(chat)) {
-    const gk = `${account.id}|${chat}`
-    let name = groupNames.get(gk)?.name
-    if (!name || Date.now() - (groupNames.get(gk)?.at || 0) > 3600000) {
-      try { name = (await account.sock.groupMetadata(chat))?.subject || chat } catch { name = chat }
-      groupNames.set(gk, { name, at: Date.now() })
-    }
-    return `${accountLine}Group: ${name}\nSender: ${sender}`
-  }
-  return `${accountLine}DM: ${sender}`
-}
-
-async function sendInbox(source, content) {
-  const destinationId = destinationIdFor()
-  const dest = destinationAccount()
-  if (!dest?.enabled) throw new Error(`Destination Account ${destinationId} is not configured`)
-  if (dest.connected && dest.sock) {
-    try { return await dest.sock.sendMessage(selfJid(dest), content) }
-    catch (e) {
-      if (!source?.connected || !source.sock || source.id === dest.id) throw e
-    }
-  }
-  if (source?.connected && source.sock) return source.sock.sendMessage(selfJid(dest), content)
-  throw new Error('Destination is offline')
-}
-
-async function onDelete(account, updates) {
-  if (!settings.antiDelete) return
-  for (const u of updates || []) {
-    if (u?.update?.messageStubType !== WAMessageStubType.REVOKE || u?.update?.message !== null) continue
-    const original = findCached(account.id, u.key, u.key?.remoteJid)
-    if (!original) continue
-    const dk = `${account.id}|${u.key?.remoteJid}|${u.key?.id}`
-    if (handledDelete.has(dk)) continue
-    try {
-      await sendInbox(account, { text: `🗑️ Deleted message recovered\n${await describe(account, original)}` })
-      await sendInbox(account, { forward: unlocked(original) || original, force: true })
-      handledDelete.set(dk, Date.now())
-      await recordActivity('cc.deleted-recovery', {
-        sourceAccount: account.id,
-        destinationAccount: destinationIdFor(),
-      })
-    } catch (e) { console.error(`[${account.id}] delete recovery:`, e?.message || e) }
-  }
 }
 
 const acceptInboundCommand = createInboundMessageGuard({
@@ -3057,50 +2978,6 @@ async function processInboundMessage(account, msg) {
 
       if (await handleProfileAssistant(account, msg, authority, text)) return
 
-      const vo = !msg.key.fromMe && futureproof(msg.message)
-
-      if (settings.autoCc && vo) {
-        const ak = cacheKey(account.id, msg)
-        if (!handledAuto.has(ak)) {
-          if (account.id !== destinationIdFor()) await sendInbox(account, { text: `📥 Auto CC\n${await describe(account, msg)}` })
-          await sendInbox(account, { forward: unlocked(msg), force: true })
-          handledAuto.set(ak, Date.now())
-          await recordActivity('cc.forwarded', {
-            sourceAccount: account.id,
-            destinationAccount: destinationIdFor(),
-            mode: 'auto',
-          })
-        }
-      }
-
-      if (!settings.replyCc) return
-      const ctx = contextInfo(msg.message)
-      if (!ctx?.stanzaId) return
-      const rk = `${account.id}|${msg.key.id}`
-      if (handledReply.has(rk)) return
-
-      const quoted = quotedMessage(msg, ctx, chat)
-      let source = quoted && futureproof(quoted.message) ? quoted : null
-      if (!source) {
-        const c = findCached(account.id, {
-          id: ctx.stanzaId,
-          remoteJid: ctx.remoteJid || chat,
-          participant: ctx.participant
-        }, chat)
-        if (c && futureproof(c.message)) source = c
-      }
-      if (!source) return
-
-      if (!controller || account.id !== destinationIdFor()) {
-        await sendInbox(account, { text: `↩️ V1 reply detected\n${await describe(account, msg)}` })
-      }
-      await sendInbox(account, { forward: unlocked(source), force: true })
-      handledReply.set(rk, Date.now())
-      await recordActivity('cc.forwarded', {
-        sourceAccount: account.id,
-        destinationAccount: destinationIdFor(),
-        mode: 'reply',
-      })
     } catch (e) {
       console.error(`[${account.id}] message error:`, e?.message || e)
     } finally {
@@ -3249,7 +3126,6 @@ async function startAccount(account) {
         console.error(`[${account.id}] Squid Game reaction:`, error?.message || error))
     }
   })
-  sock.ev.on('messages.update', updates => { if (generation === account.generation) onDelete(account, updates) })
   sock.ev.on('groups.update', updates => {
     if (generation !== account.generation) return
     for (const update of updates || []) invalidateGroupMetadata(account.id, update?.id)
@@ -3772,22 +3648,16 @@ function commandDiagnostics() {
 
 async function statusText(ping = false) {
   const mem = process.memoryUsage()
-  const fixedDestination = destinationIdFor()
   const accountLines = [...accounts.values()].map(account => {
     const name = account.displayName || `Account ${account.id}`
-    const marker = account.id === fixedDestination ? ' • CC inbox' : ''
     const profile = sharedStorage?.profileForAccount(account.id)?.id || 'unassigned'
-    return `${name} [${account.id}] • ${profile}: ${statusOf(account)} • ${countFor(account.id)}/${MAX_CACHE}${marker}`
+    return `${name} [${account.id}] • ${profile}: ${statusOf(account)} • ${countFor(account.id)}/${MAX_CACHE}`
   })
   return [
     ping ? '🏓 Night' : null,
     `Uptime: ${uptime(Date.now()-startedAt)}`,
-    `CC inbox: ${accounts.get(fixedDestination)?.displayName || 'Account A'} [${fixedDestination || 'A'}]`,
     ...accountLines,
     `RAM RSS: ${(mem.rss/1048576).toFixed(1)} MB`,
-    `Auto CC: ${settings.autoCc?'ON':'OFF'}`,
-    `Reply CC: ${settings.replyCc?'ON':'OFF'}`,
-    `Anti-delete: ${settings.antiDelete?'ON':'OFF'}`,
   ].filter(Boolean).join('\n')
 }
 

@@ -1,5 +1,16 @@
 import { normalizeMessageContent, proto } from '@itsliaaa/baileys'
 
+const VIEW_ONCE_MEDIA_KEYS = ['imageMessage', 'videoMessage', 'audioMessage']
+const MESSAGE_WRAPPERS = [
+  'viewOnceMessage',
+  'viewOnceMessageV2',
+  'viewOnceMessageV2Extension',
+  'ephemeralMessage',
+  'documentWithCaptionMessage',
+  'editedMessage',
+  'associatedChildMessage',
+]
+
 export const normalizedContent = message => normalizeMessageContent(message) || message || {}
 
 export function nativeFlowSelection(value) {
@@ -78,6 +89,43 @@ export function quotedMessage(msg, context, chat) {
     },
     message: context.quotedMessage,
   }
+}
+
+export function findViewOnceMedia(message) {
+  let current = message
+
+  for (let i = 0; i < 8 && current; i++) {
+    for (const key of VIEW_ONCE_MEDIA_KEYS) {
+      const media = current?.[key]
+      if (media?.viewOnce === true) return { key, media }
+    }
+
+    let next = null
+    for (const wrapper of MESSAGE_WRAPPERS) {
+      if (!current?.[wrapper]?.message) continue
+
+      next = current[wrapper].message
+
+      if (wrapper.startsWith('viewOnceMessage')) {
+        for (const key of VIEW_ONCE_MEDIA_KEYS) {
+          const media = next?.[key]
+          if (media) return { key, media: { ...media, viewOnce: true } }
+        }
+      }
+
+      break
+    }
+
+    if (!next) break
+    current = next
+  }
+
+  const content = normalizedContent(message)
+  for (const key of VIEW_ONCE_MEDIA_KEYS) {
+    if (content?.[key]?.viewOnce === true) return { key, media: content[key] }
+  }
+
+  return null
 }
 
 export const encodeMessage = msg =>

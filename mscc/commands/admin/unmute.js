@@ -1,6 +1,6 @@
 export default {
   name:'unmute',
-  aliases:['open'],
+  aliases:['open','speak'],
   description:'Open the group so members can send messages again.',
   usage:'.unmute',
   adminOnly:true,

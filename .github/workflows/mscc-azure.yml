@@ -172,7 +172,10 @@ jobs:
       - name: Build chess renderer proof
         working-directory: mscc
         run: node chess-preview.js
+      # The preview is a convenience artifact, not part of test correctness or deployment.
+      # Keep full validation green when the repository-level Actions artifact quota is exhausted.
       - name: Upload chess renderer preview
+        continue-on-error: true
         uses: actions/upload-artifact@v4
         with:
           name: mscc-chess-preview

@@ -1,0 +1,93 @@
+name: MSCC Control Centre website package
+
+on:
+  push:
+    branches:
+      - mscc-azure
+    paths:
+      - "mscc/control-centre/**"
+      - ".github/workflows/mscc-control-centre-website-package.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mscc-control-centre-website-package
+  cancel-in-progress: false
+
+jobs:
+  package:
+    name: Test and package the separate website
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out MSCC source
+        uses: actions/checkout@v5
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v5
+        with:
+          node-version: 24
+
+      - name: Run Control Centre checks
+        run: npm --prefix mscc/control-centre run check
+
+      - name: Prepare clean website archive contents
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import shutil
+          from pathlib import Path
+
+          source = Path("mscc/control-centre")
+          output = Path("dist/mscc-control-centre-website")
+          required = (
+              "package.json",
+              "server.mjs",
+              "index.html",
+              "runtime-config.js",
+              "preview/index.html",
+              "preview/manifest.webmanifest",
+              "preview/sw.js",
+          )
+          missing = [name for name in required if not (source / name).is_file()]
+          if missing:
+              raise SystemExit("Website package is missing required files: " + ", ".join(missing))
+
+          shutil.rmtree(output, ignore_errors=True)
+          output.mkdir(parents=True)
+          excluded_dirs = {".git", "node_modules", "coverage", "test-results", "__pycache__"}
+          copied = 0
+          total_bytes = 0
+
+          for path in sorted(source.rglob("*")):
+              relative = path.relative_to(source)
+              if any(part in excluded_dirs for part in relative.parts):
+                  continue
+              if path.is_dir():
+                  continue
+              name = path.name
+              if name == ".DS_Store" or name == "Thumbs.db":
+                  continue
+              if name == ".env" or name.startswith(".env."):
+                  continue
+              if path.suffix.lower() in {".sqlite", ".sqlite3", ".db", ".log", ".pem", ".key", ".p12", ".pfx"}:
+                  continue
+              destination = output / relative
+              destination.parent.mkdir(parents=True, exist_ok=True)
+              shutil.copy2(path, destination)
+              copied += 1
+              total_bytes += path.stat().st_size
+
+          if copied == 0:
+              raise SystemExit("No website files were packaged.")
+          print(f"Prepared {copied} website files ({total_bytes} bytes); secrets and runtime data excluded.")
+          PY
+
+      - name: Publish website ZIP artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: mscc-control-centre-website
+          path: dist/mscc-control-centre-website/
+          if-no-files-found: error
+          retention-days: 14

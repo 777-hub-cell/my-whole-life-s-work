@@ -27,7 +27,7 @@ async function close(server) {
   assert.match(page.headers.get('content-security-policy') || '', /frame-ancestors 'none'/);
 
   const health = await fetch(base + '/healthz');
-  assert.deepEqual(await health.json(), { ok: true, service: 'night-control-centre', mode: 'mock' });
+  assert.deepEqual(await health.json(), { ok: true, service: 'mscc-control-centre', mode: 'mock' });
 
   const runtime = await fetch(base + '/runtime-config.js');
   assert.match(await runtime.text(), /window\.MSCC_CONTROL_CENTRE_BOOTSTRAP = \{\}/);

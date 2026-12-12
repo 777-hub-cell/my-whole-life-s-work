@@ -1,4 +1,4 @@
-# Deploy NIGHT Control Centre on Bot-Hosting.net
+# Deploy the MSCC Control Centre website on Bot-Hosting.net
 
 This package is the **website only**. The existing WhatsApp bot and its authenticated management API stay on the Azure/MSCC server. The website host uses a small Node.js process to serve the files and, once configured, proxy same-origin `/api/control-centre/*` requests to the secured Azure API.
 
@@ -16,9 +16,11 @@ No database, build tool, or third-party npm dependency is required for the websi
 
 Do not expose the Azure MSCC admin port directly to the public internet. Create an authenticated HTTPS tunnel/private route from the website host to the MSCC web-panel listener on Azure. A Cloudflare Tunnel protected by a Cloudflare Access **service-token policy** is one option.
 
+The environment variable names below retain their historical `NIGHT_API_*` prefix for compatibility with the existing website server. **Do not rename them** unless the server code and hosting environment are deliberately migrated together.
+
 In the Bot-Hosting deployment's **Environment** settings, set:
 
-- `NIGHT_API_UPSTREAM` — the HTTPS origin of the protected tunnel, e.g. `https://night-api.example.net` (origin only; no path, query or credentials).
+- `NIGHT_API_UPSTREAM` — the HTTPS origin of the protected tunnel, e.g. `https://mscc-api.example.net` (origin only; no path, query or credentials).
 - `NIGHT_API_ACCESS_CLIENT_ID` — Cloudflare Access service-token client ID, when using Cloudflare Access.
 - `NIGHT_API_ACCESS_CLIENT_SECRET` — matching Cloudflare Access service-token secret.
 

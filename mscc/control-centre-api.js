@@ -475,6 +475,12 @@ export function createControlCentreApi(options = {}) {
           commandPrefix: cleanText(current.settings?.publicPrefix || '.', 8),
         })
       }
+      if (method === 'POST' && path === '/service/restart') {
+        if (typeof options.requestRestart !== 'function') return failure(req.res, 501, 'RESTART_UNAVAILABLE', 'The MSCC service manager does not expose a restart action.')
+        const result = await mutation(req, 'service.restart', 'MSCC service', async () => options.requestRestart())
+        if (result?.ok !== true) throw new Error('MSCC did not confirm the restart request.')
+        return success(req.res, { accepted: true, message: 'Restart request accepted. Sign in again after MSCC returns.' }, 202)
+      }
       if (method === 'GET' && path === '/health') return success(req.res, { ok: true, adapter: 'live', serverTime: new Date().toISOString() })
       if (method === 'GET' && path === '/accounts') return success(req.res, current.accounts.map(accountDto))
       if (method === 'POST' && path === '/accounts') {

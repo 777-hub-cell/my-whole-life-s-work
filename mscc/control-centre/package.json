@@ -1,15 +1,15 @@
 {
-  "name": "night-control-centre",
+  "name": "mscc-control-centre",
   "version": "1.0.3",
   "private": true,
-  "description": "NIGHT Control Centre frontend",
+  "description": "MSCC Control Centre website and preview",
   "type": "module",
   "engines": {
     "node": ">=18"
   },
   "scripts": {
     "check": "npm run check:syntax && npm test",
-    "check:syntax": "node --check js/app.js && node --check js/live-adapter.js && node --check js/mock-adapter.js && node --check js/profiles-accounts.js && node --check js/env.js && node --check js/explorer.js && node --check js/pages.js && node --check tools/serve.mjs && node --check server.mjs",
+    "check:syntax": "node --check js/app.js && node --check js/live-adapter.js && node --check js/mock-adapter.js && node --check js/profiles-accounts.js && node --check js/env.js && node --check js/explorer.js && node --check js/pages.js && node --check tools/serve.mjs && node --check server.mjs && node --check preview/js/api.js && node --check preview/js/app.js && node --check preview/js/config.js && node --check preview/js/editor/editor.js && node --check preview/js/editor/session.js && node --check preview/js/editor/theme.js && node --check preview/js/icons.js && node --check preview/js/pages/env.js && node --check preview/js/pages/files.js && node --check preview/js/pages/home.js && node --check preview/js/pages/logs.js && node --check preview/js/pages/more.js && node --check preview/js/store.js && node --check preview/js/ui.js && node --check preview/js/vendor/codemirror.js && node --check preview/js/zip.js && node --check preview/sw.js",
     "test": "node --test tests/*.test.cjs tests/*.test.mjs",
     "serve": "node server.mjs",
     "start": "node server.mjs"

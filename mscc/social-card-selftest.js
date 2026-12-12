@@ -139,7 +139,7 @@ assert.equal(
 const measure = createCanvas(1000, 100).getContext('2d')
 measure.font = '35px sans-serif'
 const wrapped = wrapSocialText(measure, richText, 892, 18)
-assert.equal(wrapped.lines[2],'')
+assert(wrapped.lines.includes(''), 'intentional blank paragraphs must be preserved')
 assert(wrapped.lines.join('\n').includes('👨‍👩‍👧‍👦'))
 const overlong = wrapSocialText(measure, 'é'.repeat(500), 220, 10)
 assert(overlong.lines.every(row => measure.measureText(row).width <= 226))

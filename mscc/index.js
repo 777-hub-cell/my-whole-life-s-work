@@ -3783,6 +3783,7 @@ async function init() {
     host: WEB_HOST,
     password: WEB_PASSWORD,
     sessionSecret: WEB_SESSION_SECRET,
+    requestRestart,
     localControlPort: LOCAL_CONTROL_PORT,
     getState: webState,
     customCommandsDir: CUSTOM_COMMANDS_DIR,

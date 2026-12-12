@@ -27,7 +27,7 @@ async function close(server) {
   assert.match(page.headers.get('content-security-policy') || '', /frame-ancestors 'none'/);
 
   const health = await fetch(base + '/healthz');
-  assert.deepEqual(await health.json(), { ok: true, service: 'night-control-centre', mode: 'mock' });
+  assert.deepEqual(await health.json(), { ok: true, service: 'mscc-control-centre', mode: 'mock' });
 
   const runtime = await fetch(base + '/runtime-config.js');
   assert.match(await runtime.text(), /window\.MSCC_CONTROL_CENTRE_BOOTSTRAP = \{\}/);
@@ -98,4 +98,33 @@ test('proxies only the fixed API origin and preserves same-origin browser contex
 test('rejects public plaintext API upstreams and incomplete access-token pairs', () => {
   assert.throws(() => createControlCentreServer({ upstreamValue: 'http://example.com' }), /Plain HTTP is allowed only/);
   assert.throws(() => createControlCentreServer({ accessClientId: 'client-only' }), /Set both/);
+});
+
+test('serves the MSCC preview under /preview without replacing the existing Control Centre', async (t) => {
+  const app = createControlCentreServer({ upstreamValue: '' });
+  const base = await listen(app);
+  t.after(() => close(app));
+
+  const legacy = await fetch(base + '/');
+  assert.equal(legacy.status, 200);
+  assert.match(await legacy.text(), /NIGHT Control Centre/);
+
+  const preview = await fetch(base + '/preview/');
+  assert.equal(preview.status, 200);
+  assert.match(await preview.text(), /MSCC/);
+
+  const css = await fetch(base + '/preview/css/app.css');
+  assert.equal(css.status, 200);
+  assert.match(css.headers.get('content-type') || '', /text\/css/);
+
+  const manifest = await fetch(base + '/preview/manifest.webmanifest');
+  assert.equal(manifest.status, 200);
+  assert.match(manifest.headers.get('content-type') || '', /application\/manifest\+json/);
+
+  const worker = await fetch(base + '/preview/sw.js');
+  assert.equal(worker.status, 200);
+  assert.match(worker.headers.get('content-type') || '', /javascript/);
+
+  const traversal = await fetch(base + '/preview/%2e%2e/server.mjs');
+  assert.equal(traversal.status, 404);
 });

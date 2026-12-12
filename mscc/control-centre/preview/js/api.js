@@ -312,7 +312,7 @@ export const securityApi = {
 export const githubApi = {
   async get() {
     const info = await systemApi.info();
-    return { repo: '777-hub-cell/Night', branch: 'main', credentialSet: false, connected: false, installed: info.version, available: null };
+    return { repo: '777-hub-cell/my-whole-life-s-work', branch: 'mscc-azure', credentialSet: false, connected: false, installed: info.version, available: null };
   },
   async save() { throw new Error('GitHub updater settings are not installed. No token has been saved.'); },
   async test() { throw new Error('GitHub updater connection test is not available yet.'); },

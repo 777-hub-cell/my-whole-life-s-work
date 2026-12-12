@@ -119,7 +119,7 @@ async function settings(view) {
     h('div', { class: 'section-title' }, 'GitHub updater'),
     h('div', { class: 'card', style: 'padding:16px' },
       h('div', { class: 'row', style: 'padding:0;min-height:0' },
-        h('span', { class: 'grow' }, h('div', { class: 't' }, 'Repository'), h('div', { class: 's mono' }, '777-hub-cell/Night · main')),
+        h('span', { class: 'grow' }, h('div', { class: 't' }, 'Repository'), h('div', { class: 's mono' }, '777-hub-cell/my-whole-life-s-work · mscc-azure')),
         h('span', { class: 'pill' }, 'Not connected')),
       h('p', { class: 'note' }, 'The authenticated GitHub updater is not installed in this MSCC server release. No access token is stored or requested here. Update is disabled until archive verification, backup, rollback and health checks are available.')),
   );

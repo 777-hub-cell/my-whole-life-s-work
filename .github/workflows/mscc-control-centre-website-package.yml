@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - mscc-azure
+      - mscc-control-centre-website-package
     paths:
       - "mscc/control-centre/**"
       - ".github/workflows/mscc-control-centre-website-package.yml"

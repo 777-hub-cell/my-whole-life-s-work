@@ -14,6 +14,7 @@ const TYPES = new Map([
   ['.js', 'text/javascript; charset=utf-8'],
   ['.mjs', 'text/javascript; charset=utf-8'],
   ['.json', 'application/json; charset=utf-8'],
+  ['.webmanifest', 'application/manifest+json'],
   ['.svg', 'image/svg+xml'],
   ['.png', 'image/png'],
   ['.jpg', 'image/jpeg'],
@@ -209,11 +210,21 @@ export function createControlCentreServer({
       res.writeHead(200, { 'Content-Type': 'text/javascript; charset=utf-8' });
       return res.end(runtimeConfig(Boolean(upstream)));
     }
+    if (pathname === '/preview') {
+      res.writeHead(308, { Location: '/preview/', 'Cache-Control': 'no-store' });
+      return res.end();
+    }
+    if (pathname === '/preview/') pathname = '/preview/index.html';
     if (pathname === '/') pathname = '/index.html';
     const publicAsset = pathname === '/index.html' ||
-      (pathname === '/favicon.ico') ||
+      pathname === '/preview/index.html' ||
+      pathname === '/favicon.ico' ||
       (pathname.startsWith('/css/') && pathname.endsWith('.css')) ||
-      (pathname.startsWith('/js/') && /\.(?:js|mjs)$/.test(pathname));
+      (pathname.startsWith('/js/') && /\.(?:js|mjs)$/.test(pathname)) ||
+      (pathname.startsWith('/preview/css/') && pathname.endsWith('.css')) ||
+      (pathname.startsWith('/preview/icons/') && /\.(?:svg|png|ico)$/.test(pathname)) ||
+      (pathname.startsWith('/preview/js/') && /\.(?:js|mjs)$/.test(pathname)) ||
+      (pathname === '/preview/manifest.webmanifest' || pathname === '/preview/sw.js');
     if (!publicAsset) {
       res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
       return res.end('Not found');

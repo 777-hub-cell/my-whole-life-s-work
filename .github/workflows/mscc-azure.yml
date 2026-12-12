@@ -97,6 +97,8 @@ jobs:
       - name: Check complete runtime and command regression suite
         working-directory: mscc
         run: npm run check
+      - name: Check existing MSCC Control Centre and isolated PWA preview
+        run: npm --prefix mscc/control-centre run check
       - name: Verify account registry, lifecycle, identity and routing
         working-directory: mscc
         run: |

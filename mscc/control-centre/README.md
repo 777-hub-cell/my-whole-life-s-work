@@ -1,6 +1,6 @@
-# NIGHT Control Centre
+# MSCC Control Centre
 
-NIGHT Control Centre is the standalone website for managing the existing MSCC WhatsApp runtime. **The website and bot are hosted on separate servers.**
+MSCC Control Centre is the standalone website for managing the existing MSCC WhatsApp runtime. **The website and bot are hosted on separate servers.**
 
 - The website server serves these static frontend files.
 - The bot server runs MSCC and exposes the authenticated `/api/control-centre/*` API through its existing web-panel process. It does not serve the website assets.
@@ -28,3 +28,9 @@ The bridge uses existing MSCC account lifecycle callbacks, the account registry,
 The UI exposes account creation/pairing, reconnect/disconnect/repair, rename, profile assignment, command availability toggles, activity, read-only diagnostics, honest process metrics, sanitized configuration, a complete allowlisted environment inventory (with secret values masked), and bounded source browsing. Configuration contains Bot configuration and Environment variables tabs. General Settings are kept separate from Commands & modules.
 
 Profile CRUD and capability-priority writes, per-account module overrides, raw environment writes, secret reveal/export, filesystem mutation, archive extraction, shell execution, systemd control and arbitrary commands are intentionally not implemented. The File Explorer retains its normal navigation, preview/editor and action layout, but production write actions are visibly disabled because MSCC uses immutable releases and rollback. Storage page loading is passive; an explicit administrator action performs a MEGA connection check.
+
+## Separate PWA preview
+
+The established Control Centre remains at the website root (`/`) with its existing account pairing, profile, module, settings, storage and activity tools. The newer compact MSCC PWA is hosted separately at `/preview/` for review. It uses the same-origin `/api/control-centre/*` proxy and the existing MSCC authentication/session flow. It does not replace the existing home page or change the bot hosting model. The preview exposes only capabilities already supported by the MSCC API; unsupported backup, updater and remote-session actions remain disabled.
+
+Run `npm run check` before publishing website changes. The test suite verifies the legacy root page remains available, the preview assets and manifest are served, path traversal is rejected, and the restart API requires an authenticated CSRF-protected session.

@@ -6,6 +6,7 @@ import { createControlCentreApi } from './control-centre-api.js'
 const auditPath = `/tmp/mscc-control-centre-audit-${process.pid}.jsonl`
 const customCommandsDir = await mkdtemp(`/tmp/mscc-custom-commands-${process.pid}-`)
 let customReloadCalls = 0
+let restartCalls = 0
 process.env.MSCC_ADMIN_AUDIT_FILE = auditPath
 process.env.ACCOUNT_A_NUMBER = '2348000000001'
 process.env.MESSAGE_TTL_HOURS = '48'
@@ -44,6 +45,7 @@ let passiveDashboardCalls = 0
 let activeDashboardCalls = 0
 const options = {
   password: 'test-admin-password',
+  requestRestart: async () => { restartCalls++; return { ok:true } },
   customCommandsDir,
   reloadCustomCommands: async () => { customReloadCalls++; return { private:['status'], public:['hello'], custom:['hello'] } },
   getState: async () => state,
@@ -194,6 +196,13 @@ try {
   assert.equal(login.payload.data.authenticated, true)
   const csrf = login.payload.data.csrfToken
   assert.ok(csrf)
+
+  const restart = await call('/api/control-centre/service/restart', {
+    method:'POST', headers:{'Content-Type':'application/json','X-CSRF-Token':csrf}, body:{},
+  })
+  assert.equal(restart.status, 202)
+  assert.equal(restart.payload.data.accepted, true)
+  assert.equal(restartCalls, 1)
 
   // The live API is backed by the real MSCC state shape.
   const overview = await call('/api/control-centre/overview')
@@ -495,7 +504,7 @@ try {
   assert.match(audit, /account\.profile-assign/)
   assert.equal((await stat(auditPath)).mode & 0o777, 0o600)
 
-  console.log('PASS MSCC control-centre API: auth, CSRF, origin, private Account A, profile capability modules, configurable owner contact, safe pair/re-pair, split settings, passive storage, null-safe storage, full env inventory, readonly paths, secret redaction, audit log')
+  console.log('PASS MSCC control-centre API: auth, CSRF, origin, private Account A, profile capability modules, configurable owner contact, safe pair/re-pair, split settings, passive storage, null-safe storage, full env inventory, readonly paths, authenticated restart, secret redaction, audit log')
 } finally {
   await new Promise(resolve => server.close(resolve))
   await rm(auditPath, { force: true })

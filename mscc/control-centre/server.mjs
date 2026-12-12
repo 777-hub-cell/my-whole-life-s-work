@@ -191,12 +191,12 @@ export function createControlCentreServer({
     }
 
     if (pathname === '/healthz' && (method === 'GET' || method === 'HEAD')) {
-      return json(res, 200, { ok: true, service: 'night-control-centre', mode: upstream ? 'live' : 'mock' });
+      return json(res, 200, { ok: true, service: 'mscc-control-centre', mode: upstream ? 'live' : 'mock' });
     }
 
     if (pathname === API_PREFIX || pathname.startsWith(API_PREFIX + '/')) {
       if (!upstream) {
-        return json(res, 503, { ok: false, error: { code: 'API_NOT_CONFIGURED', message: 'The website is running in preview mode. Configure the secured Azure API upstream to connect NIGHT.' } });
+        return json(res, 503, { ok: false, error: { code: 'API_NOT_CONFIGURED', message: 'The website is running in preview mode. Configure the secured Azure API upstream to connect MSCC.' } });
       }
       req.url = pathname + query;
       return proxyApi(req, res, upstream, accessClientId, accessClientSecret);
